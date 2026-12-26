@@ -259,6 +259,19 @@ def find_library_item(library_root: Path, identity: ItemIdentity) -> Optional[Pa
     return None
 
 
+def retained_ebook_name(item_dir: Path, planned_name: str) -> str:
+    """The ebook file name a Re-publish of *item_dir* writes.
+
+    An item keeps the ebook name it already has, so a second copy under the
+    new title-based name never gives the folder two ebooks. Without a
+    recorded ebook, or when that file is gone, the planned name is used.
+    """
+    old = (read_manifest(item_dir) or {}).get("ebook")
+    if old and old != planned_name and (item_dir / old).exists():
+        return str(old)
+    return planned_name
+
+
 def _republish(
     library_root: Path,
     item_dir: Path,
@@ -277,11 +290,10 @@ def _republish(
     manifest = read_manifest(item_dir) or {}
     recorded: dict[str, str] = dict(manifest.get("files") or {})
     old_ebook = manifest.get("ebook")
-    if ebook and old_ebook and ebook != old_ebook and (item_dir / old_ebook).exists():
-        # Keep the name the item already has: a second copy under the new
-        # name would give the folder two ebooks.
-        planned = {(old_ebook if k == ebook else k): v for k, v in planned.items()}
-        ebook = old_ebook
+    if ebook:
+        kept = retained_ebook_name(item_dir, ebook)
+        planned = {(kept if k == ebook else k): v for k, v in planned.items()}
+        ebook = kept
     written: dict[str, str] = {}
 
     for name, source in planned.items():

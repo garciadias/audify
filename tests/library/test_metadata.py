@@ -390,3 +390,25 @@ def test_creator_narrator_names_phonon_behind_the_kokoro_api(tmp_path):
     assert meta.narrators == ["Phonon (Isadora)"]
     assert meta.authors == ["Alfred W. Crosby"]
     assert meta.language == "pt"
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        # a name suffix in parentheses is not a relator code
+        ("John Smith (III)", ["John Smith (III)"]),
+        ("Ann One (trl)", ["Ann One"]),
+        # sort forms with a compound surname, or a suffix
+        ("García Márquez, Gabriel", ["Gabriel García Márquez"]),
+        ("King, Martin Luther, Jr.", ["Martin Luther King, Jr."]),
+        ("Smith, J. R.", ["J. R. Smith"]),
+        # still a list of two people
+        ("Ann One, Bob Two", ["Ann One", "Bob Two"]),
+    ],
+)
+def test_sort_forms_and_suffixes_stay_one_author(raw, expected):
+    from audify.library.metadata import _authors
+
+    book = epub.EpubBook()
+    book.add_author(raw)
+    assert _authors(book) == expected

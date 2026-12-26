@@ -128,8 +128,9 @@ without conditional edges.
   the ebook of the same book never live in separate folders, because the server
   would then list them as two books.
 - **Source ebook:** the EPUB or PDF a run was made from. A Book rendition
-  copies it into the Library item as the server's ebook, named `Title.epub`
-  (an item that already has an ebook keeps that file's name). Its Book metadata
+  copies it into the Library item as the server's ebook, named after the
+  title with the source's extension (`Title.epub`, `Title.pdf`); an item that
+  already has an ebook keeps that file's name. Its Book metadata
   comes from the EPUB's OPF, or from a PDF's info dictionary, which is often
   empty and leaves more to Metadata enrichment.
 - **Metadata override:** a small per-book file of field values, kept in the

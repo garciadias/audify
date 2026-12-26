@@ -18,7 +18,7 @@ import dataclasses
 from dataclasses import dataclass
 from typing import Optional
 
-from audify.library.metadata import BookMetadata
+from audify.library.metadata import BookMetadata, normalize_language
 
 BOOK_TASKS = frozenset({"audiobook", "direct"})
 LLM_SCRIPT_TAG = "llm-script"
@@ -42,6 +42,22 @@ class Rendition:
     metadata: BookMetadata
     folder_title: str
     include_ebook: bool
+
+
+def translation_target(
+    translate_to: Optional[str], source_language: str
+) -> Optional[str]:
+    """The language a run was translated into, or None when it was not.
+
+    Translating into the book's own language (``en`` for an ``en-US``
+    ebook) is no translation: the run is the book itself. The folder suffix
+    and the Item identity both use this, so they always agree.
+    """
+    if not translate_to:
+        return None
+    if normalize_language(translate_to) == normalize_language(source_language):
+        return None
+    return translate_to
 
 
 def _add_tag(tags: list[str], tag: str) -> list[str]:
@@ -77,7 +93,8 @@ def apply_rendition(
 
     language = metadata.language
     folder_title = title
-    if translate_to and translate_to != metadata.language:
+    translate_to = translation_target(translate_to, metadata.language)
+    if translate_to:
         if metadata.language:
             tags = _add_tag(tags, f"translated-from-{metadata.language}")
         language = translate_to

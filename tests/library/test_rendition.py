@@ -113,3 +113,33 @@ def test_rendition_kind():
     assert rendition_kind("audiobook") == "book"
     assert rendition_kind("direct") == "book"
     assert rendition_kind("Podcast") == "podcast"
+
+
+def test_translating_into_the_source_language_is_the_book_itself():
+    """Folder and Item identity agree when --translate names the source
+    language, also when the ebook writes it with a region (en-US)."""
+    from audify.library.rendition import translation_target
+
+    assert translation_target("en", "en") is None
+    assert translation_target("en", "en-US") is None
+    assert translation_target("EN-gb", "eng") is None
+    assert translation_target("pt", "en") == "pt"
+    assert translation_target(None, "en") is None
+    assert translation_target("pt", "") == "pt"
+
+
+def test_creator_identity_has_no_language_for_a_same_language_run():
+    from unittest.mock import MagicMock, patch
+
+    from audify.audiobook_creator import AudiobookCreator
+
+    creator = object.__new__(AudiobookCreator)
+    creator.reader = MagicMock()
+    creator.path = "x.epub"
+    creator.translate = "en"
+    creator.task_name = "direct"
+    creator.translation_target = None  # set by _build_book_metadata
+    with patch("audify.audiobook_creator.book_key_from_epub", return_value="v1:k"):
+        identity = creator._item_identity()
+    assert identity is not None
+    assert identity.language is None

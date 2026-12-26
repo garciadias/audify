@@ -36,7 +36,11 @@ from audify.library.publish import (
     publish_library_item,
     resolve_library_root,
 )
-from audify.library.rendition import apply_rendition, rendition_kind
+from audify.library.rendition import (
+    apply_rendition,
+    rendition_kind,
+    translation_target,
+)
 from audify.readers.ebook import EpubReader
 from audify.readers.pdf import PdfReader
 from audify.text_to_speech import BaseSynthesizer, TTSSynthesisError
@@ -550,11 +554,14 @@ class AudiobookCreator(BaseSynthesizer):
         # One code per language in the library, whichever source set it.
         metadata.language = normalize_language(metadata.language)
         self._infer_from_text(metadata)
+        self.translation_target = translation_target(
+            getattr(self, "translate", None), metadata.language
+        )
         rendition = apply_rendition(
             metadata,
             task=getattr(self, "task_name", "audiobook"),
             requires_llm=getattr(self, "_requires_llm", True),
-            translate_to=getattr(self, "translate", None),
+            translate_to=self.translation_target,
         )
         self.item_folder_title = rendition.folder_title
         self.include_ebook = rendition.include_ebook
@@ -1585,7 +1592,11 @@ class AudiobookCreator(BaseSynthesizer):
         return ItemIdentity(
             book_key=key,
             task=rendition_kind(getattr(self, "task_name", "audiobook")),
-            language=getattr(self, "translate", None) or None,
+            # Same rule as the folder suffix (see translation_target).
+            language=getattr(
+                self, "translation_target", getattr(self, "translate", None)
+            )
+            or None,
         )
 
     def _publish_library_item(self) -> Optional[Path]:

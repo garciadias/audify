@@ -48,6 +48,7 @@ from audify.library.publish import (
     find_library_item,
     item_relative_dir,
     publish_library_item,
+    retained_ebook_name,
 )
 from audify.utils.m4b_builder import run_ffmpeg
 from audify.utils.text import get_file_name_title
@@ -113,7 +114,7 @@ def find_old_outputs(output_dir: Path) -> list[OldOutput]:
             for m4b in sorted(entry.glob("*.m4b")):
                 if m4b.name.endswith(".tmp.m4b"):
                     continue
-                base, part = _base_and_part(_SELECTION_RE.sub("", entry.name))
+                base, part = _base_and_part(entry.name)
                 if part == 0:
                     _, part = _base_and_part(m4b.stem)
                 found.setdefault(base, []).append((part, m4b, entry))
@@ -169,6 +170,23 @@ def match_ebook(name: str, index: dict[str, list[Path]]) -> tuple[Optional[Path]
     if not keys:
         return None, "unmatched (unreadable ebook)"
     return next(iter(keys.values())), ""
+
+
+def match_output_ebook(
+    name: str, index: dict[str, list[Path]]
+) -> tuple[Optional[Path], str]:
+    """The Source ebook for an output named *name*, and why if none.
+
+    The output's own name is tried first, so an ebook whose name ends like a
+    selection (``Book Chapters 3``) keeps matching; only then is a
+    ``--chapters`` suffix dropped (``novel_chapters_2-4`` is ``novel``).
+    """
+    ebook, note = match_ebook(name, index)
+    if ebook is None and note == "unmatched":
+        book_name = _SELECTION_RE.sub("", name)
+        if book_name != name:
+            return match_ebook(book_name, index)
+    return ebook, note
 
 
 def read_chapters(m4b: Path, offset: float = 0.0) -> list[ChapterMark]:
@@ -270,11 +288,12 @@ def plan_adoption(
     scratch_dir: Optional[Path] = None,
 ) -> AdoptPlan:
     scratch_dir = scratch_dir or Path(tempfile.mkdtemp(prefix="audify-adopt-"))
-    ebook, note = match_ebook(output.name, ebook_index)
+    ebook, note = match_output_ebook(output.name, ebook_index)
     narrators = list(narrators or [])
     if ebook is None:
         metadata = BookMetadata(
-            title=title_from_filename(Path(output.name)), narrators=narrators
+            title=title_from_filename(Path(_SELECTION_RE.sub("", output.name))),
+            narrators=narrators,
         )
         metadata.mark("filename", ["title"])
         metadata.mark("audify", ["narrators"])
@@ -315,7 +334,11 @@ def plan_adoption(
     )
     files = audio_names(metadata, output.audio)
     if ebook is not None:
-        files.append(ebook_name(metadata, ebook))
+        planned_ebook = ebook_name(metadata, ebook)
+        # What a re-publish will actually keep (see retained_ebook_name).
+        if existing is not None:
+            planned_ebook = retained_ebook_name(existing, planned_ebook)
+        files.append(planned_ebook)
     if cover is not None:
         files.append("cover.jpg")
     files.append("metadata.json")
@@ -418,12 +441,22 @@ def _adopt_all(
 ) -> None:
     """Plan each output, and apply it before the scratch folder (which may
     hold its extracted cover) is removed."""
+    planned: dict[ItemIdentity, str] = {}
     for output in outputs:
         try:
             plan = plan_adoption(library_root, output, index, narrators, scratch)
         except Exception as e:
             echo(f"SKIP {output.name}: {e}")
             continue
+        # Two runs of one book (a full run and a --chapters run, say) would
+        # publish over each other; adopt the first and name the conflict.
+        if plan.identity in planned:
+            echo(
+                f"SKIP {output.name}: same book as {planned[plan.identity]}; "
+                "adopt one of them (move the other out of the output folder)."
+            )
+            continue
+        planned[plan.identity] = output.name
         plans.append(plan)
         echo(format_plan(plan))
         if apply:

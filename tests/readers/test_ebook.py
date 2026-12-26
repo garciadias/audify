@@ -1802,3 +1802,53 @@ class TestTocChapterTitles:
         )
         titles = [reader.get_chapter_title(c) for c in reader.get_chapters()]
         assert titles == ["Chapter Four", "Chapter Five", "Real"]
+
+    def test_identical_bodies_keep_their_own_toc_labels(self, tmp_path):
+        reader = self._epub(
+            tmp_path,
+            [
+                ("<h1>Notes</h1>", "Notes to Part One"),
+                ("<h1>Notes</h1>", "Notes to Part Two"),
+                ("<h1>Other</h1>", "Other"),
+            ],
+        )
+        titles = [reader.get_chapter_title(c) for c in reader.get_chapters()]
+        assert titles == ["Notes to Part One", "Notes to Part Two", "Other"]
+
+    def test_a_later_section_heading_is_not_the_subtitle(self, tmp_path):
+        prose = "<p>" + "Chapter prose. " * 10 + "</p>"
+        reader = self._epub(
+            tmp_path,
+            [
+                (f"<h1>CHAPTER 1</h1>{prose}<h2>Exercises</h2>", "1"),
+                ("<h1>CHAPTER 2</h1><!-- x --><h2>The Title</h2>", "2"),
+                ("<h1>Coda</h1>", "3"),
+            ],
+        )
+        titles = [reader.get_chapter_title(c) for c in reader.get_chapters()]
+        # "1" (the TOC's bare number beats the bare heading), not
+        # "CHAPTER 1: Exercises"
+        assert titles == ["1", "CHAPTER 2: The Title", "Coda"]
+
+
+@pytest.mark.parametrize(
+    ("title", "bare"),
+    [
+        ("Chapter Twenty-One", True),
+        ("Twenty One", True),
+        ("thirty", True),
+        ("Twenty-One Days", False),
+        ("IV", True),
+        ("Chapter XIV", True),
+        ("MCMXC", True),
+        ("Civil", False),
+        ("Vivid", False),
+        ("Mild", False),
+        ("C HAPTER T HREE", True),
+        ("The Turning Point", False),
+    ],
+)
+def test_bare_number_titles(title, bare):
+    from audify.readers.ebook import _is_bare_number_title
+
+    assert _is_bare_number_title(title) is bare

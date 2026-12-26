@@ -21,8 +21,17 @@ logger = logging.getLogger(__name__)
 _ISBN_RE = re.compile(r"(97[89][\d-]{10,14}|\d[\d-]{8,11}[\dXx])")
 
 # A MARC relator code in parentheses, as Calibre appends it to a creator:
-# "Crosby, Alfred W. (frw)" is the foreword writer's sort form.
-_RELATOR_RE = re.compile(r"\s*\((?:[a-z]{3}|eds?\.?|orgs?\.?)\)\s*", re.IGNORECASE)
+# "Crosby, Alfred W. (frw)" is the foreword writer's sort form. Only known
+# codes: "(III)" is a name suffix, not a role.
+_RELATOR_CODES = (
+    "abr|adp|aft|ann|ant|aui|aus|aut|bkp|cmm|cmp|com|cnd|ctb|cwt|dte|dub|edc|"
+    "edt|egr|fmo|frw|ill|ilu|ins|isb|itr|ive|ivr|lyr|mfr|mus|nrt|orm|oth|pbd|"
+    "pbl|pfr|pht|prf|prg|pro|prt|red|res|rev|spn|stl|trc|trl|wac|wam|wit|wpr|wst"
+)
+_RELATOR_RE = re.compile(
+    rf"\s*\((?:{_RELATOR_CODES}|eds?\.?|orgs?\.?)\)\s*", re.IGNORECASE
+)
+_INITIAL_RE = re.compile(r"(?:^|\s)\w\.")
 # A role written into the name: "organização Breno Altman", "edited by ...".
 _ROLE_PREFIX_RE = re.compile(
     r"^(?:organiza(?:ção|do|da|dores|doras)(?:\s+(?:de|por))?|orgs?\.|"
@@ -215,6 +224,20 @@ def _clean(text: str) -> str:
 OPF_NS = "http://www.idpf.org/2007/opf"
 
 
+def _is_sort_form(surname: str, given: str) -> bool:
+    """Whether "A, B" is one person's ``Surname, Given`` rather than two names.
+
+    A one-word surname or a one-word given name ("García Márquez, Gabriel"),
+    or initials among the given names ("Smith, J. R."), read as a sort form;
+    two full names ("Ann One, Bob Two") read as a list.
+    """
+    return (
+        len(surname.split()) == 1
+        or len(given.split()) == 1
+        or bool(_INITIAL_RE.search(given))
+    )
+
+
 def _split_names(value: str) -> list[str]:
     """Display names from one dc:creator value.
 
@@ -230,12 +253,17 @@ def _split_names(value: str) -> list[str]:
         if not chunk:
             continue
         parts = [p.strip() for p in chunk.split(",") if p.strip()]
-        if len(parts) == 2 and parts[1].lower() in _SUFFIXES:
-            pieces = [chunk]  # "Martin Luther King, Jr."
-        elif len(parts) == 2 and len(parts[0].split()) == 1:
-            pieces = [f"{parts[1]} {parts[0]}"]  # "Crosby, Alfred W."
+        suffix = ""
+        if len(parts) >= 2 and parts[-1].lower() in _SUFFIXES:
+            suffix = parts.pop()
+        if len(parts) == 1:
+            pieces = [f"{parts[0]}, {suffix}" if suffix else parts[0]]
+        elif len(parts) == 2 and _is_sort_form(parts[0], parts[1]):
+            # "Crosby, Alfred W." / "García Márquez, Gabriel"
+            name = f"{parts[1]} {parts[0]}"
+            pieces = [f"{name}, {suffix}" if suffix else name]
         else:
-            pieces = parts
+            pieces = parts + ([suffix] if suffix else [])
         for piece in pieces:
             names += [n.strip() for n in _NAME_LIST_RE.split(piece) if n.strip()]
     return names

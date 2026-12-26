@@ -108,14 +108,24 @@ NON_CHAPTER_FILENAME_TOKENS = [
 
 # A TOC label or heading that only numbers the chapter ("1", "IV",
 # "Chapter 2", "C HAPTER T HREE" from small-caps markup) names nothing.
+_EN_UNITS = "one|two|three|four|five|six|seven|eight|nine"
+_EN_TENS = "twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety"
+_PT_UNITS = "um|uma|dois|duas|três|tres|quatro|cinco|seis|sete|oito|nove"
+_PT_TENS = "vinte|trinta|quarenta|cinquenta|sessenta|setenta|oitenta|noventa"
 _NUMBER_WORDS = (
-    "one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|"
-    "fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|"
-    "um|dois|três|tres|quatro|cinco|seis|sete|oito|nove|dez"
+    # "Twenty-One", "Twenty One"; "vinte e um"
+    rf"(?:{_EN_TENS})(?:[-\s]?(?:{_EN_UNITS}))?|"
+    rf"(?:{_PT_TENS})(?:\s*e\s*(?:{_PT_UNITS}))?|"
+    rf"{_EN_UNITS}|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|"
+    "seventeen|eighteen|nineteen|"
+    rf"{_PT_UNITS}|dez|onze|doze|treze|catorze|quatorze|quinze|dezesseis|"
+    "dezessete|dezoito|dezenove"
 )
+# A valid Roman numeral, so "Civil" or "Vivid" is a word, not a number.
+_ROMAN = r"(?=[ivxlcdm])m{0,4}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})"
 _BARE_NUMBER_TITLE = re.compile(
     r"^(?:(?:chapter|cap[ií]tulo|part|parte|section|se[cç][aã]o)\s*)?"
-    rf"(?:\d+|[ivxlcdm]+|{_NUMBER_WORDS})\.?$",
+    rf"(?:\d+|{_ROMAN}|{_NUMBER_WORDS})\.?$",
     re.IGNORECASE,
 )
 
@@ -126,6 +136,35 @@ def _is_bare_number_title(title: str) -> bool:
     return bool(
         _BARE_NUMBER_TITLE.match(spaced) or _BARE_NUMBER_TITLE.match(squeezed)
     )
+
+
+class ChapterText(str):
+    """A chapter's HTML that carries its table-of-contents label.
+
+    The label travels with the chapter, so two chapters with identical
+    bodies keep their own labels.
+    """
+
+    toc_title: str = ""
+
+
+def _adjacent_heading(tag: bs4.Tag, names: list[str]) -> Optional[bs4.Tag]:
+    """The heading right after *tag*, or None when text comes first.
+
+    Only the opening title block counts: "<h1>CHAPTER 1</h1><h2>Title</h2>"
+    joins, but a section heading after the chapter's prose does not.
+    """
+    for element in tag.next_elements:
+        if isinstance(element, bs4.Comment):
+            continue
+        if tag in getattr(element, "parents", ()):
+            continue  # inside the heading itself
+        if isinstance(element, bs4.Tag):
+            if element.name in names:
+                return element
+        elif str(element).strip():
+            return None
+    return None
 
 
 # Calibre names every spine item of a converted book index_split_NNN.html.
@@ -198,9 +237,15 @@ class EpubReader(Reader):
         def close_group() -> None:
             merged = self._merge_items(current_group)
             if merged and self._is_valid_chapter(merged):
-                chapters.append(merged)
-                if current_label:
-                    labels[merged] = current_label
+                chapter = ChapterText(merged)
+                chapter.toc_title = current_label
+                chapters.append(chapter)
+                # Fallback for a copy that lost the attribute; identical
+                # bodies with different labels are ambiguous there.
+                if merged in labels and labels[merged] != current_label:
+                    labels[merged] = ""
+                else:
+                    labels.setdefault(merged, current_label)
 
         for spine_id, linear in self.book.spine:
             item = self.book.get_item_with_id(spine_id)
@@ -636,7 +681,9 @@ class EpubReader(Reader):
         # Strategy 0: the book's own table of contents. Headings often hold
         # only the number ("1", "CHAPTER 1") with the title in a separate
         # element; the TOC label has both ("Chapter 1: A Grin Without a Cat").
-        toc_title = getattr(self, "_chapter_toc_titles", {}).get(chapter, "")
+        toc_title = getattr(chapter, "toc_title", None)
+        if toc_title is None:
+            toc_title = getattr(self, "_chapter_toc_titles", {}).get(chapter, "")
         if toc_title and not _is_bare_number_title(toc_title):
             return toc_title
         title = self._title_from_content(chapter)
@@ -693,7 +740,7 @@ class EpubReader(Reader):
             if text and _is_bare_number_title(text):
                 # "<h1>CHAPTER FOUR</h1><h1>April 2022</h1>": the title is
                 # the next heading.
-                following = tag.find_next(body_heading_tags)
+                following = _adjacent_heading(tag, body_heading_tags)
                 subtitle = (
                     following.get_text(separator=" ", strip=True) if following else ""
                 )
