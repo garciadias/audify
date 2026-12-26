@@ -117,8 +117,8 @@ def test_publish_creates_complete_item(tmp_path):
     assert item == root / "Clara E. Mattei" / "A Ordem do Capital"
     assert sorted(p.name for p in item.iterdir()) == [
         ".audify.json",
+        "A Ordem do Capital.epub",
         "A Ordem do Capital.m4b",
-        "book.epub",
         "cover.jpg",
         "metadata.json",
     ]
@@ -187,7 +187,7 @@ def test_creator_publishes_after_m4b(tmp_path):
 
     assert item is not None
     assert (item / "A Ordem do Capital.m4b").exists()
-    assert (item / "book.epub").exists()
+    assert (item / "A Ordem do Capital.epub").exists()
     manifest = json.loads((item / ".audify.json").read_text())
     assert manifest["provenance"] == creator.book_metadata.provenance
 
@@ -198,3 +198,21 @@ def test_creator_without_library_root_publishes_nothing(tmp_path):
     creator = object.__new__(AudiobookCreator)
     creator.m4b_outputs = _files(tmp_path, "slug.m4b")
     assert creator._publish_library_item() is None
+
+
+def test_a_downloaded_ebook_is_named_after_the_book(tmp_path):
+    root = tmp_path / "library"
+    audio = _files(tmp_path, "slug.m4b")
+    download = "Ordem{Mattei, Clara}(2023, Boitempo){123} libgen.li.EPUB"
+    ebook = _files(tmp_path, download)[0]
+    item = publish_library_item(root, _meta(), audio, source_ebook=ebook)
+    assert (item / "A Ordem do Capital.epub").exists()
+    assert json.loads((item / ".audify.json").read_text())["ebook"] == (
+        "A Ordem do Capital.epub"
+    )
+
+
+def test_soft_hyphens_are_removed_from_text_fields():
+    from audify.library.metadata import _clean
+
+    assert _clean("pub\u00adlic <b>life</b>") == "public life"

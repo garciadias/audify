@@ -94,7 +94,7 @@ def test_renditions_of_one_book_are_separate_items(tmp_path):
     assert podcast == author / "The Three-Body Problem (Podcast)"
     assert translated == author / "The Three-Body Problem [pt]"
     assert not list(podcast.glob("*.epub"))
-    assert (translated / "book.epub").exists()
+    assert (translated / "The Three-Body Problem.epub").exists()
 
 
 def test_direct_after_audiobook_republishes_the_same_item(tmp_path):

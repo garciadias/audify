@@ -127,6 +127,8 @@ def test_find_old_outputs_groups_parts_and_loose_files(tmp_path):
         "b_part1/b_part1.m4b",
         "b_part2/b_part2.m4b",
         "Loose.m4b",
+        "d_chapters_4-16/d.m4b",
+        "e_chapters_3_5_9-11/e.m4b",
         "c/c.tmp.m4b",
         ".hidden/h.m4b",
     ]:
@@ -140,6 +142,9 @@ def test_find_old_outputs_groups_parts_and_loose_files(tmp_path):
         "a": ["a.m4b"],
         "b": ["b_part1.m4b", "b_part2.m4b"],
         "loose": ["Loose.m4b"],
+        # a --chapters run's folder pairs with the book's own name
+        "d": ["d.m4b"],
+        "e": ["e.m4b"],
     }
 
 

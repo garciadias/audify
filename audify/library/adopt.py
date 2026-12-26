@@ -44,6 +44,7 @@ from audify.library.publish import (
     MANIFEST,
     ChapterMark,
     audio_names,
+    ebook_name,
     find_library_item,
     item_relative_dir,
     publish_library_item,
@@ -55,6 +56,9 @@ logger = logging.getLogger(__name__)
 
 EBOOK_SUFFIXES = (".epub", ".pdf")
 _PART_RE = re.compile(r"^(?P<base>.+?)_part(?P<n>\d+)$")
+# A --chapters run writes to <book>_chapters_<selection> (see
+# chapter_selection.selection_folder_suffix); its book is <book>.
+_SELECTION_RE = re.compile(r"_chapters_\d[\da-f_-]*$")
 
 
 @dataclass
@@ -109,7 +113,7 @@ def find_old_outputs(output_dir: Path) -> list[OldOutput]:
             for m4b in sorted(entry.glob("*.m4b")):
                 if m4b.name.endswith(".tmp.m4b"):
                     continue
-                base, part = _base_and_part(entry.name)
+                base, part = _base_and_part(_SELECTION_RE.sub("", entry.name))
                 if part == 0:
                     _, part = _base_and_part(m4b.stem)
                 found.setdefault(base, []).append((part, m4b, entry))
@@ -311,7 +315,7 @@ def plan_adoption(
     )
     files = audio_names(metadata, output.audio)
     if ebook is not None:
-        files.append(ebook.name)
+        files.append(ebook_name(metadata, ebook))
     if cover is not None:
         files.append("cover.jpg")
     files.append("metadata.json")

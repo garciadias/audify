@@ -112,6 +112,16 @@ def audio_names(metadata: BookMetadata, audio_files: Sequence[Path]) -> list[str
     ]
 
 
+def ebook_name(metadata: BookMetadata, source_ebook: Path) -> str:
+    """File name of the Source ebook inside a Library item: ``Title.epub``.
+
+    Downloads arrive named like ``Title{Author}(2026, Publisher){id}
+    libgen.li.epub``; the server lists that name as the ebook's.
+    """
+    title = safe_name(metadata.title) or safe_name(source_ebook.stem) or "Untitled"
+    return f"{title}{source_ebook.suffix.lower()}"
+
+
 def abs_metadata(
     metadata: BookMetadata, chapters: Optional[Sequence[ChapterMark]] = None
 ) -> dict[str, Any]:
@@ -172,7 +182,7 @@ def _planned_files(
         zip(audio_names(metadata, audio_files), audio_files)
     )
     if source_ebook is not None:
-        planned[source_ebook.name] = source_ebook
+        planned[ebook_name(metadata, source_ebook)] = source_ebook
     if cover is not None and cover.exists():
         planned[COVER_NAME] = cover
     planned[METADATA_JSON] = (
@@ -267,6 +277,11 @@ def _republish(
     manifest = read_manifest(item_dir) or {}
     recorded: dict[str, str] = dict(manifest.get("files") or {})
     old_ebook = manifest.get("ebook")
+    if ebook and old_ebook and ebook != old_ebook and (item_dir / old_ebook).exists():
+        # Keep the name the item already has: a second copy under the new
+        # name would give the folder two ebooks.
+        planned = {(old_ebook if k == ebook else k): v for k, v in planned.items()}
+        ebook = old_ebook
     written: dict[str, str] = {}
 
     for name, source in planned.items():
@@ -338,7 +353,7 @@ def publish_library_item(
         raise ValueError("No audio files to publish.")
     library_root.mkdir(parents=True, exist_ok=True)
     planned = _planned_files(metadata, audio_files, source_ebook, cover, chapters)
-    ebook = source_ebook.name if source_ebook is not None else None
+    ebook = ebook_name(metadata, source_ebook) if source_ebook is not None else None
 
     if identity is not None:
         existing = find_library_item(library_root, identity)

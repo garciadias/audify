@@ -27,6 +27,7 @@ from audify.library.metadata import (
     book_metadata_from_epub,
     book_metadata_from_pdf,
     narrator_label,
+    normalize_language,
 )
 from audify.library.override import OVERRIDE_FILE, apply_override, load_override
 from audify.library.publish import (
@@ -519,6 +520,9 @@ class AudiobookCreator(BaseSynthesizer):
             narrator_label(
                 getattr(self, "tts_provider", DEFAULT_TTS_PROVIDER),
                 getattr(self, "speaker", None),
+                # The Kokoro-compatible API's model (--voice-model), which
+                # names the real engine, e.g. Phonon through Ollama.
+                model=getattr(self, "model_name", None),
             )
         ]
         reader_book = getattr(self.reader, "book", None)
@@ -543,6 +547,8 @@ class AudiobookCreator(BaseSynthesizer):
             metadata.language = self.language
             metadata.mark("audify", ["language"])
         self._enrich_from_catalogues(metadata)
+        # One code per language in the library, whichever source set it.
+        metadata.language = normalize_language(metadata.language)
         self._infer_from_text(metadata)
         rendition = apply_rendition(
             metadata,

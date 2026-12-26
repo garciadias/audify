@@ -128,7 +128,8 @@ without conditional edges.
   the ebook of the same book never live in separate folders, because the server
   would then list them as two books.
 - **Source ebook:** the EPUB or PDF a run was made from. A Book rendition
-  copies it into the Library item as the server's ebook. Its Book metadata
+  copies it into the Library item as the server's ebook, named `Title.epub`
+  (an item that already has an ebook keeps that file's name). Its Book metadata
   comes from the EPUB's OPF, or from a PDF's info dictionary, which is often
   empty and leaves more to Metadata enrichment.
 - **Metadata override:** a small per-book file of field values, kept in the
@@ -140,7 +141,10 @@ without conditional edges.
 - **Book metadata:** the single record of a book's identity (title, subtitle,
   authors, narrators, series and position, genres, published date, publisher,
   description, ISBN, language). Every **metadata carrier** is generated from
-  it, and none is edited by hand.
+  it, and none is edited by hand. Authors are display names (`Alfred W.
+  Crosby`, not the sort form `Crosby, Alfred W. (frw)`); editors stand in when
+  a book names no author. The language is one ISO 639-1 code without a region
+  (`en`, `pt`), because the server filters on the exact string.
 - **Metadata carrier:** a place where Book metadata is written for a reader to
   find. A Library item has two: the tags embedded in the M4B (read by any
   player) and the `metadata.json` sidecar (read by Audiobookshelf, and the one
@@ -170,8 +174,10 @@ without conditional edges.
   Problem (Podcast)`. It carries a tag naming the task and contains no ebook,
   so it never merges into the book's Library item.
 - **Narrator:** the TTS engine and voice that spoke the audio, written as
-  `Engine (voice)`, for example `Kokoro (af_bella)`. There is never a human
-  narrator.
+  `Engine (voice)`, for example `Kokoro (af_bella)`. Through the
+  Kokoro-compatible API the engine is named by the speech model
+  (`--voice-model phonon:40m-pt` gives `Phonon (Isadora)`). There is never a
+  human narrator.
 - **LLM-script tag:** the tag `llm-script`, set on a Book rendition from the
   `audiobook` task, whose audio speaks an LLM-rewritten Script rather than the
   verbatim text. A `direct` rendition carries no such tag because it is

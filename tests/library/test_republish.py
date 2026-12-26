@@ -86,10 +86,10 @@ def test_manifest_records_identity_folder_and_hashes(first_publish):
     assert manifest["identity"]["book_key"] == "v1:abc"
     assert manifest["identity"]["key_version"] == KEY_VERSION
     assert manifest["folder"] == "Ann Author/The Book"
-    assert manifest["ebook"] == "book.epub"
+    assert manifest["ebook"] == "The Book.epub"
     assert set(manifest["files"]) == {
         "The Book.m4b",
-        "book.epub",
+        "The Book.epub",
         "cover.jpg",
         "metadata.json",
     }
@@ -161,7 +161,7 @@ def test_republish_never_deletes_the_source_ebook(first_publish):
         source_ebook=None,
         identity=identity,
     )
-    assert (item / "book.epub").read_bytes() == b"ebook"
+    assert (item / "The Book.epub").read_bytes() == b"ebook"
 
 
 def test_files_audify_did_not_write_are_untouched(first_publish):
@@ -200,3 +200,24 @@ def test_folder_without_manifest_is_never_overwritten(tmp_path):
             [_file(tmp_path / "work" / "a.m4b", b"a")],
             identity=ItemIdentity(book_key="v1:new"),
         )
+
+
+def test_republish_keeps_the_ebook_name_an_item_already_has(first_publish):
+    """Items published before ebooks were renamed keep their file name, so
+    a re-publish never leaves two ebooks in one folder."""
+    root, item, identity, tmp_path = first_publish
+    (item / "The Book.epub").rename(item / "book.epub")
+    manifest = json.loads((item / MANIFEST).read_text())
+    manifest["ebook"] = "book.epub"
+    manifest["files"]["book.epub"] = manifest["files"].pop("The Book.epub")
+    (item / MANIFEST).write_text(json.dumps(manifest))
+
+    publish_library_item(
+        root,
+        _meta(),
+        [_file(tmp_path / "work2" / "book.m4b", b"audio-2")],
+        source_ebook=tmp_path / "work" / "book.epub",
+        identity=identity,
+    )
+    assert sorted(p.name for p in item.glob("*.epub")) == ["book.epub"]
+    assert json.loads((item / MANIFEST).read_text())["ebook"] == "book.epub"

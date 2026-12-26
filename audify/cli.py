@@ -1008,10 +1008,6 @@ def compare(source_file: str, audiobook_file: str, json: bool, verbose: bool):
         raise click.ClickException(f"Comparison failed: {e}")
 
 
-if __name__ == "__main__":
-    cli()
-
-
 @cli.command("publish")
 @click.option(
     "--adopt",
@@ -1084,3 +1080,7 @@ def publish(
         narrators=[narrator] if narrator else None,
         echo=click.echo,
     )
+
+
+if __name__ == "__main__":
+    cli()

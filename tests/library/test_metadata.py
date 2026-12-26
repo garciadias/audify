@@ -152,6 +152,28 @@ def test_narrator_label(engine, voice, expected):
     assert narrator_label(engine, voice) == expected
 
 
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [
+        ("phonon:40m-en", "Phonon (Zoey)"),
+        ("phonon", "Phonon (Zoey)"),
+        ("kokoro", "Kokoro (Zoey)"),
+        ("hf.co/someone/fancy-tts:q8", "Fancy-tts (Zoey)"),
+        (None, "Kokoro (Zoey)"),
+    ],
+)
+def test_narrator_names_the_speech_model_behind_a_kokoro_compatible_api(
+    model, expected
+):
+    # "kokoro" is the provider (any Kokoro-compatible API); the model decides
+    # who is actually speaking, e.g. Phonon through Ollama.
+    assert narrator_label("kokoro", "Zoey", model=model) == expected
+
+
+def test_model_does_not_rename_other_providers():
+    assert narrator_label("openai", "nova", model="phonon") == "Openai (nova)"
+
+
 def test_escape_ffmetadata():
     assert escape_ffmetadata("a=b;c#d\\e") == "a\\=b\\;c\\#d\\\\e"
     assert escape_ffmetadata("line1\nline2") == "line1\\\nline2"
@@ -276,3 +298,95 @@ def test_authors_drop_separators_and_non_author_roles():
     book.add_author("Ann One; Bob Two", uid="c3")
     book.add_metadata("DC", "creator", "E. Ditor", {"{%s}role" % OPF_NS: "edt"})
     assert _authors(book) == ["Clara E. Mattei", "Ann One", "Bob Two"]
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        # sort form plus a MARC relator code, as Calibre writes it
+        ("Crosby, Alfred W. (frw)", ["Alfred W. Crosby"]),
+        ("Crosby, Alfred W.", ["Alfred W. Crosby"]),
+        ("McRaney, David", ["David McRaney"]),
+        # a role word and two names in one creator
+        (
+            "organização Breno Altman, Maria Caramez Carlotto",
+            ["Breno Altman", "Maria Caramez Carlotto"],
+        ),
+        ("edited by Ann One and Bob Two", ["Ann One", "Bob Two"]),
+        ("Ann One & Bob Two", ["Ann One", "Bob Two"]),
+        # left alone
+        ("Martin Luther King, Jr.", ["Martin Luther King, Jr."]),
+        ("Deng Xiaoping", ["Deng Xiaoping"]),
+        ("Brett Christophers;", ["Brett Christophers"]),
+    ],
+)
+def test_author_names_are_tidied(raw, expected):
+    from audify.library.metadata import _authors
+
+    book = epub.EpubBook()
+    book.add_author(raw)
+    assert _authors(book) == expected
+
+
+def test_editors_stand_in_when_there_is_no_author():
+    from audify.library.metadata import OPF_NS, _authors
+
+    book = epub.EpubBook()
+    book.add_metadata("DC", "creator", "E. Ditor", {"{%s}role" % OPF_NS: "edt"})
+    book.add_author("A. Translator", role="trl", uid="t1")
+    assert _authors(book) == ["E. Ditor"]
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("en", "en"),
+        ("en-US", "en"),
+        ("EN_gb", "en"),
+        ("eng", "en"),
+        ("pt-BR", "pt"),
+        ("por", "pt"),
+        ("fre", "fr"),
+        ("ger", "de"),
+        ("Portuguese", "pt"),
+        ("", ""),
+        ("tlh", "tlh"),  # unknown codes are kept, lowercased
+    ],
+)
+def test_language_is_one_code_per_language(raw, expected):
+    from audify.library.metadata import normalize_language
+
+    assert normalize_language(raw) == expected
+
+
+def test_epub_language_is_normalised(tmp_path):
+    book = _round_trip(_book(title="T", language="en-US"), tmp_path)
+    assert book_metadata_from_epub(book).language == "en"
+
+
+def test_creator_narrator_names_phonon_behind_the_kokoro_api(tmp_path):
+    from audify.audiobook_creator import AudiobookCreator
+    from audify.readers.ebook import EpubReader
+
+    book = _book(title="T", language="pt-BR", authors=["Crosby, Alfred W. (frw)"])
+    path = tmp_path / "book.epub"
+    chapter = epub.EpubHtml(title="One", file_name="one.xhtml", lang="pt")
+    chapter.content = "<h1>Um</h1><p>Texto.</p>"
+    book.add_item(chapter)
+    book.toc = [chapter]
+    book.spine = [chapter]
+    book.add_item(epub.EpubNcx())
+    book.add_item(epub.EpubNav())
+    epub.write_epub(str(path), book)
+
+    creator = object.__new__(AudiobookCreator)
+    creator.reader = EpubReader(path)
+    creator.title = creator.reader.title
+    creator.language = "pt"
+    creator.tts_provider = "kokoro"
+    creator.speaker = "Isadora"
+    creator.model_name = "phonon:40m-pt"
+    meta = creator._build_book_metadata()
+    assert meta.narrators == ["Phonon (Isadora)"]
+    assert meta.authors == ["Alfred W. Crosby"]
+    assert meta.language == "pt"
