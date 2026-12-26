@@ -7,11 +7,15 @@ on:
       - "audify/**"
       - "tests/**"
       - ".github/workflows/tests.yml"
+      - "pyproject.toml"
+      - "uv.lock"
   pull_request:
     paths:
       - "audify/**"
       - "tests/**"
       - ".github/workflows/tests.yml"
+      - "pyproject.toml"
+      - "uv.lock"
     branches: [main, organize_and_test]
 jobs:
   unittest:
