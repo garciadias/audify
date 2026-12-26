@@ -12,10 +12,35 @@ from unittest.mock import patch
 import pytest
 
 from audify.utils.m4b_builder import (
+    _convert_cover_to_jpeg,
     _is_mp4_embeddable_cover,
     assemble_m4b,
     build_ffmpeg_command,
 )
+
+
+def _ffmpeg_decodes_webp() -> bool:
+    """True when an FFmpeg with a WebP decoder is on PATH."""
+    if shutil.which("ffmpeg") is None:
+        return False
+    decoders = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-decoders"],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout
+    return any(line.split()[1:2] == ["webp"] for line in decoders.splitlines())
+
+
+needs_webp_ffmpeg = pytest.mark.skipif(
+    not _ffmpeg_decodes_webp(), reason="needs an FFmpeg with a WebP decoder"
+)
+
+
+def _write_webp(path):
+    image = pytest.importorskip("PIL.Image")
+    image.new("RGB", (32, 32), (200, 40, 40)).save(path, format="WEBP")
+
 
 JPEG_BYTES = b"\xff\xd8\xff\xe0" + b"\x00" * 16
 PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
@@ -91,15 +116,70 @@ class TestBuildCommandWithWebpCover:
         assert command[command.index("-map") + 1] == "0:a"
 
 
-@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+class TestConvertCoverToJpeg:
+    @needs_webp_ffmpeg
+    def test_webp_becomes_a_jpeg(self, tmp_path):
+        cover = tmp_path / "cover.jpg"
+        _write_webp(cover)
+        jpeg = _convert_cover_to_jpeg(cover)
+        try:
+            assert jpeg is not None
+            assert jpeg.read_bytes()[:3] == b"\xff\xd8\xff"
+        finally:
+            if jpeg:
+                jpeg.unlink(missing_ok=True)
+
+    def _created_temp(self, tmp_path):
+        """Patch NamedTemporaryFile so the helper's temp file is visible."""
+        target = tmp_path / "converted.jpg"
+
+        class _Tmp:
+            name = str(target)
+
+            def __enter__(self):
+                target.touch()
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        return target, patch(
+            "audify.utils.m4b_builder.tempfile.NamedTemporaryFile",
+            return_value=_Tmp(),
+        )
+
+    def test_missing_ffmpeg_returns_none_and_cleans_up(self, tmp_path):
+        target, tmp_patch = self._created_temp(tmp_path)
+        with tmp_patch, patch(
+            "audify.utils.m4b_builder.subprocess.run",
+            side_effect=FileNotFoundError("ffmpeg"),
+        ):
+            assert _convert_cover_to_jpeg(tmp_path / "cover.webp") is None
+        assert not target.exists()
+
+    def test_failed_conversion_returns_none_and_cleans_up(self, tmp_path):
+        target, tmp_patch = self._created_temp(tmp_path)
+        with tmp_patch, patch(
+            "audify.utils.m4b_builder.subprocess.run",
+            side_effect=subprocess.CalledProcessError(1, "ffmpeg"),
+        ):
+            assert _convert_cover_to_jpeg(tmp_path / "cover.webp") is None
+        assert not target.exists()
+
+    def test_empty_output_returns_none_and_cleans_up(self, tmp_path):
+        target, tmp_patch = self._created_temp(tmp_path)
+        with tmp_patch, patch("audify.utils.m4b_builder.subprocess.run"):
+            assert _convert_cover_to_jpeg(tmp_path / "cover.webp") is None
+        assert not target.exists()
+
+
+@needs_webp_ffmpeg
 class TestWebpCoverEndToEnd:
     """Real FFmpeg: a WebP named cover.jpg used to fail the whole M4B."""
 
     def test_m4b_is_built_with_the_cover_attached(self, tmp_path):
-        from PIL import Image
-
         cover = tmp_path / "cover.jpg"
-        Image.new("RGB", (32, 32), (200, 40, 40)).save(cover, format="WEBP")
+        _write_webp(cover)
         assert _is_mp4_embeddable_cover(cover) is False
 
         temp_m4b = tmp_path / "temp.m4b"
