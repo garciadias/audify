@@ -18,7 +18,8 @@ TTS_PROVIDER=kokoro
 
 # Speech API for the "kokoro" provider (Kokoro-FastAPI or any server with the
 # same OpenAI-style /v1/audio/speech API). KOKORO_API_URL, the older name, is
-# still read when TTS_API_URL is unset.
+# still read when TTS_API_URL is unset. An exported variable of either name
+# beats either name in .keys.
 TTS_API_URL=http://localhost:8887/v1
 # Model name sent with each speech request (default: kokoro). Any server with
 # the same OpenAI-style /v1/audio/speech API works, e.g. Ollama's Phonon:

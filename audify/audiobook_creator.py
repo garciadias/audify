@@ -1717,6 +1717,9 @@ class AudiobookPdfCreator(AudiobookCreator):
                 logger.warning("Failed to create audiobook episode")
                 return []
 
+        except LLMAuthenticationError:
+            # A rejected key fails every episode the same way: stop the run.
+            raise
         except Exception as e:
             logger.error(f"Error creating audiobook episode: {e}", exc_info=True)
             return []
@@ -1964,6 +1967,9 @@ class DirectoryAudiobookCreator:
             logger.info(f"Created combined episode: {final_episode_path}")
             return final_episode_path
 
+        except LLMAuthenticationError:
+            # A rejected key fails every file the same way: stop the run.
+            raise
         except Exception as e:
             logger.error(f"Error processing file {file_path.name}: {e}", exc_info=True)
             return None
@@ -2054,6 +2060,8 @@ class DirectoryAudiobookCreator:
             logger.info(f"Created episode from text file: {final_episode_path}")
             return final_episode_path
 
+        except LLMAuthenticationError:
+            raise
         except Exception as e:
             logger.error(
                 f"Error processing text file {file_path.name}: {e}", exc_info=True

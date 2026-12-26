@@ -13,7 +13,7 @@ from audify.utils.api_config import (
     get_tts_config,
     parse_voice_list,
 )
-from audify.utils.constants import DEFAULT_MODEL, OPENAI_TTS_MODEL
+from audify.utils.constants import OPENAI_TTS_MODEL
 
 
 def _response(status_code=200, payload=None):
@@ -75,9 +75,13 @@ class TestKokoroModelName:
         assert isinstance(config, KokoroTTSConfig)
         assert config.model == "phonon"
 
-    def test_factory_ignores_model_for_other_providers(self):
-        config = get_tts_config(provider="openai", model="phonon")
+    def test_factory_passes_model_to_openai(self):
+        config = get_tts_config(provider="openai", model="tts-1-hd")
         assert isinstance(config, OpenAITTSConfig)
+        assert config.model == "tts-1-hd"
+
+    def test_factory_openai_without_model_uses_its_setting(self):
+        config = get_tts_config(provider="openai")
         assert config.model == OPENAI_TTS_MODEL
 
 
@@ -175,6 +179,22 @@ class TestTTSEnvNames:
         )
         assert constants._get_first_config(self.KEYS, "d") == "http://keys:3/v1"
 
+    def test_exported_old_name_beats_new_name_in_keys_file(self, monkeypatch):
+        """Adopting .keys.example must not override an exported endpoint."""
+        monkeypatch.setattr(
+            constants, "_keys_config", {"TTS_API_URL": "http://localhost:8887/v1"}
+        )
+        monkeypatch.setenv("KOKORO_API_URL", "http://exported:2/v1")
+        assert constants._get_first_config(self.KEYS, "d") == "http://exported:2/v1"
+
+    def test_new_name_wins_within_keys_file(self, monkeypatch):
+        monkeypatch.setattr(
+            constants,
+            "_keys_config",
+            {"TTS_API_URL": "http://new:1/v1", "KOKORO_API_URL": "http://old:2/v1"},
+        )
+        assert constants._get_first_config(self.KEYS, "d") == "http://new:1/v1"
+
     def test_empty_value_falls_through(self, monkeypatch):
         monkeypatch.setenv("TTS_API_URL", "")
         monkeypatch.setenv("KOKORO_API_URL", "http://old:2/v1")
@@ -185,7 +205,7 @@ class TestTTSEnvNames:
 
 
 class TestSynthesizerModelWiring:
-    def _synth(self, model_name):
+    def _synth(self, model_name, tts_provider="kokoro"):
         with (
             patch("audify.text_to_speech.tempfile.TemporaryDirectory") as tmp,
             patch("pathlib.Path.exists", return_value=False),
@@ -199,7 +219,7 @@ class TestSynthesizerModelWiring:
                 save_text=False,
                 language="en",
                 model_name=model_name,
-                tts_provider="kokoro",
+                tts_provider=tts_provider,
             )
 
     def test_model_name_reaches_tts_config(self):
@@ -207,7 +227,18 @@ class TestSynthesizerModelWiring:
         assert isinstance(config, KokoroTTSConfig)
         assert config.model == "phonon"
 
-    def test_legacy_default_model_falls_back_to_constant(self):
+    def test_omitted_model_falls_back_to_constant(self):
         with patch("audify.utils.api_config.TTS_MODEL", "kokoro"):
-            config = self._synth(DEFAULT_MODEL)._get_tts_config()
+            config = self._synth(None)._get_tts_config()
         assert config.model == "kokoro"
+
+    def test_explicit_model_is_sent_even_if_it_looks_like_the_old_default(self):
+        xtts = "tts_models/multilingual/multi-dataset/xtts_v2"
+        with patch("audify.utils.api_config.TTS_MODEL", "phonon"):
+            config = self._synth(xtts)._get_tts_config()
+        assert config.model == xtts
+
+    def test_speech_model_is_not_sent_to_openai(self):
+        config = self._synth("kokoro", tts_provider="openai")._get_tts_config()
+        assert isinstance(config, OpenAITTSConfig)
+        assert config.model == OPENAI_TTS_MODEL

@@ -28,7 +28,6 @@ from audify.utils.api_config import (
 from audify.utils.audio import AudioProcessor
 from audify.utils.constants import (
     CHAPTER_TITLE_PAUSE_MS,
-    DEFAULT_MODEL,
     DEFAULT_SPEAKER,
     DEFAULT_TTS_PROVIDER,
     MAX_PART_HOURS,
@@ -104,7 +103,7 @@ class BaseSynthesizer:
     language: str
         Language code for synthesis. Defaults to "en".
         To see available languages, run: `audify --list-languages`
-    model_name: str
+    model_name: Optional[str]
         Model name for synthesis. To see available models, run: `audify --list-models`
     tts_provider: str
         TTS provider to use. Options: "kokoro", "openai", "aws", "google", "qwen".
@@ -119,7 +118,7 @@ class BaseSynthesizer:
         translate: Optional[str],
         save_text: bool,
         language: str = "en",
-        model_name: str = DEFAULT_MODEL,
+        model_name: Optional[str] = None,
         tts_provider: Optional[str] = None,
         llm_model: Optional[str] = None,
         llm_base_url: Optional[str] = None,
@@ -146,13 +145,10 @@ class BaseSynthesizer:
         if self._tts_config is None:
             # Use the target language for synthesis (translated language if translating)
             synthesis_language = self.translate or self.language
-            # DEFAULT_MODEL is the legacy local-XTTS path, never a name the
-            # speech API knows, so it means "use the configured TTS_MODEL".
-            tts_model = (
-                self.model_name
-                if self.model_name and self.model_name != DEFAULT_MODEL
-                else None
-            )
+            # model_name is the Kokoro-compatible API's model (--voice-model);
+            # None means "use TTS_MODEL". It is never sent to other providers,
+            # whose own settings (e.g. OPENAI_TTS_MODEL) choose their model.
+            tts_model = self.model_name if self.tts_provider == "kokoro" else None
             self._tts_config = get_tts_config(
                 provider=self.tts_provider,
                 voice=self.speaker,
@@ -527,7 +523,7 @@ class EpubSynthesizer(BaseSynthesizer):
         translate: Optional[str] = None,
         save_text: bool = False,
         confirm: bool = True,
-        model_name: str = DEFAULT_MODEL,
+        model_name: Optional[str] = None,
         output_dir: Optional[str | Path] = None,
         tts_provider: Optional[str] = None,
         llm_config: Optional[Union[OllamaAPIConfig, CommercialAPIConfig]] = None,
@@ -974,7 +970,7 @@ class PdfSynthesizer(BaseSynthesizer):
         self,
         pdf_path: str | Path,
         language: str = "en",
-        model_name: str = DEFAULT_MODEL,
+        model_name: Optional[str] = None,
         speaker: str = DEFAULT_SPEAKER,
         output_dir: Optional[str | Path] = None,
         file_name: Optional[str] = None,

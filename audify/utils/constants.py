@@ -27,12 +27,19 @@ def _get_config(key: str, default: str = "") -> str:
 
 
 def _get_first_config(keys: tuple[str, ...], default: str = "") -> str:
-    """Return the first non-empty value among *keys* (each via _get_config).
+    """Return the first non-empty value among *keys*, environment first.
 
-    Used for renamed settings: the new name first, then the old one.
+    Used for renamed settings, with the new name first. Every name is looked
+    up in the environment before any is looked up in .keys, so an exported
+    old name still beats a new name written in .keys (the documented
+    env var > .keys > default order).
     """
     for key in keys:
-        value = _get_config(key)
+        value = os.getenv(key)
+        if value:
+            return value
+    for key in keys:
+        value = _keys_config.get(key)
         if value:
             return value
     return default

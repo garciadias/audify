@@ -4,7 +4,14 @@ import os
 import tempfile
 from pathlib import Path
 
-from audify.utils.api_keys import APIKeyManager, get_api_key, get_key_manager
+import pytest
+
+from audify.utils.api_keys import (
+    APIKeyManager,
+    get_api_key,
+    get_key_manager,
+    key_hint,
+)
 
 
 class TestAPIKeyManager:
@@ -146,6 +153,39 @@ class TestAPIKeyManager:
         assert "...03a1" in message
         assert "...14f9" in message
         assert "env-key" not in message.replace("...03a1", "")
+
+    @pytest.mark.parametrize(
+        ("env_key", "file_key"),
+        [("abcd", "efgh-long-file-key"), ("env-long-key-1234", "wxyz")],
+    )
+    def test_short_keys_are_not_logged(
+        self, tmp_path, monkeypatch, caplog, env_key, file_key
+    ):
+        """A key of four characters or so would be logged whole by a tail."""
+        keys_file = tmp_path / ".keys"
+        keys_file.write_text(f"DEEPSEEK_API_KEY={file_key}\n")
+        monkeypatch.setenv("DEEPSEEK_API_KEY", env_key)
+
+        with caplog.at_level("WARNING", logger="audify.utils.api_keys"):
+            APIKeyManager(keys_file).get_key("deepseek")
+
+        message = next(
+            r.getMessage() for r in caplog.records if "overrides" in r.getMessage()
+        )
+        short = min(env_key, file_key, key=len)
+        assert short not in message
+        assert "redacted" in message
+
+    @pytest.mark.parametrize(
+        ("key", "expected"),
+        [
+            ("abcd", "redacted"),
+            ("12345678901", "redacted"),
+            ("123456789012", "ending ...9012"),
+        ],
+    )
+    def test_key_hint_boundary(self, key, expected):
+        assert key_hint(key) == expected
 
     def test_environment_override_of_same_file_key_is_silent(
         self, tmp_path, monkeypatch, caplog

@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 import pytest
 
 from audify.audiobook_creator import DirectoryAudiobookCreator
+from audify.utils.api_config import LLMAuthenticationError
 
 
 class TestDirectoryAudiobookCreatorInitialization:
@@ -410,6 +411,46 @@ class TestDirectoryAudiobookCreatorProcessTextFile:
             result = creator._process_text_file(test_file, 1, "Test")
 
             assert result is None
+
+
+class TestDirectoryAudiobookCreatorAuthFailure:
+    """A rejected LLM key stops the run instead of skipping each file."""
+
+    @patch("audify.audiobook_creator.BaseSynthesizer")
+    def test_text_file_auth_error_propagates(self, mock_base_synth):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            creator = DirectoryAudiobookCreator(
+                directory_path=tmpdir, output_dir=tmpdir
+            )
+            test_file = Path(tmpdir) / "article.txt"
+            test_file.write_text("Some article text")
+            with (
+                patch.object(
+                    creator,
+                    "_generate_text_script",
+                    side_effect=LLMAuthenticationError("key rejected"),
+                ),
+                pytest.raises(LLMAuthenticationError),
+            ):
+                creator._process_text_file(test_file, 1, "Article")
+
+    @patch("audify.audiobook_creator.BaseSynthesizer")
+    def test_single_file_auth_error_propagates(self, mock_base_synth):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            creator = DirectoryAudiobookCreator(
+                directory_path=tmpdir, output_dir=tmpdir
+            )
+            test_file = Path(tmpdir) / "article.txt"
+            test_file.write_text("Some article text")
+            with (
+                patch.object(
+                    creator,
+                    "_process_text_file",
+                    side_effect=LLMAuthenticationError("key rejected"),
+                ),
+                pytest.raises(LLMAuthenticationError),
+            ):
+                creator._process_single_file(test_file, 1)
 
 
 class TestDirectoryAudiobookCreatorCreateM4b:

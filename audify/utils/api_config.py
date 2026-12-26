@@ -42,6 +42,7 @@ try:
 except ImportError:
     google_api_exceptions = None  # type: ignore[assignment]
 
+from audify.utils.api_keys import key_hint
 from audify.utils.constants import (
     AWS_ACCESS_KEY_ID,
     AWS_POLLY_ENGINE,
@@ -1200,8 +1201,9 @@ def get_tts_config(
         voice: Voice identifier for the provider.
         language: Language code (e.g., "en", "es", "fr").
         model: Model name for the Kokoro-compatible API (defaults to
-               ``TTS_MODEL``). Ignored by the other providers, which read
-               their own model settings.
+               ``TTS_MODEL``) or for OpenAI (defaults to
+               ``OPENAI_TTS_MODEL``). AWS, Google and Qwen read their own
+               settings and ignore it.
         **kwargs: Additional provider-specific arguments.
 
     Returns:
@@ -1231,7 +1233,7 @@ def get_tts_config(
         # Map Kokoro voice to OpenAI voice if needed
         if voice and voice in kokoro_to_openai:
             voice = kokoro_to_openai[voice]
-        return OpenAITTSConfig(voice=voice, language=language, **kwargs)
+        return OpenAITTSConfig(voice=voice, language=language, model=model, **kwargs)
     elif provider == "aws":
         # For AWS, use default voice if Kokoro voice provided
         if voice and voice.startswith(("af_", "am_", "bf_", "bm_")):
@@ -1430,7 +1432,7 @@ class CommercialAPIConfig(APIConfig):
             )
         except Exception as exc:
             if _is_llm_auth_error(exc):
-                tail = f" (key ending ...{self.api_key[-4:]})" if self.api_key else ""
+                tail = f" (key {key_hint(self.api_key)})" if self.api_key else ""
                 raise LLMAuthenticationError(
                     f"{self.model} rejected the API key{tail}. Check the provider "
                     "key in your environment and in .keys; an exported "

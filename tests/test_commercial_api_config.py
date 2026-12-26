@@ -179,7 +179,9 @@ class TestCommercialAPIAuthErrors:
 
     def test_deepseek_400_bad_key_raises_auth_error(self):
         """DeepSeek reports a bad key as HTTP 400 (BadRequestError)."""
-        config = CommercialAPIConfig(model="deepseek-chat", api_key="sk-old03a1")
+        config = CommercialAPIConfig(
+            model="deepseek-chat", api_key="sk-oldkey-03a1"
+        )
         exc = litellm_exceptions.BadRequestError(
             message='DeepseekException - {"error":{"message":"Authentication '
             'Fails, Your api key: ****03a1 is invalid","type":'
@@ -199,8 +201,11 @@ class TestCommercialAPIAuthErrors:
             message="bad key", llm_provider="deepseek", model="deepseek-chat"
         )
         with patch("audify.utils.api_config.completion", side_effect=exc):
-            with pytest.raises(LLMAuthenticationError):
+            with pytest.raises(LLMAuthenticationError) as excinfo:
                 config.generate(user_prompt="hi")
+        # An 8-character key is too short to show any of it.
+        assert "(key redacted)" in str(excinfo.value)
+        assert "-key" not in str(excinfo.value).split("Provider message")[0]
 
     def test_other_bad_request_is_not_auth_error(self):
         config = CommercialAPIConfig(model="deepseek-chat", api_key="test-key")
