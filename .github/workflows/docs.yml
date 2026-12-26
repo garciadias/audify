@@ -31,6 +31,10 @@ jobs:
           enable-cache: true
 
       - name: Build documentation with uv
+        # .python-version pins 3.11 for development; the docs group is gated
+        # to 3.13 (pyproject.toml), so make uv use the interpreter set up above.
+        env:
+          UV_PYTHON: "3.13"
         run: |
           uv sync --frozen --group docs
           uv run task docs
