@@ -1659,28 +1659,50 @@ class TestEpubReaderTocGrouping:
 
 
 class TestCalibreIndexSplitNames:
-    """Calibre names every spine item index_split_NNN.html."""
+    """Calibre names every spine item index_split_NNN.html.
+
+    The other names come from a survey of 271 EPUBs (10,066 documents): each
+    is back matter that the substring rule skips, including joined names that
+    a whole-word rule would miss. Names are lowercased, as the callers pass
+    them.
+    """
 
     @pytest.mark.parametrize(
         "item_name",
-        ["index_split_000.html", "INDEX_SPLIT_012.xhtml", "chapter_notes.xhtml"],
+        ["index_split_000.html", "text/index_split_012.xhtml", "chapter_01.xhtml"],
     )
-    def test_split_and_compound_names_are_kept(self, item_name):
+    def test_calibre_split_files_and_chapters_are_kept(self, item_name):
         assert EpubReader._should_skip_document_by_name(item_name) is False
 
     @pytest.mark.parametrize(
         "item_name",
-        ["notes.html", "NOTES_12.xhtml", "toc.xhtml", "cover.xhtml", "index.html"],
+        [
+            # single tokens
+            "notes.html",
+            "toc.xhtml",
+            "cover.xhtml",
+            "index.html",
+            # back matter named with a separator
+            "oebps/text/appendix-a.xhtml",
+            "ops/xhtml/chapter1_notes.xhtml",
+            "oebps/xhtml/notes-ch3.xhtml",
+            "oebps/xhtml/mini_toc.xhtml",
+            "oebps/author_bios.html",
+            # joined names that only substring matching catches
+            "oebps/navigation.xhtml",
+            "oebps/xhtml/appendixa.html",
+            "oebps/text/coverpage.xhtml",
+            "e9781/xhtml/authorbio.xhtml",
+            "oebps/endnotes.xhtml",
+            "oebps/discover-page.xhtml",
+            # a folder name counts too
+            "oebps/notes/01.xhtml",
+        ],
     )
-    def test_single_word_non_chapter_names_are_skipped(self, item_name):
+    def test_back_matter_is_skipped(self, item_name):
         assert EpubReader._should_skip_document_by_name(item_name) is True
 
-    def test_token_matches_whole_word_only(self):
-        assert EpubReader._should_skip_document_by_name("biography.xhtml") is False
-
-    @pytest.mark.parametrize(
-        "item_name",
-        ["cover_page.xhtml", "Text/toc.xhtml", "OEBPS/footnotes.html", "nav.xhtml"],
-    )
-    def test_tokens_with_filler_words_or_folders_are_skipped(self, item_name):
-        assert EpubReader._should_skip_document_by_name(item_name) is True
+    def test_only_calibre_split_names_are_exempt(self):
+        # A real index that is not a Calibre split file is still skipped.
+        assert EpubReader._should_skip_document_by_name("index_terms.html") is True
+        assert EpubReader._should_skip_document_by_name("index_split.html") is True

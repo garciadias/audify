@@ -93,8 +93,6 @@ NON_CHAPTER_FILENAME_TOKENS = [
     "colophon",
     "bio",
     "notes",
-    "footnotes",
-    "endnotes",
     "notas",
     "appendix",
     "apendice",
@@ -108,13 +106,8 @@ NON_CHAPTER_FILENAME_TOKENS = [
     "referencias",
 ]
 
-# Words that can accompany a non-chapter token without making the file a
-# chapter: "cover_page", "front_matter_toc". Any other word ("split",
-# "chapter", "part") marks real content, so Calibre's index_split_NNN.html
-# spine items and chapter_notes.xhtml are kept.
-NON_CHAPTER_FILLER_WORDS = {"page", "pages", "front", "back", "matter"}
-
-_FILENAME_WORD = re.compile(r"[^\W\d_]+")
+# Calibre names every spine item of a converted book index_split_NNN.html.
+_CALIBRE_SPLIT_FILE = re.compile(r"(^|/)index_split_\d+\.x?html?$")
 
 
 class EpubReader(Reader):
@@ -550,25 +543,19 @@ class EpubReader(Reader):
 
     @staticmethod
     def _should_skip_document_by_name(item_name: str) -> bool:
-        """Return True if the item's file name marks non-chapter content.
+        """Return True if the item name contains any tokens that typically
+        identify non-chapter content.
 
-        The stem is split into words (numbers and punctuation dropped) and the
-        file is skipped only when every word is a non-chapter token or filler,
-        with at least one token: ``notes.html``, ``NOTES_12.xhtml`` and
-        ``cover_page.xhtml`` are skipped, while ``index_split_000.html``
-        (Calibre's name for every spine item), ``chapter_notes.xhtml`` and
-        ``biography.xhtml`` are kept. Matching whole words, not substrings,
-        is what keeps "bio" from matching "biography" and "index" from
-        matching every Calibre chapter.
+        Tokens match as substrings of the whole lowercased path, so joined
+        names such as ``navigation.xhtml``, ``appendixa.html``,
+        ``authorbio.xhtml`` and ``notes/01.xhtml`` are caught too. Calibre's
+        ``index_split_NNN.html`` is the one exception: Calibre gives that name
+        to every spine item of a converted book, so matching ``index`` there
+        skipped the whole book.
         """
-        stem = Path(item_name).stem.lower()
-        words = _FILENAME_WORD.findall(stem)
-        tokens = set(NON_CHAPTER_FILENAME_TOKENS)
-        if not any(word in tokens for word in words):
+        if _CALIBRE_SPLIT_FILE.search(item_name):
             return False
-        return all(
-            word in tokens or word in NON_CHAPTER_FILLER_WORDS for word in words
-        )
+        return any(token in item_name for token in NON_CHAPTER_FILENAME_TOKENS)
 
     @staticmethod
     def _decode_item_content(item) -> str:
