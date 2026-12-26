@@ -33,6 +33,7 @@ from audify.utils.constants import (
     MAX_PART_HOURS,
     OUTPUT_BASE_DIR,
     TTS_API_BASE_URL,
+    TTS_MODEL,
 )
 from audify.utils.logging_utils import setup_logging
 from audify.utils.m4b_builder import (
@@ -149,6 +150,16 @@ class BaseSynthesizer:
             # None means "use TTS_MODEL". It is never sent to other providers,
             # whose own settings (e.g. OPENAI_TTS_MODEL) choose their model.
             tts_model = self.model_name if self.tts_provider == "kokoro" else None
+            if self.tts_provider != "kokoro" and self.model_name not in (
+                None,
+                TTS_MODEL,
+            ):
+                logger.info(
+                    f"Ignoring --voice-model {self.model_name!r} for provider "
+                    f"{self.tts_provider!r}; it applies to the Kokoro-compatible "
+                    "API only. Set the provider's own model setting instead "
+                    "(e.g. OPENAI_TTS_MODEL)."
+                )
             self._tts_config = get_tts_config(
                 provider=self.tts_provider,
                 voice=self.speaker,

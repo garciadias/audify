@@ -116,3 +116,12 @@ These variables control pipeline behaviour during audiobook creation:
 |----------|---------|-------------|
 | `AUDIFY_STRICT_TTS_PREFLIGHT` | `0` | Set to `1` to fail immediately if TTS provider is unavailable |
 | `AUDIFY_SKIP_TTS_PREFLIGHT` | `0` | Set to `1` to skip TTS availability checks entirely |
+
+The preflight runs before any LLM work. For every provider it checks that the
+service answers. For the `kokoro` provider (any Kokoro-compatible speech API) it
+then synthesizes one short sentence with the configured `TTS_MODEL` and voice,
+because a server can answer while lacking that model or voice: Ollama lists its
+models whatever you ask for, and only the speech request says `model "kokoro"
+not found` or `voice "Clarice" not found`. Audiobooks stop on a failed
+preflight; other tasks log a warning and continue unless
+`AUDIFY_STRICT_TTS_PREFLIGHT=1`.

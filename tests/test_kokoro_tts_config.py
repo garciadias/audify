@@ -113,6 +113,74 @@ class TestKokoroRequestErrors:
         assert "after 1 attempt." in caplog.text
 
 
+class TestProbeSpeech:
+    def _config(self):
+        return KokoroTTSConfig(
+            base_url="http://host:31434/v1/audio", voice="Isadora", model="phonon"
+        )
+
+    def _response(self, status, body=b""):
+        response = requests.Response()
+        response.status_code = status
+        response._content = body
+        return response
+
+    @patch("audify.utils.api_config.requests.post")
+    def test_audio_means_ok(self, mock_post):
+        mock_post.return_value = self._response(200, b"RIFF....WAVE")
+        assert self._config().probe_speech() is None
+        sent = mock_post.call_args.kwargs["json"]
+        assert (sent["model"], sent["voice"]) == ("phonon", "Isadora")
+
+    @patch("audify.utils.api_config.requests.post")
+    def test_rejection_reports_the_server_reason(self, mock_post):
+        mock_post.return_value = self._response(
+            400, b'{"error":{"message":"voice \\"Isadora\\" not found"}}'
+        )
+        problem = self._config().probe_speech()
+        assert "HTTP 400" in problem
+        assert "not found" in problem
+        assert "'phonon'" in problem
+
+    @patch("audify.utils.api_config.requests.post")
+    def test_empty_audio_is_a_failure(self, mock_post):
+        mock_post.return_value = self._response(200, b"")
+        assert "no audio" in self._config().probe_speech()
+
+    @patch(
+        "audify.utils.api_config.requests.post",
+        side_effect=requests.ConnectionError("refused"),
+    )
+    def test_unreachable(self, mock_post):
+        assert "could not be reached" in self._config().probe_speech()
+
+
+class TestGooglePythonVersionWarningFilter:
+    @pytest.mark.parametrize(
+        "message",
+        [
+            "You are using a Python version (3.11.11) which Google will stop "
+            "supporting in new releases of google.api_core once it reaches its "
+            "end of life (2027-10-04).",
+            "You are using a Python version (3.9.0) past its end of life.",
+            "You are using a non-supported Python version (3.8.0). Google will "
+            "not post any further updates to google.api_core.",
+        ],
+    )
+    def test_every_variant_is_silenced(self, message):
+        import warnings
+
+        from audify.utils.api_config import GOOGLE_PYTHON_VERSION_WARNING
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            warnings.filterwarnings(
+                "ignore", message=GOOGLE_PYTHON_VERSION_WARNING, category=FutureWarning
+            )
+            warnings.warn(message, FutureWarning, stacklevel=1)
+        assert caught == []
+
+
 class TestKokoroEndpoints:
     @pytest.mark.parametrize(
         ("base_url", "expected"),
@@ -265,6 +333,20 @@ class TestSynthesizerModelWiring:
         with patch("audify.utils.api_config.TTS_MODEL", "phonon"):
             config = self._synth(xtts)._get_tts_config()
         assert config.model == xtts
+
+    def test_ignored_voice_model_is_reported(self, caplog):
+        synth = self._synth("tts-1-hd", tts_provider="openai")
+        with caplog.at_level("INFO", logger="audify.text_to_speech"):
+            synth._get_tts_config()
+        assert "Ignoring --voice-model 'tts-1-hd'" in caplog.text
+
+    def test_default_voice_model_is_not_reported(self, caplog):
+        from audify.utils.constants import TTS_MODEL
+
+        synth = self._synth(TTS_MODEL, tts_provider="openai")
+        with caplog.at_level("INFO", logger="audify.text_to_speech"):
+            synth._get_tts_config()
+        assert "Ignoring --voice-model" not in caplog.text
 
     def test_speech_model_is_not_sent_to_openai(self):
         config = self._synth("kokoro", tts_provider="openai")._get_tts_config()

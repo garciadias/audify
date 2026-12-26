@@ -42,6 +42,7 @@ from audify.text_to_speech import BaseSynthesizer, TTSSynthesisError
 from audify.translate import translate_sentence
 from audify.utils.api_config import (
     CommercialAPIConfig,
+    KokoroTTSConfig,
     LLMAuthenticationError,
     OllamaAPIConfig,
 )
@@ -633,6 +634,28 @@ class AudiobookCreator(BaseSynthesizer):
                 + "Continuing anyway (set AUDIFY_STRICT_TTS_PREFLIGHT=1 to fail "
                 "fast, or AUDIFY_SKIP_TTS_PREFLIGHT=1 to skip checks entirely)."
             )
+            return
+
+        # Reachable is not the same as able to speak: Ollama answers its
+        # model list whatever the model or voice. One short synthesis through
+        # the Kokoro-compatible API catches a wrong TTS_MODEL or voice before
+        # the LLM processes the whole book. Other providers bill per request,
+        # so they are not probed.
+        if isinstance(tts_config, KokoroTTSConfig):
+            problem = tts_config.probe_speech()
+            if problem:
+                error_msg = (
+                    f"TTS provider '{self.tts_provider}' is reachable but cannot "
+                    f"synthesize: {problem}. Check TTS_MODEL (--voice-model) "
+                    "and the voice (--voice) against what the server offers."
+                )
+                strict_preflight = self.task_name == "audiobook" or _env_flag(
+                    "AUDIFY_STRICT_TTS_PREFLIGHT", default=False
+                )
+                if strict_preflight:
+                    logger.error(error_msg)
+                    raise RuntimeError(error_msg)
+                logger.warning(error_msg + " Continuing anyway.")
             return
 
         logger.info(f"✓ TTS provider '{self.tts_provider}' is available and ready")

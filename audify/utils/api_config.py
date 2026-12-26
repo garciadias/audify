@@ -28,20 +28,6 @@ from botocore.exceptions import (
 from litellm import completion
 from litellm import exceptions as litellm_exceptions
 
-try:
-    # google.api_core warns at import time that the running Python will lose
-    # support in a future release. It is imported here only for exception
-    # types, so the notice is noise on every CLI run.
-    with warnings.catch_warnings():
-        warnings.filterwarnings(
-            "ignore",
-            message=r"You are using a Python version",
-            category=FutureWarning,
-        )
-        from google.api_core import exceptions as google_api_exceptions
-except ImportError:
-    google_api_exceptions = None  # type: ignore[assignment]
-
 from audify.utils.api_keys import key_hint
 from audify.utils.constants import (
     AWS_ACCESS_KEY_ID,
@@ -68,6 +54,26 @@ from audify.utils.constants import (
     TTS_MODEL,
     _keys_config,
 )
+
+# google.api_core warns at import time about the running Python's support
+# window. Its texts begin "You are using a Python version" (end of life soon,
+# or already past it) and "You are using a non-supported Python version";
+# filterwarnings matches from the start of the message, so the pattern must
+# allow the word in between.
+GOOGLE_PYTHON_VERSION_WARNING = r"You are using a .*Python version"
+
+try:
+    # Imported here only for exception types, so the notice is noise on every
+    # CLI run.
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            "ignore",
+            message=GOOGLE_PYTHON_VERSION_WARNING,
+            category=FutureWarning,
+        )
+        from google.api_core import exceptions as google_api_exceptions
+except ImportError:
+    google_api_exceptions = None  # type: ignore[assignment]
 
 # LiteLLM prints a "Give Feedback / Provider List" banner on every exception,
 # which buries the real error. Audify logs the exception itself.
@@ -154,6 +160,13 @@ def _is_llm_auth_error(exc: BaseException) -> bool:
         return True
     message = str(exc).lower()
     return any(marker in message for marker in _AUTH_ERROR_MARKERS)
+
+
+def _is_permission_denied(exc: BaseException) -> bool:
+    """Return True for a 403: refused, which is not always a bad key."""
+    return isinstance(
+        exc, litellm_exceptions.PermissionDeniedError
+    ) or _extract_status_code(exc) == 403
 
 
 def _extract_status_code(exc: BaseException) -> Optional[int]:
@@ -516,6 +529,39 @@ class KokoroTTSConfig(TTSAPIConfig):
         except requests.RequestException as e:
             logger.error(f"Failed to fetch Kokoro voices: {e}")
             return []
+
+    def probe_speech(self) -> Optional[str]:
+        """Synthesize one short sentence; return None, or why it failed.
+
+        :meth:`is_available` only proves the server answers (its voice or
+        model list). This proves the configured model and voice can actually
+        speak, so a wrong ``TTS_MODEL`` or voice name is caught before any
+        LLM work instead of at the first episode.
+        """
+        try:
+            response = requests.post(
+                self.speech_url,
+                json={
+                    "model": self.model,
+                    "input": "Ok.",
+                    "voice": self.voice,
+                    "response_format": "wav",
+                    "lang_code": LANG_CODES.get(self.language, "a"),
+                    "speed": 1.0,
+                },
+                timeout=self.timeout,
+            )
+        except requests.RequestException as e:
+            return f"{self.speech_url} could not be reached: {e}"
+        if response.status_code != 200:
+            detail = _response_detail(requests.HTTPError(response=response))
+            return (
+                f"{self.speech_url} answered HTTP {response.status_code} for "
+                f"model {self.model!r}, voice {self.voice!r}{detail}"
+            )
+        if not response.content:
+            return f"{self.speech_url} returned no audio"
+        return None
 
     def synthesize(self, text: str, output_path: Path) -> bool:
         """Synthesize text using Kokoro API."""
@@ -1470,8 +1516,19 @@ class CommercialAPIConfig(APIConfig):
         except Exception as exc:
             if _is_llm_auth_error(exc):
                 tail = f" (key {key_hint(self.api_key)})" if self.api_key else ""
+                if _is_permission_denied(exc):
+                    # 403 is also what a proxy, firewall or regional block
+                    # returns, so do not claim the key is the cause.
+                    lead = (
+                        f"{self.model} refused the request (HTTP 403). Usually "
+                        f"the API key{tail} is not allowed this model, but a "
+                        "proxy, firewall or regional block returns 403 too. "
+                        "If the key is right, check the network path. "
+                    )
+                else:
+                    lead = f"{self.model} rejected the API key{tail}. "
                 raise LLMAuthenticationError(
-                    f"{self.model} rejected the API key{tail}. Check the provider "
+                    lead + "Check the provider "
                     "key in your environment and in .keys; an exported "
                     "environment variable takes precedence over .keys. "
                     f"Provider message: {exc}"

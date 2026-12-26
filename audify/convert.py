@@ -15,7 +15,7 @@ from audify.utils.constants import TTS_API_BASE_URL
 
 def get_available_models_and_voices():
     """Get available models and voices from Kokoro API."""
-    from audify.utils.api_config import _retry_request
+    from audify.utils.api_config import _retry_request, parse_voice_list
 
     def _fetch():
         models_response = requests.get(f"{TTS_API_BASE_URL}/models", timeout=10)
@@ -28,9 +28,7 @@ def get_available_models_and_voices():
         )
         voices_response.raise_for_status()
         voices_data = voices_response.json().get("voices", [])
-        # Kokoro-FastAPI v0.4.0+ returns [{"id": "...", "name": "..."}];
-        # earlier versions returned plain strings.
-        voices = sorted(v["id"] if isinstance(v, dict) else v for v in voices_data)
+        voices = sorted(parse_voice_list(voices_data))
         return models, voices
 
     try:

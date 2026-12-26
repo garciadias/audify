@@ -166,7 +166,6 @@ DEFAULT_LANGUAGE_LIST = [
     "hi",
 ]
 DEFAULT_SPEAKER = "ef_dora"
-DEFAULT_MODEL = "tts_models/multilingual/multi-dataset/xtts_v2"
 DEFAULT_ENGINE = "kokoro"
 
 # Longest single M4B Audify writes, in hours. MP4 with AAC can hold far more,

@@ -3,6 +3,7 @@
 import os
 from unittest.mock import MagicMock, patch
 
+import httpx
 import pytest
 from litellm import exceptions as litellm_exceptions
 
@@ -206,6 +207,26 @@ class TestCommercialAPIAuthErrors:
         # An 8-character key is too short to show any of it.
         assert "(key redacted)" in str(excinfo.value)
         assert "-key" not in str(excinfo.value).split("Provider message")[0]
+
+    def test_403_does_not_blame_the_key_alone(self):
+        config = CommercialAPIConfig(
+            model="deepseek-chat", api_key="fake-old-key-03a1"
+        )
+        exc = litellm_exceptions.PermissionDeniedError(
+            message="Forbidden",
+            llm_provider="deepseek",
+            model="deepseek-chat",
+            response=httpx.Response(
+                403, request=httpx.Request("POST", "https://api.example")
+            ),
+        )
+        with patch("audify.utils.api_config.completion", side_effect=exc):
+            with pytest.raises(LLMAuthenticationError) as excinfo:
+                config.generate(user_prompt="hi")
+        message = str(excinfo.value)
+        assert "refused the request (HTTP 403)" in message
+        assert "proxy, firewall or regional block" in message
+        assert "rejected the API key" not in message
 
     def test_other_bad_request_is_not_auth_error(self):
         config = CommercialAPIConfig(model="deepseek-chat", api_key="test-key")

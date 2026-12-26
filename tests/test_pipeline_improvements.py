@@ -167,6 +167,57 @@ class TestVerifyTTSProviderAvailable:
         assert "Configured API URL" not in str(exc_info.value)
 
 
+class TestSpeechProbePreflight:
+    """Reachable is not enough: the Kokoro-compatible API must also speak."""
+
+    def _creator(self, task_name, probe_result):
+        from audify.utils.api_config import KokoroTTSConfig
+
+        config = MagicMock(spec=KokoroTTSConfig)
+        config.is_available.return_value = True
+        config.probe_speech.return_value = probe_result
+        creator = _make_creator(task_name=task_name)
+        creator._tts_config = config
+        creator._get_tts_config = Mock(return_value=config)
+        return creator, config
+
+    @pytest.fixture(autouse=True)
+    def _env(self, monkeypatch):
+        monkeypatch.delenv("AUDIFY_SKIP_TTS_PREFLIGHT", raising=False)
+        monkeypatch.delenv("AUDIFY_STRICT_TTS_PREFLIGHT", raising=False)
+
+    def test_failed_probe_stops_an_audiobook(self):
+        creator, _ = self._creator("audiobook", "HTTP 400: voice 'Clarice' not found")
+        with pytest.raises(RuntimeError, match="cannot synthesize.*Clarice"):
+            creator._verify_tts_provider_available()
+
+    def test_failed_probe_warns_for_other_tasks(self, caplog):
+        creator, _ = self._creator("podcast", "HTTP 404: model not found")
+        with caplog.at_level("WARNING"):
+            creator._verify_tts_provider_available()
+        assert "model not found" in caplog.text
+
+    def test_passing_probe_is_silent(self):
+        creator, config = self._creator("audiobook", None)
+        creator._verify_tts_provider_available()
+        config.probe_speech.assert_called_once()
+
+    def test_unavailable_provider_is_not_probed(self):
+        creator, config = self._creator("podcast", None)
+        config.is_available.return_value = False
+        creator._verify_tts_provider_available()
+        config.probe_speech.assert_not_called()
+
+    def test_other_providers_are_not_probed(self):
+        config = MagicMock()  # not a KokoroTTSConfig: billed per request
+        config.is_available.return_value = True
+        creator = _make_creator(task_name="audiobook", tts_provider="openai")
+        creator._tts_config = config
+        creator._get_tts_config = Mock(return_value=config)
+        creator._verify_tts_provider_available()
+        config.probe_speech.assert_not_called()
+
+
 # ---------------------------------------------------------------------------
 # _save_chapter_titles / _load_chapter_titles
 # ---------------------------------------------------------------------------
