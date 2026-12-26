@@ -28,6 +28,7 @@ dependencies = [
     "rich>=13.0.0",
     "tqdm>=4.67.1",
     "pydub>=0.25.1",
+    "audioop-lts>=0.2.1; python_version >= '3.13'",  # pydub needs audioop, removed in 3.13
     "reportlab>=4.4.3",
     "boto3-stubs>=1.42.37",
     "boto3>=1.42.37",
@@ -69,11 +70,15 @@ dev = [
     "pipreqs>=0.5.0",
 ]
 gpu = ["black>=25.1.0"]
+# Docs build on Python 3.13 only (docs.yml, .readthedocs.yaml). The marker
+# keeps docutils out of the 3.11/3.12 lock forks, where Sphinx caps it below
+# the patched release; Sphinx 9.2 is the first to allow it and needs 3.13.
 docs = [
-    "sphinx>=7.0",
-    "sphinx-rtd-theme>=2.0",
-    "myst-parser>=3.0",
-    "sphinxcontrib-mermaid>=0.9",
+    "sphinx>=9.2.0; python_version >= '3.13'",
+    "docutils>=0.23.1; python_version >= '3.13'",  # GHSA-c3cf-rq9c-2hg9, GHSA-v94f-35v7-v735
+    "sphinx-rtd-theme>=2.0; python_version >= '3.13'",
+    "myst-parser>=3.0; python_version >= '3.13'",
+    "sphinxcontrib-mermaid>=0.9; python_version >= '3.13'",
 ]
 
 [tool.coverage.report]
