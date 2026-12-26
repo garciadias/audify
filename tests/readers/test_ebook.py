@@ -1656,3 +1656,31 @@ class TestEpubReaderTocGrouping:
         chapters = reader._get_chapters_grouped_by_toc()
         assert len(chapters) == 4
         assert all("Valid content" in ch for ch in chapters)
+
+
+class TestCalibreIndexSplitNames:
+    """Calibre names every spine item index_split_NNN.html."""
+
+    @pytest.mark.parametrize(
+        "item_name",
+        ["index_split_000.html", "INDEX_SPLIT_012.xhtml", "chapter_notes.xhtml"],
+    )
+    def test_split_and_compound_names_are_kept(self, item_name):
+        assert EpubReader._should_skip_document_by_name(item_name) is False
+
+    @pytest.mark.parametrize(
+        "item_name",
+        ["notes.html", "NOTES_12.xhtml", "toc.xhtml", "cover.xhtml", "index.html"],
+    )
+    def test_single_word_non_chapter_names_are_skipped(self, item_name):
+        assert EpubReader._should_skip_document_by_name(item_name) is True
+
+    def test_token_matches_whole_word_only(self):
+        assert EpubReader._should_skip_document_by_name("biography.xhtml") is False
+
+    @pytest.mark.parametrize(
+        "item_name",
+        ["cover_page.xhtml", "Text/toc.xhtml", "OEBPS/footnotes.html", "nav.xhtml"],
+    )
+    def test_tokens_with_filler_words_or_folders_are_skipped(self, item_name):
+        assert EpubReader._should_skip_document_by_name(item_name) is True
