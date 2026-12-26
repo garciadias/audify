@@ -413,6 +413,56 @@ class TestDirectoryAudiobookCreatorProcessTextFile:
             assert result is None
 
 
+class TestDirectoryAudiobookCreatorPreflight:
+    """Text files reach the LLM directly, so the TTS check runs up front."""
+
+    def _creator(self, tmpdir, mode):
+        (Path(tmpdir) / "article.txt").write_text("Some article text")
+        creator = DirectoryAudiobookCreator(
+            directory_path=tmpdir, output_dir=tmpdir, mode=mode, confirm=False
+        )
+        return creator
+
+    @patch("audify.audiobook_creator.BaseSynthesizer")
+    def test_failed_preflight_stops_before_any_file(self, mock_base_synth, monkeypatch):
+        monkeypatch.delenv("AUDIFY_SKIP_TTS_PREFLIGHT", raising=False)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            creator = self._creator(tmpdir, "full")
+            with (
+                patch(
+                    "audify.audiobook_creator.verify_tts_ready",
+                    side_effect=RuntimeError("cannot synthesize"),
+                ),
+                patch.object(creator, "_process_single_file") as process,
+                pytest.raises(RuntimeError, match="cannot synthesize"),
+            ):
+                creator.synthesize()
+            process.assert_not_called()
+
+    @patch("audify.audiobook_creator.BaseSynthesizer")
+    def test_process_only_skips_preflight(self, mock_base_synth):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            creator = self._creator(tmpdir, "process")
+            with (
+                patch("audify.audiobook_creator.verify_tts_ready") as verify,
+                patch.object(creator, "_process_single_file", return_value=None),
+            ):
+                creator.synthesize()
+            verify.assert_not_called()
+
+    @patch("audify.audiobook_creator.BaseSynthesizer")
+    def test_skip_flag_skips_preflight(self, mock_base_synth, monkeypatch):
+        monkeypatch.setenv("AUDIFY_SKIP_TTS_PREFLIGHT", "1")
+        with tempfile.TemporaryDirectory() as tmpdir:
+            creator = self._creator(tmpdir, "full")
+            with (
+                patch("audify.audiobook_creator.verify_tts_ready") as verify,
+                patch.object(creator, "_process_single_file", return_value=None),
+            ):
+                creator.synthesize()
+            verify.assert_not_called()
+
+
 class TestDirectoryAudiobookCreatorAuthFailure:
     """A rejected LLM key stops the run instead of skipping each file."""
 

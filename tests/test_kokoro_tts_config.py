@@ -147,12 +147,32 @@ class TestProbeSpeech:
         mock_post.return_value = self._response(200, b"")
         assert "no audio" in self._config().probe_speech()
 
+    @patch("audify.utils.api_config.time.sleep")
     @patch(
         "audify.utils.api_config.requests.post",
         side_effect=requests.ConnectionError("refused"),
     )
-    def test_unreachable(self, mock_post):
+    def test_unreachable_after_retries(self, mock_post, mock_sleep):
         assert "could not be reached" in self._config().probe_speech()
+        assert mock_post.call_count == 3
+
+    @patch("audify.utils.api_config.time.sleep")
+    @patch("audify.utils.api_config.requests.post")
+    def test_transient_failures_are_retried(self, mock_post, mock_sleep):
+        mock_post.side_effect = [
+            requests.ConnectionError("blip"),
+            self._response(503, b"loading"),
+            self._response(200, b"RIFF....WAVE"),
+        ]
+        assert self._config().probe_speech() is None
+        assert mock_post.call_count == 3
+
+    @patch("audify.utils.api_config.time.sleep")
+    @patch("audify.utils.api_config.requests.post")
+    def test_a_4xx_is_not_retried(self, mock_post, mock_sleep):
+        mock_post.return_value = self._response(404, b'{"error":{"message":"x"}}')
+        assert "HTTP 404" in self._config().probe_speech()
+        assert mock_post.call_count == 1
 
 
 class TestGooglePythonVersionWarningFilter:

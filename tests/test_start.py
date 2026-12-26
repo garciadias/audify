@@ -881,3 +881,19 @@ def test_get_available_models_and_voices_name_only_voices(mock_get):
 
     assert models == ["phonon"]
     assert voices == ["Easton", "Zoey"]
+
+
+@patch("requests.get")
+def test_get_available_models_and_voices_keeps_models_on_voices_404(mock_get):
+    """Ollama lists models but has no voices endpoint."""
+    models_response = Mock()
+    models_response.status_code = 200
+    models_response.raise_for_status.return_value = None
+    models_response.json.return_value = {"data": [{"id": "phonon"}]}
+    voices_response = Mock()
+    voices_response.status_code = 404
+    mock_get.side_effect = lambda url, **kwargs: (
+        models_response if "models" in url else voices_response
+    )
+
+    assert convert.get_available_models_and_voices() == (["phonon"], [])

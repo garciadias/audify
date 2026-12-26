@@ -89,6 +89,9 @@ T = TypeVar("T")
 # ---------------------------------------------------------------------------
 
 _DEFAULT_MAX_RETRIES = 5
+# The preflight probe gives up sooner than synthesis: it only has to tell a
+# blip from a server that is down.
+_PROBE_MAX_RETRIES = 3
 _DEFAULT_RETRY_DELAY = 5.0  # seconds between retries
 
 _LITELLM_RETRY_EXCEPTIONS: tuple[type[BaseException], ...] = (
@@ -538,7 +541,8 @@ class KokoroTTSConfig(TTSAPIConfig):
         speak, so a wrong ``TTS_MODEL`` or voice name is caught before any
         LLM work instead of at the first episode.
         """
-        try:
+
+        def _post() -> requests.Response:
             response = requests.post(
                 self.speech_url,
                 json={
@@ -550,6 +554,19 @@ class KokoroTTSConfig(TTSAPIConfig):
                     "speed": 1.0,
                 },
                 timeout=self.timeout,
+            )
+            # A 5xx (a server still loading the model, a restart) is retried
+            # like synthesis would retry it; a 4xx is an answer, not retried.
+            if response.status_code >= 500:
+                response.raise_for_status()
+            return response
+
+        try:
+            response = _retry_request(
+                _post,
+                api_name=f"TTS preflight ({self.speech_url})",
+                max_retries=_PROBE_MAX_RETRIES,
+                reraise=True,
             )
         except requests.RequestException as e:
             return f"{self.speech_url} could not be reached: {e}"

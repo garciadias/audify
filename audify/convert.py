@@ -26,6 +26,9 @@ def get_available_models_and_voices():
         voices_response = requests.get(
             f"{TTS_API_BASE_URL}/audio/voices", timeout=10
         )
+        if voices_response.status_code == 404:
+            # Servers such as Ollama list models but not voices.
+            return models, []
         voices_response.raise_for_status()
         voices_data = voices_response.json().get("voices", [])
         voices = sorted(parse_voice_list(voices_data))
