@@ -891,6 +891,8 @@ class TestAudiobookCreatorCreateSeries:
         creator = AudiobookCreator.__new__(AudiobookCreator)
         creator.confirm = True
         creator.max_chapters = None
+        creator.chapter_selection = None
+        creator.source_chapter_numbers = None
         creator.translate = None
         creator.resolved_language = "en"
         creator.scripts_path = Path("/fake/scripts")
@@ -937,6 +939,8 @@ class TestAudiobookCreatorCreateSeries:
         creator = AudiobookCreator.__new__(AudiobookCreator)
         creator.confirm = False
         creator.max_chapters = None
+        creator.chapter_selection = None
+        creator.source_chapter_numbers = None
         creator.translate = None
         creator.resolved_language = "en"
         creator.scripts_path = Path("/fake/scripts")
@@ -975,6 +979,8 @@ class TestAudiobookCreatorCreateSeries:
         creator = AudiobookCreator.__new__(AudiobookCreator)
         creator.confirm = True
         creator.max_chapters = None
+        creator.chapter_selection = None
+        creator.source_chapter_numbers = None
 
         mock_reader = Mock(spec=EpubReader)
         mock_reader.get_chapters.return_value = ["Chapter 1 content"]
@@ -991,6 +997,8 @@ class TestAudiobookCreatorCreateSeries:
         creator = AudiobookCreator.__new__(AudiobookCreator)
         creator.confirm = True  # Force script generation instead of loading
         creator.max_chapters = 2
+        creator.chapter_selection = None
+        creator.source_chapter_numbers = None
         creator.translate = None
         creator.resolved_language = "en"
         creator.chapter_titles = []
@@ -1031,6 +1039,8 @@ class TestAudiobookCreatorCreateSeries:
         creator = AudiobookCreator.__new__(AudiobookCreator)
         creator.confirm = False
         creator.max_chapters = None
+        creator.chapter_selection = None
+        creator.source_chapter_numbers = None
         creator.translate = None
         creator.resolved_language = "en"
         creator.chapter_titles = []
@@ -1074,6 +1084,8 @@ class TestAudiobookCreatorCreateSeries:
         creator = AudiobookCreator.__new__(AudiobookCreator)
         creator.confirm = False
         creator.max_chapters = None
+        creator.chapter_selection = None
+        creator.source_chapter_numbers = None
         creator.translate = None
         creator.resolved_language = "en"
         creator.chapter_titles = []

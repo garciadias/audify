@@ -106,6 +106,9 @@ NON_CHAPTER_FILENAME_TOKENS = [
     "referencias",
 ]
 
+# Calibre names every spine item of a converted book index_split_NNN.html.
+_CALIBRE_SPLIT_FILE = re.compile(r"(^|/)index_split_\d+\.x?html?$")
+
 
 class EpubReader(Reader):
     """Reader for EPUB ebook files, providing content extraction and chapter splitting.
@@ -542,7 +545,16 @@ class EpubReader(Reader):
     def _should_skip_document_by_name(item_name: str) -> bool:
         """Return True if the item name contains any tokens that typically
         identify non-chapter content.
+
+        Tokens match as substrings of the whole lowercased path, so joined
+        names such as ``navigation.xhtml``, ``appendixa.html``,
+        ``authorbio.xhtml`` and ``notes/01.xhtml`` are caught too. Calibre's
+        ``index_split_NNN.html`` is the one exception: Calibre gives that name
+        to every spine item of a converted book, so matching ``index`` there
+        skipped the whole book.
         """
+        if _CALIBRE_SPLIT_FILE.search(item_name):
+            return False
         return any(token in item_name for token in NON_CHAPTER_FILENAME_TOKENS)
 
     @staticmethod

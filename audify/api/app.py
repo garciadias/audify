@@ -27,6 +27,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from prometheus_fastapi_instrumentator import Instrumentator
 
 from audify.utils.api_config import get_tts_config
+from audify.utils.chapter_selection import parse_chapter_selection
 from audify.utils.constants import (
     AVAILABLE_TTS_PROVIDERS,
     DEFAULT_SPEAKER,
@@ -245,6 +246,13 @@ def create_audiobook(
     max_chapters: Optional[int] = Form(
         None, description="Limit number of chapters (useful for testing)"
     ),
+    chapters: Optional[str] = Form(
+        None,
+        description=(
+            "Chapters to narrate (EPUB only), numbered as in the reader's "
+            "table of contents: e.g. '7-20' or '3,5,9-11'"
+        ),
+    ),
     graph: bool = Form(
         False,
         description=(
@@ -257,6 +265,19 @@ def create_audiobook(
 
     The response is the M4B audiobook file as a binary download.
     """
+    try:
+        chapter_selection = parse_chapter_selection(chapters)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    upload_suffix = Path(file.filename or "").suffix.lower()
+    if chapter_selection and upload_suffix != ".epub":
+        # The CLI warns and ignores --chapters for a PDF; an API caller gets
+        # no log, so refuse rather than silently narrate the whole document.
+        raise HTTPException(
+            status_code=400,
+            detail="chapters applies to EPUB uploads only; a PDF is one chapter",
+        )
+
     with tempfile.TemporaryDirectory(prefix="audify_api_audiobook_") as tmp:
         tmp_path = Path(tmp)
         input_path = _save_upload(file, tmp_path)
@@ -283,6 +304,7 @@ def create_audiobook(
                     llm_model=llm_model,
                     translate=translate,
                     max_chapters=max_chapters,
+                    chapter_selection=chapter_selection,
                     confirm=False,
                     output_dir=output_dir,
                     tts_provider=tts_provider,

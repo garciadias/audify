@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 
 from audify.qa.state import GraphState
+from audify.utils.chapter_selection import label_titles_with_book_numbers
 
 logger = logging.getLogger(__name__)
 
@@ -24,8 +25,13 @@ def confirm_node(state: GraphState) -> dict:
     chapters = state["chapters"]
     num_chapters = len(chapters)
 
+    numbers = getattr(creator, "source_chapter_numbers", None)
     creator.progress.stop()
-    creator.progress.print_table_of_contents(chapter_titles)
+    creator.progress.print_table_of_contents(
+        label_titles_with_book_numbers(
+            chapter_titles, numbers if isinstance(numbers, list) else None
+        )
+    )
     creator.progress.start()
 
     if creator.confirm:

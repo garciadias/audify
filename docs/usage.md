@@ -56,6 +56,13 @@ audify book.epub
 # Limit chapters
 audify book.epub --max-chapters 5
 
+# Narrate only some chapters, numbered as in the table of contents audify
+# prints (e.g. skip front and back matter). A --chapters run writes to its own
+# folder, such as <book>_chapters_7-20, so it never reuses the full book's
+# episode files; rerunning the same selection resumes it.
+audify book.epub --chapters 7-20
+audify book.epub --chapters 3,5,9-11
+
 # Custom voice and language
 audify book.epub --voice af_bella --language en
 
@@ -141,7 +148,10 @@ The `--process-only` flag also saves a `chapter_titles.json` alongside the scrip
 
 If a run is interrupted, re-running the same command will skip episodes whose
 MP3 files already exist. This applies to both full runs and the two-stage
-workflow.
+workflow. A `--chapters` run resumes from its own folder, so pass the same
+`--chapters` value to every stage. To redo a chapter of the full book, delete
+its `episodes/episode_NNN.mp3` (and the script, to regenerate it) and rerun
+the full command.
 
 ## Directory Processing
 
