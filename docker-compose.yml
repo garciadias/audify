@@ -57,7 +57,7 @@ services:
       ollama:
         condition: service_started
     environment:
-      - KOKORO_API_URL=http://kokoro:8880/v1
+      - TTS_API_URL=http://kokoro:8880/v1
       - OLLAMA_API_URL=http://ollama:11434
       - QWEN_API_URL=http://qwen-tts:8890
       - TTS_PROVIDER=kokoro

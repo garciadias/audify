@@ -342,7 +342,7 @@ export QWEN_API_URL=http://localhost:8890
 
 # For Kokoro TTS  
 export TTS_PROVIDER=kokoro
-export KOKORO_API_URL=http://localhost:8887/v1
+export TTS_API_URL=http://localhost:8887/v1
 
 # For Ollama (if using LLM)
 export OLLAMA_API_URL=http://localhost:11434

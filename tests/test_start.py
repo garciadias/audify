@@ -427,7 +427,7 @@ class TestListTTSProviders:
 
         assert result.exit_code == 0
         # Check configuration hints are shown
-        assert "KOKORO_API_URL" in result.output
+        assert "TTS_API_URL" in result.output
         assert "OPENAI_API_KEY" in result.output
         assert "AWS_ACCESS_KEY_ID" in result.output
         assert "GOOGLE_APPLICATION_CREDENTIALS" in result.output

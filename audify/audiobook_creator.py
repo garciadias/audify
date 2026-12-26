@@ -53,6 +53,7 @@ from audify.utils.constants import (
     OLLAMA_API_BASE_URL,
     OLLAMA_DEFAULT_MODEL,
     OUTPUT_BASE_DIR,
+    TTS_MODEL,
 )
 from audify.utils.logging_utils import setup_logging
 from audify.utils.m4b_builder import (
@@ -303,7 +304,7 @@ class AudiobookCreator(BaseSynthesizer):
         path: str | Path,
         language: Optional[str] = None,
         voice: str = "af_bella",
-        model_name: str = OLLAMA_DEFAULT_MODEL,
+        model_name: str = TTS_MODEL,
         translate: Optional[str] = None,
         save_text: bool = True,  # Default to True for audiobook scripts
         llm_base_url: str = OLLAMA_API_BASE_URL,
@@ -615,7 +616,7 @@ class AudiobookCreator(BaseSynthesizer):
                 error_msg += (
                     "\nFor Kokoro TTS:\n"
                     "  • Ensure Kokoro service is running\n"
-                    "  • Verify KOKORO_API_URL is set correctly\n"
+                    "  • Verify TTS_API_URL is set correctly\n"
                 )
 
             # For audiobook task, fail fast by default; for other tasks,
@@ -1745,7 +1746,7 @@ class DirectoryAudiobookCreator:
         directory_path: str | Path,
         language: str = "en",
         voice: str = "af_bella",
-        model_name: str = "kokoro",
+        model_name: str = TTS_MODEL,
         translate: Optional[str] = None,
         save_text: bool = True,
         llm_base_url: str = OLLAMA_API_BASE_URL,

@@ -26,7 +26,28 @@ def _get_config(key: str, default: str = "") -> str:
     return os.getenv(key, _keys_config.get(key, default))
 
 
-KOKORO_API_BASE_URL = _get_config("KOKORO_API_URL", "http://localhost:8887/v1")
+def _get_first_config(keys: tuple[str, ...], default: str = "") -> str:
+    """Return the first non-empty value among *keys* (each via _get_config).
+
+    Used for renamed settings: the new name first, then the old one.
+    """
+    for key in keys:
+        value = _get_config(key)
+        if value:
+            return value
+    return default
+
+
+# Base URL of the speech API used by the "kokoro" provider: Kokoro-FastAPI by
+# default, or any server with the same OpenAI-style /v1/audio/speech shape
+# (Ollama's Phonon, Gradium's ptts-openai-server). KOKORO_API_URL is the older
+# name and is still read when TTS_API_URL is unset.
+TTS_API_BASE_URL = _get_first_config(
+    ("TTS_API_URL", "KOKORO_API_URL"), "http://localhost:8887/v1"
+)
+# Model name sent in each speech request to that endpoint. Kokoro-FastAPI
+# accepts "kokoro"; other servers need their own name (e.g. "phonon").
+TTS_MODEL = _get_config("TTS_MODEL", "kokoro")
 OLLAMA_API_BASE_URL = _get_config("OLLAMA_API_URL", "http://localhost:11434")
 
 DEFAULT_TTS_PROVIDER = _get_config("TTS_PROVIDER", "kokoro")

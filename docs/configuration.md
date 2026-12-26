@@ -16,8 +16,15 @@ cp .keys.example .keys
 # TTS provider (kokoro, openai, aws, google)
 TTS_PROVIDER=kokoro
 
-# Kokoro TTS (local)
-KOKORO_API_URL=http://localhost:8887/v1
+# Speech API for the "kokoro" provider (Kokoro-FastAPI or any server with the
+# same OpenAI-style /v1/audio/speech API). KOKORO_API_URL, the older name, is
+# still read when TTS_API_URL is unset.
+TTS_API_URL=http://localhost:8887/v1
+# Model name sent with each speech request (default: kokoro). Any server with
+# the same OpenAI-style /v1/audio/speech API works, e.g. Ollama's Phonon:
+#   TTS_API_URL=http://localhost:11434/v1
+#   TTS_MODEL=phonon    # then pick a Phonon voice: --voice Zoey
+TTS_MODEL=kokoro
 
 # OpenAI TTS
 OPENAI_API_KEY=sk-your-key

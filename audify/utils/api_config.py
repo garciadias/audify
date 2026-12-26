@@ -54,7 +54,6 @@ from audify.utils.constants import (
     GOOGLE_TTS_DEFAULT_VOICE_BY_LANGUAGE,
     GOOGLE_TTS_LANGUAGE_CODE,
     GOOGLE_TTS_VOICE,
-    KOKORO_API_BASE_URL,
     LANG_CODES,
     OLLAMA_API_BASE_URL,
     OLLAMA_DEFAULT_MODEL,
@@ -64,6 +63,8 @@ from audify.utils.constants import (
     OPENAI_TTS_VOICE,
     QWEN_API_BASE_URL,
     QWEN_TTS_VOICE,
+    TTS_API_BASE_URL,
+    TTS_MODEL,
     _keys_config,
 )
 
@@ -281,7 +282,7 @@ class KokoroAPIConfig(APIConfig):
     """Configuration for Kokoro TTS API."""
 
     def __init__(self, base_url: Optional[str] = None, voice: Optional[str] = None):
-        base_url = base_url or f"{KOKORO_API_BASE_URL}/audio"
+        base_url = base_url or f"{TTS_API_BASE_URL}/audio"
         super().__init__(base_url)
         self.default_voice = voice or DEFAULT_SPEAKER
 
@@ -294,6 +295,23 @@ class KokoroAPIConfig(APIConfig):
     def speech_url(self) -> str:
         """URL for text-to-speech synthesis."""
         return f"{self.base_url}/speech"
+
+
+def parse_voice_list(voices_data: list) -> List[str]:
+    """Return voice names from a ``/audio/voices`` payload.
+
+    Kokoro-FastAPI v0.4.0+ returns objects (``{"id": ..., "name": ...}``);
+    older versions and other servers (Phonon's ptts) return plain strings.
+    """
+    names: List[str] = []
+    for voice in voices_data:
+        if isinstance(voice, dict):
+            name = voice.get("id") or voice.get("name")
+            if name:
+                names.append(str(name))
+        elif voice:
+            names.append(str(voice))
+    return names
 
 
 # =============================================================================
@@ -376,7 +394,13 @@ class TTSAPIConfig(ABC):
 
 
 class KokoroTTSConfig(TTSAPIConfig):
-    """TTS configuration for local Kokoro API."""
+    """TTS configuration for a Kokoro-compatible speech API.
+
+    Kokoro-FastAPI is the default backend, but any server with the same
+    OpenAI-style ``/audio/speech`` shape works: set ``model`` (or the
+    ``TTS_MODEL`` environment variable) to the name that server expects,
+    e.g. ``phonon`` for Ollama's Phonon TTS.
+    """
 
     def __init__(
         self,
@@ -384,11 +408,13 @@ class KokoroTTSConfig(TTSAPIConfig):
         language: str = "en",
         base_url: Optional[str] = None,
         timeout: int = 60,
+        model: Optional[str] = None,
     ):
         super().__init__(
             voice=voice or DEFAULT_SPEAKER, language=language, timeout=timeout
         )
-        self.base_url = base_url or f"{KOKORO_API_BASE_URL}/audio"
+        self.base_url = base_url or f"{TTS_API_BASE_URL}/audio"
+        self.model = model or TTS_MODEL
         self._available_voices: Optional[List[str]] = None
 
     @property
@@ -405,22 +431,49 @@ class KokoroTTSConfig(TTSAPIConfig):
         """URL for text-to-speech synthesis."""
         return f"{self.base_url}/speech"
 
+    @property
+    def models_url(self) -> str:
+        """URL of the OpenAI-style model list, a sibling of ``/audio``."""
+        root = self.base_url.rstrip("/")
+        if root.endswith("/audio"):
+            root = root[: -len("/audio")]
+        return f"{root}/models"
+
     def is_available(self) -> bool:
-        """Check if Kokoro API is reachable."""
-        try:
-            response = requests.get(self.voices_url, timeout=5)
-            return response.status_code == 200
-        except requests.RequestException:
-            return False
+        """Check if the speech API is reachable.
+
+        Not every compatible server lists voices (Ollama has no
+        ``/audio/voices``), so the model list counts as proof of life too.
+        """
+        for url in (self.voices_url, self.models_url):
+            try:
+                if requests.get(url, timeout=5).status_code == 200:
+                    return True
+            except requests.RequestException:
+                continue
+        return False
 
     def get_available_voices(self) -> List[str]:
-        """Get available voices from Kokoro API."""
+        """Get available voice names from the speech API.
+
+        Returns an empty list when the server does not list voices; an
+        endpoint that does not exist (404) is cached so it is not re-queried.
+        """
         if self._available_voices is not None:
             return self._available_voices
         try:
             response = requests.get(self.voices_url, timeout=self.timeout)
+            if response.status_code == 404:
+                logger.info(
+                    f"{self.voices_url} does not list voices; "
+                    "skipping voice validation"
+                )
+                self._available_voices = []
+                return self._available_voices
             response.raise_for_status()
-            self._available_voices = response.json().get("voices", [])
+            self._available_voices = parse_voice_list(
+                response.json().get("voices", [])
+            )
             return self._available_voices
         except requests.RequestException as e:
             logger.error(f"Failed to fetch Kokoro voices: {e}")
@@ -434,7 +487,7 @@ class KokoroTTSConfig(TTSAPIConfig):
             response = requests.post(
                 self.speech_url,
                 json={
-                    "model": "kokoro",
+                    "model": self.model,
                     "input": text,
                     "voice": self.voice,
                     "response_format": "wav",
@@ -1136,6 +1189,7 @@ def get_tts_config(
     provider: Optional[str] = None,
     voice: Optional[str] = None,
     language: str = "en",
+    model: Optional[str] = None,
     **kwargs,
 ) -> TTSAPIConfig:
     """Factory function to get the appropriate TTS configuration.
@@ -1145,6 +1199,9 @@ def get_tts_config(
                   Defaults to DEFAULT_TTS_PROVIDER from environment.
         voice: Voice identifier for the provider.
         language: Language code (e.g., "en", "es", "fr").
+        model: Model name for the Kokoro-compatible API (defaults to
+               ``TTS_MODEL``). Ignored by the other providers, which read
+               their own model settings.
         **kwargs: Additional provider-specific arguments.
 
     Returns:
@@ -1169,7 +1226,7 @@ def get_tts_config(
     }
 
     if provider == "kokoro":
-        return KokoroTTSConfig(voice=voice, language=language, **kwargs)
+        return KokoroTTSConfig(voice=voice, language=language, model=model, **kwargs)
     elif provider == "openai":
         # Map Kokoro voice to OpenAI voice if needed
         if voice and voice in kokoro_to_openai:

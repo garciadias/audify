@@ -390,7 +390,13 @@ TTS_PROVIDER=kokoro  # Options: kokoro, openai, aws, google
 
 ```bash
 # Kokoro TTS API (Local)
-export KOKORO_API_URL="http://localhost:8887/v1/audio"
+export TTS_API_URL="http://localhost:8887/v1"
+export TTS_MODEL="kokoro"  # model name sent with each request
+
+# Phonon TTS through Ollama, on the same Kokoro provider
+# (ollama pull phonon; Phonon voices such as Zoey or Easton)
+# export TTS_API_URL="http://localhost:11434/v1"
+# export TTS_MODEL="phonon"   # or pass --voice-model phonon --voice Zoey
 
 # OpenAI TTS
 export OPENAI_API_KEY="sk-your-key"

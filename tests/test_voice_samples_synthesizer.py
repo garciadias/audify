@@ -117,6 +117,31 @@ class TestVoiceSamplesSynthesizer:
         assert voices == ["af_alloy", "af_bella", "en_voice"]
         assert mock_get.call_count == 2
 
+    @patch("requests.get")
+    def test_get_available_models_and_voices_object_voices(
+        self, mock_get, synthesizer
+    ):
+        """Kokoro-FastAPI v0.4.0+ lists voices as objects, not strings."""
+        mock_models_response = Mock()
+        mock_models_response.raise_for_status.return_value = None
+        mock_models_response.json.return_value = {"data": [{"id": "kokoro"}]}
+        mock_voices_response = Mock()
+        mock_voices_response.raise_for_status.return_value = None
+        mock_voices_response.json.return_value = {
+            "voices": [
+                {"id": "bf_emma", "name": "bf_emma", "overall_grade": "B-"},
+                {"id": "af_bella", "name": "af_bella"},
+            ]
+        }
+        mock_get.side_effect = lambda url, **kwargs: (
+            mock_models_response if "models" in url else mock_voices_response
+        )
+
+        models, voices = synthesizer._get_available_models_and_voices()
+
+        assert models == ["kokoro"]
+        assert voices == ["af_bella", "bf_emma"]
+
     @patch("time.sleep")
     @patch("requests.get")
     def test_get_available_models_and_voices_api_error(
