@@ -327,8 +327,9 @@ def _contains_audio_artifacts(output_path: Path) -> bool:
     default=None,
     callback=_parse_chapters_option,
     help="Chapters to narrate (only for EPUB), numbered as in the table of "
-    "contents audify prints: e.g. '7-20' or '3,5,9-11'. "
-    "Applied before --max-chapters.",
+    "contents audify prints: e.g. '7-20' or '3,5,9-11'. Applied before "
+    "--max-chapters. The run writes to its own <book>_chapters_<selection> "
+    "folder.",
 )
 @click.option(
     "--confirm",

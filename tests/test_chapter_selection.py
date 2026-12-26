@@ -1,5 +1,7 @@
 import logging
 import tempfile
+import time
+from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest
@@ -9,10 +11,14 @@ from fastapi.testclient import TestClient
 from audify.api.app import app
 from audify.cli import cli
 from audify.utils.chapter_selection import (
+    MAX_CHAPTER_NUMBER,
     filter_chapters,
     format_chapter_selection,
+    kept_chapter_numbers,
+    label_titles_with_book_numbers,
     parse_chapter_selection,
     select_chapters,
+    selection_folder_suffix,
 )
 
 
@@ -136,3 +142,106 @@ class TestChaptersApiField:
             )
         assert response.status_code == 200
         assert mock_cls.call_args.kwargs["chapter_selection"] == [2, 3]
+
+
+class TestSelectionBounds:
+    def test_huge_range_is_rejected_without_expanding_it(self):
+        start = time.monotonic()
+        with pytest.raises(ValueError, match="above the limit"):
+            parse_chapter_selection("1-999999999")
+        assert time.monotonic() - start < 0.1
+
+    def test_limit_is_inclusive(self):
+        assert parse_chapter_selection(str(MAX_CHAPTER_NUMBER)) == [MAX_CHAPTER_NUMBER]
+        with pytest.raises(ValueError, match="above the limit"):
+            parse_chapter_selection(str(MAX_CHAPTER_NUMBER + 1))
+
+    @pytest.mark.parametrize("spec", ["7 - 9", " 7-9 ", "7 -9", "7- 9"])
+    def test_spaces_inside_a_range_are_allowed(self, spec):
+        assert parse_chapter_selection(spec) == [7, 8, 9]
+
+
+class TestBookNumbers:
+    def test_kept_numbers_follow_selection_then_cap(self):
+        assert kept_chapter_numbers(20, [3, 5, 9, 11], 3) == [3, 5, 9]
+        assert kept_chapter_numbers(4, None, None) == [1, 2, 3, 4]
+        assert kept_chapter_numbers(10, [9, 10, 11], None) == [9, 10]
+
+    def test_titles_are_labelled_with_book_numbers(self):
+        assert label_titles_with_book_numbers(["A", "B"], [7, 9]) == [
+            "(ch. 7) A",
+            "(ch. 9) B",
+        ]
+
+    def test_no_numbers_leaves_titles_alone(self):
+        assert label_titles_with_book_numbers(["A"], None) == ["A"]
+        assert label_titles_with_book_numbers(["A", "B"], [1]) == ["A", "B"]
+
+    def test_graph_confirm_node_shows_book_numbers(self):
+        from audify.qa.nodes.confirm import confirm_node
+
+        creator = MagicMock()
+        creator.confirm = False
+        creator.source_chapter_numbers = [7, 9]
+        confirm_node(
+            {"creator": creator, "chapter_titles": ["A", "B"], "chapters": ["a", "b"]}
+        )
+        creator.progress.print_table_of_contents.assert_called_once_with(
+            ["(ch. 7) A", "(ch. 9) B"]
+        )
+
+
+class TestSelectionOutputFolder:
+    """A selection must not resume from the full book's episode files."""
+
+    def _paths(self, tmp_path, selection):
+        from audify.audiobook_creator import AudiobookCreator
+
+        creator = AudiobookCreator.__new__(AudiobookCreator)
+        creator.output_base_dir = tmp_path
+        creator.chapter_selection = selection
+        creator._setup_paths(Path("book"))
+        return creator
+
+    def test_selection_gets_its_own_folder(self, tmp_path):
+        full = self._paths(tmp_path, None)
+        (full.episodes_path / "episode_001.mp3").write_bytes(b"chapter 1 audio")
+        selected = self._paths(tmp_path, [3, 5])
+
+        assert full.audiobook_path.name == "book"
+        assert selected.audiobook_path.name == "book_chapters_3_5"
+        assert not (selected.episodes_path / "episode_001.mp3").exists()
+
+    def test_same_selection_resumes_in_the_same_folder(self, tmp_path):
+        first = self._paths(tmp_path, [7, 8, 9, 20])
+        again = self._paths(tmp_path, [7, 8, 9, 20])
+        assert first.audiobook_path == again.audiobook_path
+        assert first.audiobook_path.name == "book_chapters_7-9_20"
+
+    def test_long_selection_folder_name_is_bounded(self):
+        suffix = selection_folder_suffix(list(range(1, 200, 2)))
+        assert suffix.startswith("_chapters_1-199_")
+        assert len(suffix) < 40
+        assert selection_folder_suffix(list(range(1, 200, 2))) == suffix
+        assert selection_folder_suffix(None) == ""
+
+    def test_synthesize_only_names_the_selection_folder(self, tmp_path, caplog):
+        creator = self._paths(tmp_path, [3, 5])
+        creator._verify_tts_provider_available = Mock()
+        with caplog.at_level(logging.ERROR):
+            assert creator._synthesize_from_existing_scripts() == []
+        assert "same --chapters value" in caplog.text
+        assert "book_chapters_3_5" in caplog.text
+
+
+class TestChaptersApiPdf:
+    client = TestClient(app)
+
+    def test_chapters_with_a_pdf_is_a_400(self):
+        response = self.client.post(
+            "/audiobook",
+            files={"file": ("doc.pdf", b"%PDF-1.4 fake", "application/pdf")},
+            data={"chapters": "2-3"},
+        )
+        assert response.status_code == 400
+        assert "EPUB uploads only" in response.json()["detail"]

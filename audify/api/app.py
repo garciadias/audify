@@ -269,6 +269,14 @@ def create_audiobook(
         chapter_selection = parse_chapter_selection(chapters)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    upload_suffix = Path(file.filename or "").suffix.lower()
+    if chapter_selection and upload_suffix != ".epub":
+        # The CLI warns and ignores --chapters for a PDF; an API caller gets
+        # no log, so refuse rather than silently narrate the whole document.
+        raise HTTPException(
+            status_code=400,
+            detail="chapters applies to EPUB uploads only; a PDF is one chapter",
+        )
 
     with tempfile.TemporaryDirectory(prefix="audify_api_audiobook_") as tmp:
         tmp_path = Path(tmp)

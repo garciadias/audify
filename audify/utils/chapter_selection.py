@@ -10,12 +10,18 @@ EPUB without its front and back matter::
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 
 logger = logging.getLogger(__name__)
 
 _SPEC_TOKEN = re.compile(r"^(\d+)(?:-(\d+))?$")
+
+# No book has this many chapters. Bounding each number also bounds the work a
+# range can cause: "1-999999999" would otherwise materialise a billion ints,
+# and the spec also arrives unauthenticated through POST /audiobook.
+MAX_CHAPTER_NUMBER = 10_000
 
 
 def parse_chapter_selection(spec: str | None) -> list[int] | None:
@@ -24,14 +30,15 @@ def parse_chapter_selection(spec: str | None) -> list[int] | None:
     Accepts comma separated items, each either a single chapter (``7``) or an
     inclusive range (``7-20``). Returns ``None`` for an empty spec, which means
     "no selection" (all chapters). Raises ``ValueError`` on malformed input
-    such as ``0``, ``5-3`` or ``abc``.
+    such as ``0``, ``5-3``, ``abc`` or a number above
+    :data:`MAX_CHAPTER_NUMBER`. Spaces are allowed anywhere: ``7 - 20, 3``.
     """
     if spec is None or not spec.strip():
         return None
 
     selected: set[int] = set()
     for raw in spec.split(","):
-        token = raw.strip()
+        token = re.sub(r"\s+", "", raw)
         if not token:
             raise ValueError(f"Empty item in chapter selection: {spec!r}")
 
@@ -47,6 +54,10 @@ def parse_chapter_selection(spec: str | None) -> list[int] | None:
             raise ValueError(f"Chapter numbers are 1-based, got {start}")
         if end < start:
             raise ValueError(f"Invalid range {token!r}: end is before start")
+        if end > MAX_CHAPTER_NUMBER:
+            raise ValueError(
+                f"Chapter number {end} is above the limit of {MAX_CHAPTER_NUMBER}"
+            )
 
         selected.update(range(start, end + 1))
 
@@ -99,6 +110,54 @@ def filter_chapters(
     if max_chapters:
         chapters = chapters[:max_chapters]
     return chapters
+
+
+def kept_chapter_numbers(
+    total: int, selection: list[int] | None, max_chapters: int | None
+) -> list[int]:
+    """Return the book's chapter numbers that :func:`filter_chapters` keeps.
+
+    Episodes are numbered 1..N after filtering; this maps each episode back
+    to its chapter number in the book, for display.
+    """
+    numbers = list(range(1, total + 1))
+    if selection:
+        keep = set(selection)
+        numbers = [n for n in numbers if n in keep]
+    if max_chapters:
+        numbers = numbers[:max_chapters]
+    return numbers
+
+
+def label_titles_with_book_numbers(
+    titles: list[str], numbers: list[int] | None
+) -> list[str]:
+    """Prefix each title with its chapter number in the book, for display.
+
+    Only used when a selection is active, so a table of contents printed by a
+    ``--chapters`` run still shows the numbers ``--chapters`` takes.
+    """
+    if not numbers or len(numbers) != len(titles):
+        return titles
+    return [f"(ch. {n}) {title}" for n, title in zip(numbers, titles)]
+
+
+def selection_folder_suffix(selection: list[int] | None) -> str:
+    """Suffix for the output folder of a run with a chapter selection.
+
+    Episodes are numbered 1..N within a run and resumed by that number, so a
+    selection must not share a folder with the full book or with another
+    selection: ``--chapters 3,5`` would otherwise reuse the full run's
+    episode_001.mp3 and episode_002.mp3 (chapters 1 and 2) as chapters 3
+    and 5. Rerunning the same selection lands in the same folder and resumes.
+    """
+    if not selection:
+        return ""
+    compact = format_chapter_selection(selection).replace(",", "_")
+    if len(compact) > 40:
+        digest = hashlib.sha1(compact.encode()).hexdigest()[:10]
+        compact = f"{selection[0]}-{selection[-1]}_{digest}"
+    return f"_chapters_{compact}"
 
 
 def format_chapter_selection(selection: list[int]) -> str:

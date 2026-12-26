@@ -50,7 +50,8 @@ curl -X POST http://localhost:8000/audiobook \
 ```
 
 Narrate only some chapters of an EPUB with `chapters` (same syntax as the
-CLI's `--chapters`; a malformed value is a 400):
+CLI's `--chapters`). A malformed value, a number above 10000, or `chapters`
+sent with a PDF is a 400:
 
 ```bash
 curl -X POST http://localhost:8000/audiobook \

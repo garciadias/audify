@@ -42,7 +42,12 @@ from audify.text_to_speech import BaseSynthesizer, TTSSynthesisError
 from audify.translate import translate_sentence
 from audify.utils.api_config import CommercialAPIConfig, OllamaAPIConfig
 from audify.utils.audio import AudioProcessor
-from audify.utils.chapter_selection import filter_chapters
+from audify.utils.chapter_selection import (
+    filter_chapters,
+    kept_chapter_numbers,
+    label_titles_with_book_numbers,
+    selection_folder_suffix,
+)
 from audify.utils.constants import (
     CHAPTER_TITLE_PAUSE_MS,
     DEFAULT_TTS_PROVIDER,
@@ -355,14 +360,18 @@ class AudiobookCreator(BaseSynthesizer):
 
         self.audiobook_title = f"Audiobook - {self.title}"
         self.file_name = Path(get_file_name_title(file_path.stem))
+        # 1-based chapter numbers to narrate (from --chapters); None means all.
+        # Set before the paths: a selection gets its own output folder.
+        self.chapter_selection = chapter_selection
+        # The book's chapter number of each episode, set when chapters are
+        # filtered; used to label the table of contents.
+        self.source_chapter_numbers: Optional[List[int]] = None
         self._setup_paths(self.file_name)
 
         self.llm_client = LLMClient(llm_base_url, llm_model)
         self.llm_model = llm_model
         self.llm_base_url = llm_base_url
         self.max_chapters = max_chapters
-        # 1-based chapter numbers to narrate (from --chapters); None means all.
-        self.chapter_selection = chapter_selection
         self.confirm = confirm
         self.warn_stop = warn_stop
         # Cycle-3 boundary-sampling fidelity check (issue #38). Opt-in: requires
@@ -550,6 +559,9 @@ class AudiobookCreator(BaseSynthesizer):
             self.output_base_dir.mkdir(parents=True, exist_ok=True)
 
         folder_safe_name = re.sub(r"[^\w\s-]", "", file_name_base.stem).strip()
+        folder_safe_name += selection_folder_suffix(
+            getattr(self, "chapter_selection", None)
+        )
         self.audiobook_path = self.output_base_dir / folder_safe_name
         self.audiobook_path.mkdir(parents=True, exist_ok=True)
         self.scripts_path = self.audiobook_path / "scripts"
@@ -1013,9 +1025,17 @@ class AudiobookCreator(BaseSynthesizer):
 
         script_files = sorted(self.scripts_path.glob("episode_*_script.txt"))
         if not script_files:
+            hint = (
+                " A --chapters run keeps its scripts in its own folder, so use "
+                "the same --chapters value as the --process-only run."
+                if self.chapter_selection
+                else ""
+            )
             logger.error(
-                "No existing scripts found for synthesize-only mode. "
+                "No existing scripts found for synthesize-only mode in "
+                f"{self.scripts_path}. "
                 "Run with --process-only (or no flag) first to generate scripts."
+                + hint
             )
             return []
 
@@ -1099,6 +1119,7 @@ class AudiobookCreator(BaseSynthesizer):
         else:
             chapters = [self.reader.cleaned_text]
 
+        total_chapters = len(chapters)
         chapters = self.apply_chapter_filters(chapters)
         num_chapters = len(chapters)
 
@@ -1113,9 +1134,18 @@ class AudiobookCreator(BaseSynthesizer):
                 title = f"Chapter {i}"
             chapter_titles.append(title)
 
-        # Display table of contents
+        # Display table of contents. With a selection, label each episode
+        # with its chapter number in the book, the number --chapters takes.
+        if self.chapter_selection:
+            self.source_chapter_numbers = kept_chapter_numbers(
+                total_chapters, self.chapter_selection, self.max_chapters
+            )
         self.progress.stop()
-        self.progress.print_table_of_contents(chapter_titles)
+        self.progress.print_table_of_contents(
+            label_titles_with_book_numbers(
+                chapter_titles, self.source_chapter_numbers
+            )
+        )
         self.progress.start()
 
         if self.confirm:

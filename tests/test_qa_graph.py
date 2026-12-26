@@ -29,6 +29,7 @@ def _make_creator(tmp_path: Path, chapters: list[str] | None = None) -> MagicMoc
     creator = MagicMock()
     creator.max_chapters = None
     creator.chapter_selection = None
+    creator.source_chapter_numbers = None
     creator.audiobook_path = tmp_path
     creator.chapter_titles = []
     creator.mode = "full"
@@ -207,6 +208,7 @@ class TestRunGraph:
         creator = _make_creator(tmp_path)
         creator.max_chapters = 1
         creator.chapter_selection = None
+        creator.source_chapter_numbers = None
         # Simulate an EpubReader with 3 chapters. ``spec=EpubReader`` gives a
         # durable ``isinstance`` answer without rebinding ``__class__``.
         creator.reader = MagicMock(spec=EpubReader)
@@ -1736,6 +1738,7 @@ class TestScriptValidityCycle:
         creator = MagicMock()
         creator.max_chapters = None
         creator.chapter_selection = None
+        creator.source_chapter_numbers = None
         creator.audiobook_path = tmp_path / "out"
         (tmp_path / "out").mkdir(parents=True, exist_ok=True)
         creator.chapter_titles = []
@@ -1808,6 +1811,7 @@ class TestScriptValidityCycle:
         creator = MagicMock()
         creator.max_chapters = None
         creator.chapter_selection = None
+        creator.source_chapter_numbers = None
         creator.audiobook_path = tmp_path / "out"
         (tmp_path / "out").mkdir(parents=True, exist_ok=True)
         creator.chapter_titles = []
@@ -2029,6 +2033,7 @@ class TestTextQualityCycle:
         creator = MagicMock()
         creator.max_chapters = None
         creator.chapter_selection = None
+        creator.source_chapter_numbers = None
         creator.audiobook_path = tmp_path / "out"
         (tmp_path / "out").mkdir(parents=True, exist_ok=True)
         creator.chapter_titles = []
@@ -2073,6 +2078,7 @@ class TestTextQualityCycle:
         creator = MagicMock()
         creator.max_chapters = None
         creator.chapter_selection = None
+        creator.source_chapter_numbers = None
         creator.audiobook_path = tmp_path / "out"
         (tmp_path / "out").mkdir(parents=True, exist_ok=True)
         creator.chapter_titles = []

@@ -48,6 +48,7 @@ def _make_creator(base_path=None, **overrides):
     creator.save_text = True
     creator.confirm = False
     creator.chapter_selection = None
+    creator.source_chapter_numbers = None
     creator.progress = MagicMock()
     base = base_path or Path("test_placeholder")
     creator.scripts_path = base / "scripts"
