@@ -98,6 +98,47 @@ def append_chapter_metadata(
         raise
 
 
+def _is_mp4_embeddable_cover(cover_image: Path) -> bool:
+    """Return True if *cover_image* is a JPEG or PNG, the formats MP4 can attach.
+
+    The file's magic bytes decide, not its name: EPUBs often ship a WebP
+    payload as ``cover.jpg``, which makes FFmpeg fail the whole M4B. An
+    unreadable file falls back to its suffix.
+    """
+    try:
+        with open(cover_image, "rb") as f:
+            header = f.read(12)
+    except OSError:
+        return cover_image.suffix.lower() in {".jpg", ".jpeg", ".png"}
+    return header.startswith((b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n"))
+
+
+def _convert_cover_to_jpeg(cover_image: Path) -> Optional[Path]:
+    """Convert *cover_image* to a temporary JPEG with FFmpeg.
+
+    Returns the JPEG path (the caller deletes it), or None when the
+    conversion fails, so the M4B can still be built without a cover.
+    """
+    with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as tmp:
+        jpeg_path = Path(tmp.name)
+    command = [
+        "ffmpeg", "-y", "-loglevel", "error",
+        "-i", str(cover_image),
+        "-frames:v", "1",
+        str(jpeg_path),
+    ]
+    try:
+        subprocess.run(command, check=True, capture_output=True, text=True)
+    except (subprocess.CalledProcessError, FileNotFoundError) as e:
+        logger.warning(f"Could not convert cover {cover_image} to JPEG: {e}")
+        jpeg_path.unlink(missing_ok=True)
+        return None
+    if not jpeg_path.exists() or jpeg_path.stat().st_size == 0:
+        jpeg_path.unlink(missing_ok=True)
+        return None
+    return jpeg_path
+
+
 def build_ffmpeg_command(
     input_m4b: Path,
     metadata_path: Path,
@@ -119,26 +160,38 @@ def build_ffmpeg_command(
         ``(command_list, cover_temp_file)`` — caller is responsible for closing
         and deleting *cover_temp_file* after ``subprocess.run``.
     """
-    cover_args: List[str] = []
+    cover_args: List[str] = ["-map", "0:a"]
     cover_temp_file: Optional[tempfile._TemporaryFileWrapper] = None
 
     if cover_image and isinstance(cover_image, Path) and cover_image.exists():
-        cover_temp_file = tempfile.NamedTemporaryFile(
-            suffix=cover_image.suffix, delete=False
-        )
-        shutil.copy(cover_image, cover_temp_file.name)
-        logger.info(f"Using cover image: {cover_image}")
-        cover_args = [
-            "-i", cover_temp_file.name,
-            "-map", "0:a",
-            "-map", "2:v",
-            "-disposition:v", "attached_pic",
-            "-c:v", "copy",
-        ]
-    else:
-        if cover_image:
-            logger.warning(f"Cover image not found: {cover_image}")
-        cover_args = ["-map", "0:a"]
+        source: Optional[Path] = cover_image
+        converted: Optional[Path] = None
+        if not _is_mp4_embeddable_cover(cover_image):
+            logger.info(
+                f"Cover {cover_image} is not JPEG or PNG; converting it to JPEG"
+            )
+            converted = _convert_cover_to_jpeg(cover_image)
+            if converted is None:
+                logger.warning("Building the M4B without a cover")
+            source = converted
+
+        if source is not None:
+            cover_temp_file = tempfile.NamedTemporaryFile(
+                suffix=source.suffix, delete=False
+            )
+            shutil.copy(source, cover_temp_file.name)
+            if converted is not None:
+                converted.unlink(missing_ok=True)
+            logger.info(f"Using cover image: {cover_image}")
+            cover_args = [
+                "-i", cover_temp_file.name,
+                "-map", "0:a",
+                "-map", "2:v",
+                "-disposition:v", "attached_pic",
+                "-c:v", "copy",
+            ]
+    elif cover_image:
+        logger.warning(f"Cover image not found: {cover_image}")
 
     command = [
         "ffmpeg",
