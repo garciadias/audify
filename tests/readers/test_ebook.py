@@ -1706,3 +1706,99 @@ class TestCalibreIndexSplitNames:
         # A real index that is not a Calibre split file is still skipped.
         assert EpubReader._should_skip_document_by_name("index_terms.html") is True
         assert EpubReader._should_skip_document_by_name("index_split.html") is True
+
+
+class TestTocChapterTitles:
+    """The table of contents names a chapter better than its first heading.
+
+    Real books put the number and the title in separate elements, so the
+    first heading is often just "1" or "CHAPTER 1", while the TOC says
+    "Chapter 1: A Grin Without a Cat".
+    """
+
+    BODY = "<p>" + "Plenty of chapter text to pass the validity check. " * 5 + "</p>"
+
+    def _epub(self, tmp_path, chapters):
+        from ebooklib import epub
+
+        book = epub.EpubBook()
+        book.set_identifier("urn:uuid:toc-titles")
+        book.set_title("TOC Titles")
+        book.set_language("en")
+        items, links = [], []
+        for i, (heading_html, toc_label) in enumerate(chapters, 1):
+            item = epub.EpubHtml(title=f"c{i}", file_name=f"c{i}.xhtml", lang="en")
+            item.content = f"<html><body>{heading_html}{self.BODY}</body></html>"
+            book.add_item(item)
+            items.append(item)
+            links.append(epub.Link(f"c{i}.xhtml", toc_label, f"c{i}"))
+        book.toc = links
+        book.spine = items
+        book.add_item(epub.EpubNcx())
+        book.add_item(epub.EpubNav())
+        path = tmp_path / "toc.epub"
+        epub.write_epub(str(path), book)
+        return EpubReader(path)
+
+    def test_toc_label_names_a_numbered_chapter(self, tmp_path):
+        reader = self._epub(
+            tmp_path,
+            [
+                (
+                    '<p class="h2a">1</p><p class="h2b">Electric Dreams</p>',
+                    "1 Electric Dreams",
+                ),
+                ("<h2>CHAPTER 2</h2><h2>The Trouble</h2>", "Chapter 2: The Trouble"),
+                ('<p class="hd">C HAPTER T HREE</p>', "Chapter Three: Standards"),
+            ],
+        )
+        titles = [reader.get_chapter_title(c) for c in reader.get_chapters()]
+        assert titles == [
+            "1 Electric Dreams",
+            "Chapter 2: The Trouble",
+            "Chapter Three: Standards",
+        ]
+
+    def test_bare_toc_label_falls_back_to_the_heading(self, tmp_path):
+        reader = self._epub(
+            tmp_path,
+            [
+                ("<h1>Priming</h1>", "1"),
+                ("<h1>Confabulation</h1>", "Chapter 2"),
+                ("<h1>Confirmation Bias</h1>", "III"),
+            ],
+        )
+        titles = [reader.get_chapter_title(c) for c in reader.get_chapters()]
+        assert titles == ["Priming", "Confabulation", "Confirmation Bias"]
+
+    def test_html_not_from_the_reader_uses_the_heading(self, tmp_path):
+        reader = self._epub(
+            tmp_path,
+            [("<h1>A</h1>", "One"), ("<h1>B</h1>", "Two"), ("<h1>C</h1>", "Three")],
+        )
+        loose = "<h1>Loose Heading</h1><p>x</p>"
+        assert reader.get_chapter_title(loose) == "Loose Heading"
+
+    def test_bare_heading_is_joined_with_the_next_heading(self, tmp_path):
+        reader = self._epub(
+            tmp_path,
+            [
+                ("<h1>CHAPTER FOUR</h1><h1>April 2022</h1>", "Chapter Four"),
+                ("<h2>2</h2><h2>The Techlash</h2>", "2"),
+                ("<h1>Prologue</h1><h2>Morning</h2>", "3"),
+            ],
+        )
+        titles = [reader.get_chapter_title(c) for c in reader.get_chapters()]
+        assert titles == ["CHAPTER FOUR: April 2022", "2: The Techlash", "Prologue"]
+
+    def test_toc_casing_wins_when_both_only_number_the_chapter(self, tmp_path):
+        reader = self._epub(
+            tmp_path,
+            [
+                ("<h1>CHAPTER FOUR</h1><p>No title here.</p>", "Chapter Four"),
+                ("<p>No heading at all.</p>", "Chapter Five"),
+                ("<h1>Real</h1>", "6"),
+            ],
+        )
+        titles = [reader.get_chapter_title(c) for c in reader.get_chapters()]
+        assert titles == ["Chapter Four", "Chapter Five", "Real"]
