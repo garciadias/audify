@@ -11,6 +11,15 @@ from audify.audiobook_creator import DirectoryAudiobookCreator
 from audify.utils.api_config import LLMAuthenticationError
 
 
+@pytest.fixture(autouse=True)
+def _no_tts_preflight_network():
+    """Keep directory runs off the network: the preflight would call the TTS
+    server named by TTS_API_URL, which only some machines can reach. Tests of
+    the preflight patch verify_tts_ready themselves."""
+    with patch("audify.audiobook_creator.verify_tts_ready"):
+        yield
+
+
 class TestDirectoryAudiobookCreatorInitialization:
     """Test DirectoryAudiobookCreator initialization."""
 
