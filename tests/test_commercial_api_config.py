@@ -180,7 +180,7 @@ class TestCommercialAPIAuthErrors:
     def test_deepseek_400_bad_key_raises_auth_error(self):
         """DeepSeek reports a bad key as HTTP 400 (BadRequestError)."""
         config = CommercialAPIConfig(
-            model="deepseek-chat", api_key="sk-oldkey-03a1"
+            model="deepseek-chat", api_key="fake-old-key-03a1"
         )
         exc = litellm_exceptions.BadRequestError(
             message='DeepseekException - {"error":{"message":"Authentication '
