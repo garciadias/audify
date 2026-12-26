@@ -85,6 +85,34 @@ class TestKokoroModelName:
         assert config.model == OPENAI_TTS_MODEL
 
 
+class TestKokoroRequestErrors:
+    """A rejected request should say why, not only "400 Bad Request"."""
+
+    @patch("audify.utils.api_config.requests.post")
+    def test_server_message_is_logged(self, mock_post, caplog, tmp_path):
+        body = (
+            '{"error":{"message":"input must be at most 4096 characters",'
+            '"type":"invalid_request_error"}}'
+        )
+        response = requests.Response()
+        response.status_code = 400
+        response._content = body.encode()
+        response.url = "http://host:31434/v1/audio/speech"
+        mock_post.return_value = response
+
+        config = KokoroTTSConfig(
+            base_url="http://host:31434/v1/audio",
+            voice="Isadora",
+            model="phonon:40m-pt",
+        )
+        with caplog.at_level("WARNING", logger="audify.utils.api_config"):
+            assert config.synthesize("x" * 10, tmp_path / "out.wav") is False
+
+        assert "input must be at most 4096 characters" in caplog.text
+        assert mock_post.call_count == 1  # a 400 is not retried
+        assert "after 1 attempt." in caplog.text
+
+
 class TestKokoroEndpoints:
     @pytest.mark.parametrize(
         ("base_url", "expected"),

@@ -171,6 +171,26 @@ def _extract_status_code(exc: BaseException) -> Optional[int]:
     return None
 
 
+def _response_detail(exc: BaseException, limit: int = 300) -> str:
+    """Return the server's error message from *exc*'s HTTP response, if any.
+
+    ``requests`` puts only the status line in ``str(exc)``; the reason
+    ("input must be at most 4096 characters") is in the body, so a rejected
+    request is undiagnosable without it.
+    """
+    response = getattr(exc, "response", None)
+    text = getattr(response, "text", None)
+    if not isinstance(text, str) or not text.strip():
+        return ""
+    try:
+        message = response.json()["error"]["message"]  # type: ignore[union-attr]
+        if isinstance(message, str) and message:
+            return f" (server said: {message[:limit]})"
+    except (ValueError, KeyError, TypeError):
+        pass
+    return f" (server said: {text.strip()[:limit]})"
+
+
 def _is_retriable_botocore_client_error(exc: BaseException) -> bool:
     """Return True only for transient AWS ClientError codes."""
     if not isinstance(exc, ClientError):
@@ -214,7 +234,9 @@ def _retry_request(
     Retries are limited to ``retry_on`` exception types.
     """
     last_exc: Optional[BaseException] = None
+    attempts = 0
     for attempt in range(1, max_retries + 1):
+        attempts = attempt
         try:
             return func()
         except retry_on as exc:
@@ -226,10 +248,11 @@ def _retry_request(
             ):
                 last_exc = exc
                 logger.warning(
-                    "%s request failed with non-retriable status %d: %s",
+                    "%s request failed with non-retriable status %d: %s%s",
                     api_name,
                     status_code,
                     exc,
+                    _response_detail(exc),
                 )
                 break
 
@@ -257,8 +280,12 @@ def _retry_request(
                 logger.info("Retrying %s in %.2fs…", api_name, delay)
                 time.sleep(delay)
 
-    # All retries exhausted
-    msg = f"{api_name} failed after {max_retries} attempts. Last error: {last_exc}"
+    # All retries exhausted, or a non-retriable error stopped early
+    plural = "" if attempts == 1 else "s"
+    msg = (
+        f"{api_name} failed after {attempts} attempt{plural}. "
+        f"Last error: {last_exc}"
+    )
     logger.error(msg)
     if reraise and last_exc is not None:
         raise last_exc
@@ -421,6 +448,16 @@ class KokoroTTSConfig(TTSAPIConfig):
     @property
     def provider_name(self) -> str:
         return "kokoro"
+
+    @property
+    def max_text_length(self) -> int:
+        """Characters per request: the OpenAI speech API's 4096 limit.
+
+        Ollama enforces it ("input must be at most 4096 characters") and
+        rejects the base class's 5000-character batches; Kokoro-FastAPI,
+        which took 5000, accepts it too.
+        """
+        return 4096
 
     @property
     def voices_url(self) -> str:

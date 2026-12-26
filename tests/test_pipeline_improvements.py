@@ -858,7 +858,9 @@ class TestProviderLimits:
         from audify.utils.api_config import KokoroTTSConfig
 
         config = KokoroTTSConfig.__new__(KokoroTTSConfig)
-        assert config.max_text_length == 5000
+        # The OpenAI speech API limit, which Ollama enforces ("input must be
+        # at most 4096 characters"); Kokoro-FastAPI accepts it too.
+        assert config.max_text_length == 4096
 
 
 # ---------------------------------------------------------------------------
