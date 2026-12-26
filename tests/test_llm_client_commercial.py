@@ -2,7 +2,10 @@
 
 from unittest.mock import Mock, patch
 
+import pytest
+
 from audify.audiobook_creator import LLMClient
+from audify.utils.api_config import LLMAuthenticationError
 
 
 class TestLLMClientCommercialAPI:
@@ -121,6 +124,21 @@ class TestLLMClientCommercialAPI:
 
             assert "API key issue" in result
             assert ".keys file" in result
+
+    def test_generate_script_propagates_auth_error(self):
+        """A rejected key raises instead of returning 'Error: ...' as script."""
+        with patch("audify.audiobook_creator.CommercialAPIConfig") as mock_config:
+            mock_config_instance = Mock()
+            mock_config_instance.model = "deepseek/deepseek-chat"
+            mock_config_instance.generate.side_effect = LLMAuthenticationError(
+                "rejected"
+            )
+            mock_config.return_value = mock_config_instance
+
+            client = LLMClient(model="api:deepseek-chat")
+
+            with pytest.raises(LLMAuthenticationError):
+                client.generate_audiobook_script("test chapter", "en")
 
     def test_generate_audiobook_script_ollama_connection_error(self):
         """Test handling of Ollama connection error."""

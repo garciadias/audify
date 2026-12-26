@@ -40,7 +40,11 @@ from audify.readers.ebook import EpubReader
 from audify.readers.pdf import PdfReader
 from audify.text_to_speech import BaseSynthesizer, TTSSynthesisError
 from audify.translate import translate_sentence
-from audify.utils.api_config import CommercialAPIConfig, OllamaAPIConfig
+from audify.utils.api_config import (
+    CommercialAPIConfig,
+    LLMAuthenticationError,
+    OllamaAPIConfig,
+)
 from audify.utils.audio import AudioProcessor
 from audify.utils.constants import (
     CHAPTER_TITLE_PAUSE_MS,
@@ -226,6 +230,9 @@ class LLMClient:
                 logger.error("Empty response from LLM")
                 return "Error: Unable to generate script for this content."
 
+        except LLMAuthenticationError:
+            # Fatal for the whole run: never save the error as a script.
+            raise
         except Exception as e:
             logger.error(f"Error communicating with LLM: {e}")
             if "connection" in str(e).lower():
@@ -1153,6 +1160,8 @@ class AudiobookCreator(BaseSynthesizer):
                     word_count = len(audiobook_script.split())
                     script_word_counts.append((chapter_title, word_count))
 
+            except LLMAuthenticationError:
+                raise
             except Exception as e:
                 logger.error(
                     f"Error generating script for Episode {episode_number}: {e}",

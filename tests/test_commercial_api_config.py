@@ -4,8 +4,9 @@ import os
 from unittest.mock import MagicMock, patch
 
 import pytest
+from litellm import exceptions as litellm_exceptions
 
-from audify.utils.api_config import CommercialAPIConfig
+from audify.utils.api_config import CommercialAPIConfig, LLMAuthenticationError
 
 
 class TestCommercialAPIConfig:
@@ -171,3 +172,43 @@ class TestCommercialAPIConfig:
             with patch('audify.utils.api_config.logger') as mock_logger:
                 CommercialAPIConfig(model="deepseek-chat")
                 mock_logger.warning.assert_called()
+
+
+class TestCommercialAPIAuthErrors:
+    """A rejected API key must stop the run, not become script text."""
+
+    def test_deepseek_400_bad_key_raises_auth_error(self):
+        """DeepSeek reports a bad key as HTTP 400 (BadRequestError)."""
+        config = CommercialAPIConfig(model="deepseek-chat", api_key="sk-old03a1")
+        exc = litellm_exceptions.BadRequestError(
+            message='DeepseekException - {"error":{"message":"Authentication '
+            'Fails, Your api key: ****03a1 is invalid","type":'
+            '"authentication_error"}}',
+            model="deepseek/deepseek-chat",
+            llm_provider="deepseek",
+        )
+        with patch("audify.utils.api_config.completion", side_effect=exc) as mock:
+            with pytest.raises(LLMAuthenticationError, match=r"\.\.\.03a1"):
+                config.generate(user_prompt="hi")
+        # Not retried: a bad key fails the same way every time.
+        assert mock.call_count == 1
+
+    def test_authentication_error_raises_auth_error(self):
+        config = CommercialAPIConfig(model="deepseek-chat", api_key="test-key")
+        exc = litellm_exceptions.AuthenticationError(
+            message="bad key", llm_provider="deepseek", model="deepseek-chat"
+        )
+        with patch("audify.utils.api_config.completion", side_effect=exc):
+            with pytest.raises(LLMAuthenticationError):
+                config.generate(user_prompt="hi")
+
+    def test_other_bad_request_is_not_auth_error(self):
+        config = CommercialAPIConfig(model="deepseek-chat", api_key="test-key")
+        exc = litellm_exceptions.BadRequestError(
+            message="context length exceeded",
+            model="deepseek/deepseek-chat",
+            llm_provider="deepseek",
+        )
+        with patch("audify.utils.api_config.completion", side_effect=exc):
+            with pytest.raises(litellm_exceptions.BadRequestError):
+                config.generate(user_prompt="hi")

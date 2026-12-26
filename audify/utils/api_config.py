@@ -10,11 +10,13 @@ import os
 import random
 import re
 import time
+import warnings
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Callable, List, Optional, TypeVar
 
 import boto3
+import litellm
 import requests
 from botocore.exceptions import (
     BotoCoreError,
@@ -27,7 +29,16 @@ from litellm import completion
 from litellm import exceptions as litellm_exceptions
 
 try:
-    from google.api_core import exceptions as google_api_exceptions
+    # google.api_core warns at import time that the running Python will lose
+    # support in a future release. It is imported here only for exception
+    # types, so the notice is noise on every CLI run.
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            "ignore",
+            message=r"You are using a Python version",
+            category=FutureWarning,
+        )
+        from google.api_core import exceptions as google_api_exceptions
 except ImportError:
     google_api_exceptions = None  # type: ignore[assignment]
 
@@ -55,6 +66,10 @@ from audify.utils.constants import (
     QWEN_TTS_VOICE,
     _keys_config,
 )
+
+# LiteLLM prints a "Give Feedback / Provider List" banner on every exception,
+# which buries the real error. Audify logs the exception itself.
+litellm.suppress_debug_info = True
 
 logger = logging.getLogger(__name__)
 
@@ -98,6 +113,45 @@ if google_api_exceptions is not None:
 _GOOGLE_RETRY_EXCEPTIONS: tuple[type[BaseException], ...] = tuple(
     _google_retry_exceptions
 )
+
+
+class LLMAuthenticationError(RuntimeError):
+    """The LLM provider rejected the configured credentials.
+
+    Raised instead of being turned into an ``"Error: ..."`` script string:
+    every later request would fail the same way, so the run must stop rather
+    than save (and narrate) error text as chapter scripts.
+    """
+
+
+_AUTH_ERROR_MARKERS = (
+    "authentication fails",
+    "authentication_error",
+    "invalid api key",
+    "invalid x-api-key",
+    "incorrect api key",
+    "api key not valid",
+)
+
+
+def _is_llm_auth_error(exc: BaseException) -> bool:
+    """Return True when *exc* means the API key was rejected.
+
+    Some providers (e.g. DeepSeek) report a bad key as HTTP 400, which LiteLLM
+    maps to ``BadRequestError``, so the message is checked as well as the type.
+    """
+    if isinstance(
+        exc,
+        (
+            litellm_exceptions.AuthenticationError,
+            litellm_exceptions.PermissionDeniedError,
+        ),
+    ):
+        return True
+    if _extract_status_code(exc) in (401, 403):
+        return True
+    message = str(exc).lower()
+    return any(marker in message for marker in _AUTH_ERROR_MARKERS)
 
 
 def _extract_status_code(exc: BaseException) -> Optional[int]:
@@ -1310,12 +1364,23 @@ class CommercialAPIConfig(APIConfig):
             )
             return resp.choices[0].message.content
 
-        return _retry_request(
-            _do_request,
-            api_name=f"Commercial LLM API ({self.model})",
-            reraise=True,
-            retry_on=_LITELLM_RETRY_EXCEPTIONS,
-        )
+        try:
+            return _retry_request(
+                _do_request,
+                api_name=f"Commercial LLM API ({self.model})",
+                reraise=True,
+                retry_on=_LITELLM_RETRY_EXCEPTIONS,
+            )
+        except Exception as exc:
+            if _is_llm_auth_error(exc):
+                tail = f" (key ending ...{self.api_key[-4:]})" if self.api_key else ""
+                raise LLMAuthenticationError(
+                    f"{self.model} rejected the API key{tail}. Check the provider "
+                    "key in your environment and in .keys; an exported "
+                    "environment variable takes precedence over .keys. "
+                    f"Provider message: {exc}"
+                ) from exc
+            raise
 
 
 class OllamaAPIConfig(APIConfig):

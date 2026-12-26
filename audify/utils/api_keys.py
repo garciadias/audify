@@ -32,6 +32,7 @@ class APIKeyManager:
 
         self.keys_file = Path(keys_file)
         self._keys: Dict[str, str] = {}
+        self._warned: set[str] = set()
         self._load_keys()
 
     def _load_keys(self) -> None:
@@ -83,8 +84,17 @@ class APIKeyManager:
             API key if found, None otherwise
         """
         # Try environment variable first
-        env_key = os.getenv(f"{api_name.upper()}_API_KEY")
+        env_var = f"{api_name.upper()}_API_KEY"
+        env_key = os.getenv(env_var)
         if env_key:
+            file_key = self._keys.get(api_name.upper()) or self._keys.get(env_var)
+            if file_key and file_key != env_key and env_var not in self._warned:
+                self._warned.add(env_var)
+                logger.warning(
+                    f"{env_var} from the environment (ending ...{env_key[-4:]}) "
+                    f"overrides a different key in {self.keys_file} "
+                    f"(ending ...{file_key[-4:]})."
+                )
             return env_key
 
         # Fall back to .keys file
