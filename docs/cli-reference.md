@@ -36,6 +36,7 @@ directory, processes all supported files inside it.
 | `--output`       | `-o`   | Output directory                                                    |                     |
 | `--save-text`    | `-st`  | Save extracted or generated text to a file                          |                     |
 | `--confirm`      | `-y`   | Skip confirmation prompts                                           |                     |
+| `--warn-stop`    | `-ws`  | Prompt before continuing when a [verification check](verification.md) finds a short episode or a chapter mismatch | |
 | `--process-only` |        | Only extract text and generate scripts (no TTS). Use `--synthesize-only` later to produce audio. |  |
 | `--synthesize-only` |     | Skip extraction/script generation; synthesise audio from previously saved scripts (requires a prior `--process-only` run). | |
 | `--verbose`      |        | Show detailed log output                                            |                     |
@@ -93,6 +94,30 @@ require an LLM.
 ```bash
 audify list-tasks
 ```
+
+## `audify compare`
+
+Compare a finished audiobook with its source EPUB or PDF: missing, extra and
+out-of-order chapters, and total duration against an estimate from the source
+word count. See [Audiobook verification](verification.md) for what is checked.
+
+```bash
+audify compare book.epub audiobook.m4b
+audify compare book.epub audiobook.mp3 --json
+```
+
+### Arguments
+
+| Argument         | Description                                  |
+|------------------|----------------------------------------------|
+| `SOURCE_FILE`    | The EPUB or PDF the audiobook was made from  |
+| `AUDIOBOOK_FILE` | The M4B or MP3 to check                      |
+
+### Options
+
+| Option   | Description                                    |
+|----------|------------------------------------------------|
+| `--json` | Print the report as JSON instead of text       |
 
 ## `audify validate-prompt`
 

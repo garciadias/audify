@@ -194,3 +194,10 @@ bin/
 .sisyphus/
 
 .codegraph/
+
+# Personal editor and agent configuration
+opencode.json
+
+# Backups and stray FFMETADATA dumps from manual runs
+*.bak
+/metadata.txt

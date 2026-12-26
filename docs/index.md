@@ -17,6 +17,7 @@ quickstart
 usage
 tasks
 configuration
+verification
 rest-api
 ```
 
