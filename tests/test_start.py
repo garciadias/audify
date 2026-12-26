@@ -427,7 +427,7 @@ class TestListTTSProviders:
 
         assert result.exit_code == 0
         # Check configuration hints are shown
-        assert "KOKORO_API_URL" in result.output
+        assert "TTS_API_URL" in result.output
         assert "OPENAI_API_KEY" in result.output
         assert "AWS_ACCESS_KEY_ID" in result.output
         assert "GOOGLE_APPLICATION_CREDENTIALS" in result.output
@@ -862,3 +862,38 @@ def test_main_module_import():
     import audify.__main__ as main_module
 
     assert main_module.__name__ == "audify.__main__"
+
+
+@patch("requests.get")
+def test_get_available_models_and_voices_name_only_voices(mock_get):
+    """Voices listed only by name use the shared parser, not a KeyError."""
+    models_response = Mock()
+    models_response.raise_for_status.return_value = None
+    models_response.json.return_value = {"data": [{"id": "phonon"}]}
+    voices_response = Mock()
+    voices_response.raise_for_status.return_value = None
+    voices_response.json.return_value = {"voices": [{"name": "Zoey"}, "Easton"]}
+    mock_get.side_effect = lambda url, **kwargs: (
+        models_response if "models" in url else voices_response
+    )
+
+    models, voices = convert.get_available_models_and_voices()
+
+    assert models == ["phonon"]
+    assert voices == ["Easton", "Zoey"]
+
+
+@patch("requests.get")
+def test_get_available_models_and_voices_keeps_models_on_voices_404(mock_get):
+    """Ollama lists models but has no voices endpoint."""
+    models_response = Mock()
+    models_response.status_code = 200
+    models_response.raise_for_status.return_value = None
+    models_response.json.return_value = {"data": [{"id": "phonon"}]}
+    voices_response = Mock()
+    voices_response.status_code = 404
+    mock_get.side_effect = lambda url, **kwargs: (
+        models_response if "models" in url else voices_response
+    )
+
+    assert convert.get_available_models_and_voices() == (["phonon"], [])

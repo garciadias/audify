@@ -2028,6 +2028,33 @@ class TestAudiobookPdfCreator:
             assert len(result) == 1
 
     @patch("audify.audiobook_creator.AudiobookCreator.__init__", return_value=None)
+    def test_pdf_auth_error_propagates(self, mock_init):
+        """A rejected LLM key stops the run instead of returning no episodes."""
+        from audify.audiobook_creator import AudiobookPdfCreator
+        from audify.readers.pdf import PdfReader
+        from audify.utils.api_config import LLMAuthenticationError
+
+        creator = AudiobookPdfCreator.__new__(AudiobookPdfCreator)
+        creator.confirm = False
+        creator.mode = "full"
+        creator.language = "en"
+        creator.title = "Book"
+        mock_reader = Mock(spec=PdfReader)
+        mock_reader.cleaned_text = "PDF content " * 300
+        creator.reader = mock_reader
+
+        with (
+            patch.object(creator, "_verify_tts_provider_available"),
+            patch.object(
+                creator,
+                "generate_audiobook_script",
+                side_effect=LLMAuthenticationError("key rejected"),
+            ),
+            pytest.raises(LLMAuthenticationError),
+        ):
+            creator.create_audiobook_series()
+
+    @patch("audify.audiobook_creator.AudiobookCreator.__init__", return_value=None)
     def test_pdf_create_audiobook_series_wrong_reader_type(self, mock_init):
         """Test PDF creator with wrong reader type."""
         from audify.audiobook_creator import AudiobookPdfCreator

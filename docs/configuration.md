@@ -16,8 +16,16 @@ cp .keys.example .keys
 # TTS provider (kokoro, openai, aws, google)
 TTS_PROVIDER=kokoro
 
-# Kokoro TTS (local)
-KOKORO_API_URL=http://localhost:8887/v1
+# Speech API for the "kokoro" provider (Kokoro-FastAPI or any server with the
+# same OpenAI-style /v1/audio/speech API). KOKORO_API_URL, the older name, is
+# still read when TTS_API_URL is unset. An exported variable of either name
+# beats either name in .keys.
+TTS_API_URL=http://localhost:8887/v1
+# Model name sent with each speech request (default: kokoro). Any server with
+# the same OpenAI-style /v1/audio/speech API works, e.g. Ollama's Phonon:
+#   TTS_API_URL=http://localhost:11434/v1
+#   TTS_MODEL=phonon    # then pick a Phonon voice: --voice Zoey
+TTS_MODEL=kokoro
 
 # OpenAI TTS
 OPENAI_API_KEY=sk-your-key
@@ -108,3 +116,14 @@ These variables control pipeline behaviour during audiobook creation:
 |----------|---------|-------------|
 | `AUDIFY_STRICT_TTS_PREFLIGHT` | `0` | Set to `1` to fail immediately if TTS provider is unavailable |
 | `AUDIFY_SKIP_TTS_PREFLIGHT` | `0` | Set to `1` to skip TTS availability checks entirely |
+
+The preflight runs before any chapter is sent to the LLM. (With library
+publishing, missing book metadata is inferred with one LLM request when the
+run is set up, which happens first.) For every provider it checks that the
+service answers. For the `kokoro` provider (any Kokoro-compatible speech API) it
+then synthesizes one short sentence with the configured `TTS_MODEL` and voice,
+because a server can answer while lacking that model or voice: Ollama lists its
+models whatever you ask for, and only the speech request says `model "kokoro"
+not found` or `voice "Clarice" not found`. Audiobooks stop on a failed
+preflight; other tasks log a warning and continue unless
+`AUDIFY_STRICT_TTS_PREFLIGHT=1`.

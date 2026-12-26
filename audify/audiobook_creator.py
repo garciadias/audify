@@ -40,7 +40,13 @@ from audify.readers.ebook import EpubReader
 from audify.readers.pdf import PdfReader
 from audify.text_to_speech import BaseSynthesizer, TTSSynthesisError
 from audify.translate import translate_sentence
-from audify.utils.api_config import CommercialAPIConfig, OllamaAPIConfig
+from audify.utils.api_config import (
+    CommercialAPIConfig,
+    KokoroTTSConfig,
+    LLMAuthenticationError,
+    OllamaAPIConfig,
+    TTSAPIConfig,
+)
 from audify.utils.audio import AudioProcessor
 from audify.utils.constants import (
     CHAPTER_TITLE_PAUSE_MS,
@@ -49,6 +55,7 @@ from audify.utils.constants import (
     OLLAMA_API_BASE_URL,
     OLLAMA_DEFAULT_MODEL,
     OUTPUT_BASE_DIR,
+    TTS_MODEL,
 )
 from audify.utils.logging_utils import setup_logging
 from audify.utils.m4b_builder import (
@@ -226,6 +233,9 @@ class LLMClient:
                 logger.error("Empty response from LLM")
                 return "Error: Unable to generate script for this content."
 
+        except LLMAuthenticationError:
+            # Fatal for the whole run: never save the error as a script.
+            raise
         except Exception as e:
             logger.error(f"Error communicating with LLM: {e}")
             if "connection" in str(e).lower():
@@ -263,6 +273,89 @@ class LLMClient:
         )
 
 
+def verify_tts_ready(
+    tts_config: TTSAPIConfig, tts_provider: str, task_name: Optional[str]
+) -> None:
+    """Check that *tts_config* can synthesize before any chapter is processed.
+
+    Every provider must answer its availability check. The Kokoro-compatible
+    API must also synthesize one short sentence with the configured model and
+    voice. Audiobooks (``task_name == "audiobook"``) raise ``RuntimeError`` on
+    a failure; other tasks log a warning unless
+    ``AUDIFY_STRICT_TTS_PREFLIGHT`` is set.
+    """
+    logger.info(f"Verifying TTS provider '{tts_provider}' availability...")
+
+    if not tts_config.is_available():
+        error_msg = (
+            f"TTS provider '{tts_provider}' is not available. "
+            f"Cannot proceed with audiobook synthesis. "
+        )
+
+        # Add provider-specific debugging info
+        base_url = getattr(tts_config, "base_url", None)
+        if base_url:
+            error_msg += f"Configured API URL: {base_url}. "
+
+        error_msg += (
+            "Please verify:\n"
+            "  1. TTS service is running and accessible\n"
+            "  2. Environment variables are correctly set"
+            " (TTS provider URL, etc.)\n"
+            "  3. Network connectivity to the TTS API"
+            " endpoint\n"
+            "  4. API credentials if required\n"
+        )
+
+        # Add provider-specific guidance
+        if tts_provider == "kokoro":
+            error_msg += (
+                "\nFor Kokoro TTS:\n"
+                "  • Ensure Kokoro service is running\n"
+                "  • Verify TTS_API_URL is set correctly\n"
+            )
+
+        # For audiobook task, fail fast by default; for other tasks,
+        # respect env flag
+        strict_preflight = task_name == "audiobook" or _env_flag(
+            "AUDIFY_STRICT_TTS_PREFLIGHT", default=False
+        )
+        if strict_preflight:
+            logger.error(error_msg)
+            raise RuntimeError(error_msg)
+
+        logger.warning(
+            error_msg
+            + "Continuing anyway (set AUDIFY_STRICT_TTS_PREFLIGHT=1 to fail "
+            "fast, or AUDIFY_SKIP_TTS_PREFLIGHT=1 to skip checks entirely)."
+        )
+        return
+
+    # Reachable is not the same as able to speak: Ollama answers its
+    # model list whatever the model or voice. One short synthesis through
+    # the Kokoro-compatible API catches a wrong TTS_MODEL or voice before
+    # the LLM processes the whole book. Other providers bill per request,
+    # so they are not probed.
+    if isinstance(tts_config, KokoroTTSConfig):
+        problem = tts_config.probe_speech()
+        if problem:
+            error_msg = (
+                f"TTS provider '{tts_provider}' is reachable but cannot "
+                f"synthesize: {problem}. Check TTS_MODEL (--voice-model) "
+                "and the voice (--voice) against what the server offers."
+            )
+            strict_preflight = task_name == "audiobook" or _env_flag(
+                "AUDIFY_STRICT_TTS_PREFLIGHT", default=False
+            )
+            if strict_preflight:
+                logger.error(error_msg)
+                raise RuntimeError(error_msg)
+            logger.warning(error_msg + " Continuing anyway.")
+            return
+
+    logger.info(f"✓ TTS provider '{tts_provider}' is available and ready")
+
+
 class AudiobookCreator(BaseSynthesizer):
     """Creates audiobooks from ebook content using LLM and TTS."""
 
@@ -296,7 +389,7 @@ class AudiobookCreator(BaseSynthesizer):
         path: str | Path,
         language: Optional[str] = None,
         voice: str = "af_bella",
-        model_name: str = OLLAMA_DEFAULT_MODEL,
+        model_name: str = TTS_MODEL,
         translate: Optional[str] = None,
         save_text: bool = True,  # Default to True for audiobook scripts
         llm_base_url: str = OLLAMA_API_BASE_URL,
@@ -579,55 +672,7 @@ class AudiobookCreator(BaseSynthesizer):
             )
             return
 
-        logger.info(f"Verifying TTS provider '{self.tts_provider}' availability...")
-        tts_config = self._get_tts_config()
-
-        if not tts_config.is_available():
-            error_msg = (
-                f"TTS provider '{self.tts_provider}' is not available. "
-                f"Cannot proceed with audiobook synthesis. "
-            )
-
-            # Add provider-specific debugging info
-            base_url = getattr(tts_config, "base_url", None)
-            if base_url:
-                error_msg += f"Configured API URL: {base_url}. "
-
-            error_msg += (
-                "Please verify:\n"
-                "  1. TTS service is running and accessible\n"
-                "  2. Environment variables are correctly set"
-                " (TTS provider URL, etc.)\n"
-                "  3. Network connectivity to the TTS API"
-                " endpoint\n"
-                "  4. API credentials if required\n"
-            )
-
-            # Add provider-specific guidance
-            if self.tts_provider == "kokoro":
-                error_msg += (
-                    "\nFor Kokoro TTS:\n"
-                    "  • Ensure Kokoro service is running\n"
-                    "  • Verify KOKORO_API_URL is set correctly\n"
-                )
-
-            # For audiobook task, fail fast by default; for other tasks,
-            # respect env flag
-            strict_preflight = self.task_name == "audiobook" or _env_flag(
-                "AUDIFY_STRICT_TTS_PREFLIGHT", default=False
-            )
-            if strict_preflight:
-                logger.error(error_msg)
-                raise RuntimeError(error_msg)
-
-            logger.warning(
-                error_msg
-                + "Continuing anyway (set AUDIFY_STRICT_TTS_PREFLIGHT=1 to fail "
-                "fast, or AUDIFY_SKIP_TTS_PREFLIGHT=1 to skip checks entirely)."
-            )
-            return
-
-        logger.info(f"✓ TTS provider '{self.tts_provider}' is available and ready")
+        verify_tts_ready(self._get_tts_config(), self.tts_provider, self.task_name)
 
     def _clean_text_for_audiobook(self, text: str) -> str:
         return clean_text_for_audiobook(text)
@@ -1153,6 +1198,8 @@ class AudiobookCreator(BaseSynthesizer):
                     word_count = len(audiobook_script.split())
                     script_word_counts.append((chapter_title, word_count))
 
+            except LLMAuthenticationError:
+                raise
             except Exception as e:
                 logger.error(
                     f"Error generating script for Episode {episode_number}: {e}",
@@ -1707,6 +1754,9 @@ class AudiobookPdfCreator(AudiobookCreator):
                 logger.warning("Failed to create audiobook episode")
                 return []
 
+        except LLMAuthenticationError:
+            # A rejected key fails every episode the same way: stop the run.
+            raise
         except Exception as e:
             logger.error(f"Error creating audiobook episode: {e}", exc_info=True)
             return []
@@ -1736,7 +1786,7 @@ class DirectoryAudiobookCreator:
         directory_path: str | Path,
         language: str = "en",
         voice: str = "af_bella",
-        model_name: str = "kokoro",
+        model_name: str = TTS_MODEL,
         translate: Optional[str] = None,
         save_text: bool = True,
         llm_base_url: str = OLLAMA_API_BASE_URL,
@@ -1954,6 +2004,9 @@ class DirectoryAudiobookCreator:
             logger.info(f"Created combined episode: {final_episode_path}")
             return final_episode_path
 
+        except LLMAuthenticationError:
+            # A rejected key fails every file the same way: stop the run.
+            raise
         except Exception as e:
             logger.error(f"Error processing file {file_path.name}: {e}", exc_info=True)
             return None
@@ -2044,6 +2097,8 @@ class DirectoryAudiobookCreator:
             logger.info(f"Created episode from text file: {final_episode_path}")
             return final_episode_path
 
+        except LLMAuthenticationError:
+            raise
         except Exception as e:
             logger.error(
                 f"Error processing text file {file_path.name}: {e}", exc_info=True
@@ -2341,6 +2396,18 @@ class DirectoryAudiobookCreator:
             if not files:
                 logger.error("No supported files found in directory")
                 return self.audiobook_path
+
+            # Text files go straight to the LLM and then to TTS here, without
+            # a per-file creator, so check the TTS backend once up front.
+            # Process-only runs never synthesize and skip it.
+            if self.mode != "process" and not _env_flag(
+                "AUDIFY_SKIP_TTS_PREFLIGHT", default=False
+            ):
+                verify_tts_ready(
+                    self.tts_synthesizer._get_tts_config(),
+                    self.tts_provider,
+                    self.task or "audiobook",
+                )
 
             if self.confirm:
                 self.progress.stop()  # Stop spinner before showing confirmation

@@ -16,7 +16,8 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 import requests
 
 from audify.utils.api_config import get_tts_config
-from audify.utils.constants import AVAILABLE_TTS_PROVIDERS, KOKORO_API_BASE_URL
+from audify.utils.api_keys import key_hint
+from audify.utils.constants import AVAILABLE_TTS_PROVIDERS, TTS_API_BASE_URL
 
 
 def check_provider_health(provider: str, language: str = "en") -> bool:
@@ -118,7 +119,7 @@ def check_api_endpoints() -> None:
     qwen_config = get_tts_config(provider="qwen")
     endpoints = {
         "Qwen TTS": getattr(qwen_config, "health_url", "http://localhost:8890/health"),
-        "Kokoro TTS": f"{KOKORO_API_BASE_URL}/health",
+        "Kokoro TTS": f"{TTS_API_BASE_URL}/health",
     }
 
     for name, url in endpoints.items():
@@ -145,7 +146,9 @@ def check_environment_variables() -> None:
     relevant_vars = [
         "TTS_PROVIDER",
         "QWEN_API_URL",
-        "KOKORO_API_URL",
+        "TTS_API_URL",
+        "KOKORO_API_URL",  # older name, still read when TTS_API_URL is unset
+        "TTS_MODEL",
         "OLLAMA_API_URL",
         "OPENAI_API_KEY",
         "AWS_ACCESS_KEY_ID",
@@ -158,7 +161,7 @@ def check_environment_variables() -> None:
         if value:
             # Mask sensitive values
             if "KEY" in var or "CREDENTIALS" in var:
-                display_value = f"***{value[-4:]}"
+                display_value = key_hint(value)
             else:
                 display_value = value
             print(f"✓ {var}: {display_value}")

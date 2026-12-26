@@ -10,31 +10,32 @@ from audify.audiobook_creator import (
     AudiobookEpubCreator,
     AudiobookPdfCreator,
 )
-from audify.utils.constants import KOKORO_API_BASE_URL
+from audify.utils.constants import TTS_API_BASE_URL
 
 
 def get_available_models_and_voices():
     """Get available models and voices from Kokoro API."""
-    from audify.utils.api_config import _retry_request
+    from audify.utils.api_config import _retry_request, parse_voice_list
 
     def _fetch():
-        models_response = requests.get(f"{KOKORO_API_BASE_URL}/models", timeout=10)
+        models_response = requests.get(f"{TTS_API_BASE_URL}/models", timeout=10)
         models_response.raise_for_status()
         models_data = models_response.json().get("data", [])
         models = sorted([model.get("id") for model in models_data if "id" in model])
 
         voices_response = requests.get(
-            f"{KOKORO_API_BASE_URL}/audio/voices", timeout=10
+            f"{TTS_API_BASE_URL}/audio/voices", timeout=10
         )
+        if voices_response.status_code == 404:
+            # Servers such as Ollama list models but not voices.
+            return models, []
         voices_response.raise_for_status()
         voices_data = voices_response.json().get("voices", [])
-        # Kokoro-FastAPI v0.4.0+ returns [{"id": "...", "name": "..."}];
-        # earlier versions returned plain strings.
-        voices = sorted(v["id"] if isinstance(v, dict) else v for v in voices_data)
+        voices = sorted(parse_voice_list(voices_data))
         return models, voices
 
     try:
-        return _retry_request(_fetch, api_name=f"Kokoro API ({KOKORO_API_BASE_URL})")
+        return _retry_request(_fetch, api_name=f"Kokoro API ({TTS_API_BASE_URL})")
     except RuntimeError:
         return [], []
 

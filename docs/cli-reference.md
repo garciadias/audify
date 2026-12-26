@@ -27,7 +27,7 @@ directory, processes all supported files inside it.
 | `--prompt-file`  | `-pf`  | Path to a custom prompt file (overrides `--task`)                   |                     |
 | `--tts-provider` | `-tp`  | TTS provider: `kokoro`, `openai`, `aws`, `google`, `qwen`           | `kokoro`            |
 | `--voice`        | `-v`   | Voice name or ID for the selected TTS provider                      | `af_bella`          |
-| `--voice-model`  | `-vm`  | TTS model name or path                                              | `kokoro`            |
+| `--voice-model`  | `-vm`  | Model name sent to the Kokoro-compatible speech API (`phonon` for Ollama's Phonon) | `TTS_MODEL` or `kokoro` |
 | `--language`     | `-l`   | Language code for synthesized audio                                 | `en`                |
 | `--translate`    | `-t`   | Translate text to this language before synthesis                    |                     |
 | `--llm-model`    | `-m`   | LLM model name. Prefix with `api:` for cloud (e.g. `api:openai/gpt-4o`) | `magistral:24b` |

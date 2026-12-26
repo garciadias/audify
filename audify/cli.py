@@ -31,9 +31,10 @@ from audify.utils.constants import (
     AVAILABLE_TTS_PROVIDERS,
     DEFAULT_LANGUAGE_LIST,
     DEFAULT_TTS_PROVIDER,
-    KOKORO_API_BASE_URL,
     OLLAMA_API_BASE_URL,
     OLLAMA_DEFAULT_MODEL,
+    TTS_API_BASE_URL,
+    TTS_MODEL,
 )
 from audify.utils.logging_utils import configure_cli_logging
 from audify.utils.text import get_file_extension
@@ -257,8 +258,10 @@ def _contains_audio_artifacts(output_path: Path) -> bool:
     "--voice-model",
     "-vm",
     type=str,
-    default="kokoro",
-    help="Path to the TTS model or 'kokoro' to use Kokoro TTS API.",
+    default=TTS_MODEL,
+    help="Model name sent to the Kokoro-compatible speech API "
+    f"(default: TTS_MODEL or '{TTS_MODEL}'). "
+    "Use 'phonon' for Ollama's Phonon TTS.",
 )
 @click.option(
     "--translate",
@@ -496,7 +499,8 @@ def cli(
         provider_info = {
             "kokoro": {
                 "name": "Kokoro (Local)",
-                "config": "KOKORO_API_URL (default: http://localhost:8887/v1)",
+                "config": "TTS_API_URL (default: http://localhost:8887/v1), "
+                "TTS_MODEL (default: kokoro)",
             },
             "openai": {
                 "name": "OpenAI TTS",
@@ -564,13 +568,13 @@ def cli(
             from audify.utils.api_config import _retry_request
 
             def _fetch_models():
-                resp = requests.get(f"{KOKORO_API_BASE_URL}/models", timeout=5)
+                resp = requests.get(f"{TTS_API_BASE_URL}/models", timeout=5)
                 resp.raise_for_status()
                 return resp.json().get("data", [])
 
             models = _retry_request(
                 _fetch_models,
-                api_name=f"Kokoro API ({KOKORO_API_BASE_URL}/models)",
+                api_name=f"Kokoro API ({TTS_API_BASE_URL}/models)",
             )
             model_names = sorted(model.get("id") for model in models if "id" in model)
             click.echo("\n".join(model_names))

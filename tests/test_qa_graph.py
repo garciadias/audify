@@ -18,6 +18,7 @@ from audify.qa.nodes.assemble import assemble_node
 from audify.qa.nodes.script_gen import script_gen_node
 from audify.qa.nodes.synthesize import synthesize_node
 from audify.readers.pdf import PdfReader
+from audify.utils.api_config import LLMAuthenticationError
 from audify.utils.text import format_title_announcement
 
 
@@ -422,6 +423,24 @@ class TestScriptGenNode:
         assert "chapter_scripts" in result
         # Script generation failed, so chapter_scripts should be empty
         assert result["chapter_scripts"] == []
+
+    def test_script_gen_node_aborts_on_auth_error(self):
+        """A rejected API key stops the run instead of skipping every chapter."""
+        creator = MagicMock()
+        creator.generate_audiobook_script.side_effect = LLMAuthenticationError(
+            "rejected"
+        )
+        creator.progress = MagicMock()
+        creator.chapter_titles = []
+
+        state = {
+            "creator": creator,
+            "chapters": ["Chapter one", "Chapter two"],
+            "chapter_titles": ["Chapter 1", "Chapter 2"],
+        }
+        with pytest.raises(LLMAuthenticationError):
+            script_gen_node(state)
+        assert creator.generate_audiobook_script.call_count == 1
 
 
 class TestSynthesizeNode:

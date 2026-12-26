@@ -12,7 +12,10 @@ TTS_PROVIDER=kokoro
 # Kokoro TTS (Local/Self-hosted)
 # =============================================================================
 # Base URL for Kokoro API (default: http://localhost:8887/v1)
-KOKORO_API_URL=http://localhost:8887/v1
+TTS_API_URL=http://localhost:8887/v1
+# Model name sent with each speech request. "phonon" for Ollama's Phonon TTS
+# (with TTS_API_URL=http://localhost:11434/v1 and a Phonon voice).
+TTS_MODEL=kokoro
 
 # =============================================================================
 # OpenAI TTS

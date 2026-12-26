@@ -13,6 +13,23 @@ from typing import Dict, Optional
 
 logger = logging.getLogger(__name__)
 
+# A key's last characters are shown in diagnostics only when at least this
+# many more characters stay hidden, so a short key is never logged whole.
+_HINT_CHARS = 4
+_MIN_HIDDEN_CHARS = 8
+
+
+def key_hint(key: str) -> str:
+    """Describe *key* for a log line without revealing it.
+
+    Real provider keys are long, so "ending ...03a1" is enough to tell two
+    apart. A key too short to keep most of it hidden is reported as
+    "redacted" instead.
+    """
+    if len(key) < _HINT_CHARS + _MIN_HIDDEN_CHARS:
+        return "redacted"
+    return f"ending ...{key[-_HINT_CHARS:]}"
+
 
 class APIKeyManager:
     """Manages API keys for commercial API services."""
@@ -32,6 +49,7 @@ class APIKeyManager:
 
         self.keys_file = Path(keys_file)
         self._keys: Dict[str, str] = {}
+        self._warned: set[str] = set()
         self._load_keys()
 
     def _load_keys(self) -> None:
@@ -83,8 +101,17 @@ class APIKeyManager:
             API key if found, None otherwise
         """
         # Try environment variable first
-        env_key = os.getenv(f"{api_name.upper()}_API_KEY")
+        env_var = f"{api_name.upper()}_API_KEY"
+        env_key = os.getenv(env_var)
         if env_key:
+            file_key = self._keys.get(api_name.upper()) or self._keys.get(env_var)
+            if file_key and file_key != env_key and env_var not in self._warned:
+                self._warned.add(env_var)
+                logger.warning(
+                    f"{env_var} from the environment ({key_hint(env_key)}) "
+                    f"overrides a different key in {self.keys_file} "
+                    f"({key_hint(file_key)})."
+                )
             return env_key
 
         # Fall back to .keys file

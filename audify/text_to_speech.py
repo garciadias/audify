@@ -28,12 +28,12 @@ from audify.utils.api_config import (
 from audify.utils.audio import AudioProcessor
 from audify.utils.constants import (
     CHAPTER_TITLE_PAUSE_MS,
-    DEFAULT_MODEL,
     DEFAULT_SPEAKER,
     DEFAULT_TTS_PROVIDER,
-    KOKORO_API_BASE_URL,
     MAX_PART_HOURS,
     OUTPUT_BASE_DIR,
+    TTS_API_BASE_URL,
+    TTS_MODEL,
 )
 from audify.utils.logging_utils import setup_logging
 from audify.utils.m4b_builder import (
@@ -104,7 +104,7 @@ class BaseSynthesizer:
     language: str
         Language code for synthesis. Defaults to "en".
         To see available languages, run: `audify --list-languages`
-    model_name: str
+    model_name: Optional[str]
         Model name for synthesis. To see available models, run: `audify --list-models`
     tts_provider: str
         TTS provider to use. Options: "kokoro", "openai", "aws", "google", "qwen".
@@ -119,7 +119,7 @@ class BaseSynthesizer:
         translate: Optional[str],
         save_text: bool,
         language: str = "en",
-        model_name: str = DEFAULT_MODEL,
+        model_name: Optional[str] = None,
         tts_provider: Optional[str] = None,
         llm_model: Optional[str] = None,
         llm_base_url: Optional[str] = None,
@@ -146,10 +146,25 @@ class BaseSynthesizer:
         if self._tts_config is None:
             # Use the target language for synthesis (translated language if translating)
             synthesis_language = self.translate or self.language
+            # model_name is the Kokoro-compatible API's model (--voice-model);
+            # None means "use TTS_MODEL". It is never sent to other providers,
+            # whose own settings (e.g. OPENAI_TTS_MODEL) choose their model.
+            tts_model = self.model_name if self.tts_provider == "kokoro" else None
+            if self.tts_provider != "kokoro" and self.model_name not in (
+                None,
+                TTS_MODEL,
+            ):
+                logger.info(
+                    f"Ignoring --voice-model {self.model_name!r} for provider "
+                    f"{self.tts_provider!r}; it applies to the Kokoro-compatible "
+                    "API only. Set the provider's own model setting instead "
+                    "(e.g. OPENAI_TTS_MODEL)."
+                )
             self._tts_config = get_tts_config(
                 provider=self.tts_provider,
                 voice=self.speaker,
                 language=synthesis_language,
+                model=tts_model,
             )
             logger.info(
                 f"Initialized TTS provider: {self._tts_config.provider_name} "
@@ -519,7 +534,7 @@ class EpubSynthesizer(BaseSynthesizer):
         translate: Optional[str] = None,
         save_text: bool = False,
         confirm: bool = True,
-        model_name: str = DEFAULT_MODEL,
+        model_name: Optional[str] = None,
         output_dir: Optional[str | Path] = None,
         tts_provider: Optional[str] = None,
         llm_config: Optional[Union[OllamaAPIConfig, CommercialAPIConfig]] = None,
@@ -966,7 +981,7 @@ class PdfSynthesizer(BaseSynthesizer):
         self,
         pdf_path: str | Path,
         language: str = "en",
-        model_name: str = DEFAULT_MODEL,
+        model_name: Optional[str] = None,
         speaker: str = DEFAULT_SPEAKER,
         output_dir: Optional[str | Path] = None,
         file_name: Optional[str] = None,
@@ -1088,13 +1103,17 @@ class VoiceSamplesSynthesizer:
 
     def _get_available_models_and_voices(self) -> Tuple[List[str], List[str]]:
         """Get available models and voices from Kokoro API."""
-        from audify.utils.api_config import KokoroAPIConfig, _retry_request
+        from audify.utils.api_config import (
+            KokoroAPIConfig,
+            _retry_request,
+            parse_voice_list,
+        )
 
         api_config = KokoroAPIConfig()
 
         def _fetch():
             models_response = requests.get(
-                f"{KOKORO_API_BASE_URL}/models", timeout=10
+                f"{TTS_API_BASE_URL}/models", timeout=10
             )
             models_response.raise_for_status()
             models_data = models_response.json().get("data", [])
@@ -1107,7 +1126,7 @@ class VoiceSamplesSynthesizer:
             )
             voices_response.raise_for_status()
             voices_data = voices_response.json().get("voices", [])
-            voices = sorted(voices_data)
+            voices = sorted(parse_voice_list(voices_data))
 
             logger.info(
                 f"Found {len(models)} models and {len(voices)} voices"
@@ -1117,7 +1136,7 @@ class VoiceSamplesSynthesizer:
         try:
             return _retry_request(
                 _fetch,
-                api_name=f"Kokoro API ({KOKORO_API_BASE_URL})",
+                api_name=f"Kokoro API ({TTS_API_BASE_URL})",
             )
         except RuntimeError:
             return [], []

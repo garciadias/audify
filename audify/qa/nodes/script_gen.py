@@ -4,6 +4,7 @@ import logging
 
 from audify.audiobook_creator import clean_text_for_audiobook
 from audify.qa.state import GraphState
+from audify.utils.api_config import LLMAuthenticationError
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +51,8 @@ def script_gen_node(state: GraphState) -> dict:
                 word_count = len(audiobook_script.split())
                 script_word_counts.append((chapter_title, word_count))
 
+        except LLMAuthenticationError:
+            raise
         except Exception as e:
             logger.error(
                 f"Error generating script for Episode {episode_number}: {e}",
