@@ -42,6 +42,7 @@ from audify.text_to_speech import BaseSynthesizer, TTSSynthesisError
 from audify.translate import translate_sentence
 from audify.utils.api_config import CommercialAPIConfig, OllamaAPIConfig
 from audify.utils.audio import AudioProcessor
+from audify.utils.chapter_selection import filter_chapters
 from audify.utils.constants import (
     CHAPTER_TITLE_PAUSE_MS,
     DEFAULT_TTS_PROVIDER,
@@ -312,6 +313,7 @@ class AudiobookCreator(BaseSynthesizer):
         warn_stop: bool = False,
         fidelity_check: bool = False,
         library_root: Optional[str | Path] = None,
+        chapter_selection: Optional[list[int]] = None,
     ):
         self.reader: Union[EpubReader, PdfReader]
         file_path = Path(path)
@@ -359,6 +361,8 @@ class AudiobookCreator(BaseSynthesizer):
         self.llm_model = llm_model
         self.llm_base_url = llm_base_url
         self.max_chapters = max_chapters
+        # 1-based chapter numbers to narrate (from --chapters); None means all.
+        self.chapter_selection = chapter_selection
         self.confirm = confirm
         self.warn_stop = warn_stop
         # Cycle-3 boundary-sampling fidelity check (issue #38). Opt-in: requires
@@ -1065,6 +1069,10 @@ class AudiobookCreator(BaseSynthesizer):
 
         return episode_paths
 
+    def apply_chapter_filters(self, chapters: List[str]) -> List[str]:
+        """Apply ``chapter_selection`` (--chapters), then ``max_chapters``."""
+        return filter_chapters(chapters, self.chapter_selection, self.max_chapters)
+
     def create_audiobook_series(self) -> List[Path]:
         """Create audiobook series from all chapters.
 
@@ -1091,10 +1099,8 @@ class AudiobookCreator(BaseSynthesizer):
         else:
             chapters = [self.reader.cleaned_text]
 
+        chapters = self.apply_chapter_filters(chapters)
         num_chapters = len(chapters)
-        if self.max_chapters:
-            num_chapters = min(num_chapters, self.max_chapters)
-            chapters = chapters[:num_chapters]
 
         logger.info(f"Creating audiobook series with {num_chapters} episodes...")
 

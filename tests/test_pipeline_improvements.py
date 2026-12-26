@@ -47,6 +47,7 @@ def _make_creator(base_path=None, **overrides):
     creator.tts_provider = "kokoro"
     creator.save_text = True
     creator.confirm = False
+    creator.chapter_selection = None
     creator.progress = MagicMock()
     base = base_path or Path("test_placeholder")
     creator.scripts_path = base / "scripts"

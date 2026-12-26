@@ -49,6 +49,16 @@ curl -X POST http://localhost:8000/audiobook \
   --output book.m4b
 ```
 
+Narrate only some chapters of an EPUB with `chapters` (same syntax as the
+CLI's `--chapters`; a malformed value is a 400):
+
+```bash
+curl -X POST http://localhost:8000/audiobook \
+  -F "file=@book.epub" \
+  -F "chapters=7-20" \
+  --output book.m4b
+```
+
 ### List available providers
 
 ```bash

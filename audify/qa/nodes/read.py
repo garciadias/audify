@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from audify.qa.state import GraphState
 from audify.readers.ebook import EpubReader
+from audify.utils.chapter_selection import filter_chapters
 
 
 def read_node(state: GraphState) -> dict:
@@ -15,8 +16,9 @@ def read_node(state: GraphState) -> dict:
     else:
         chapters = [creator.reader.cleaned_text]
 
-    if creator.max_chapters:
-        chapters = chapters[: creator.max_chapters]
+    chapters = filter_chapters(
+        chapters, creator.chapter_selection, creator.max_chapters
+    )
 
     chapter_titles = []
     for i, chapter_content in enumerate(chapters, 1):

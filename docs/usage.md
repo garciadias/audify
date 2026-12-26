@@ -56,6 +56,11 @@ audify book.epub
 # Limit chapters
 audify book.epub --max-chapters 5
 
+# Narrate only some chapters, numbered as in the table of contents audify
+# prints (skip front and back matter, or redo two chapters)
+audify book.epub --chapters 7-20
+audify book.epub --chapters 3,5,9-11
+
 # Custom voice and language
 audify book.epub --voice af_bella --language en
 

@@ -26,6 +26,10 @@ from audify.prompts.manager import PromptManager
 from audify.prompts.tasks import TaskRegistry
 from audify.text_to_speech import VoiceSamplesSynthesizer
 from audify.utils.api_config import get_tts_config
+from audify.utils.chapter_selection import (
+    format_chapter_selection,
+    parse_chapter_selection,
+)
 from audify.utils.constants import (
     AVAILABLE_LANGUAGES,
     AVAILABLE_TTS_PROVIDERS,
@@ -37,6 +41,16 @@ from audify.utils.constants import (
 )
 from audify.utils.logging_utils import configure_cli_logging
 from audify.utils.text import get_file_extension
+
+
+def _parse_chapters_option(
+    ctx: click.Context, param: click.Parameter, value: Optional[str]
+) -> Optional[list[int]]:
+    """Click callback: turn a --chapters spec into 1-based chapter numbers."""
+    try:
+        return parse_chapter_selection(value)
+    except ValueError as e:
+        raise click.BadParameter(str(e), ctx=ctx, param=param) from e
 
 
 class SubcommandAwareGroup(click.Group):
@@ -306,6 +320,17 @@ def _contains_audio_artifacts(output_path: Path) -> bool:
     default=None,
 )
 @click.option(
+    "--chapters",
+    "-ch",
+    "chapter_selection",
+    type=str,
+    default=None,
+    callback=_parse_chapters_option,
+    help="Chapters to narrate (only for EPUB), numbered as in the table of "
+    "contents audify prints: e.g. '7-20' or '3,5,9-11'. "
+    "Applied before --max-chapters.",
+)
+@click.option(
     "--confirm",
     "-y",
     is_flag=True,
@@ -452,6 +477,7 @@ def cli(
     llm_base_url: str,
     llm_model: str,
     max_chapters: int | None,
+    chapter_selection: list[int] | None,
     confirm: bool,
     output: str | None,
     library_root: str | None,
@@ -664,6 +690,11 @@ def cli(
             click.echo(f"Prompt file: {prompt_file}")
         if translate:
             click.echo(f"Translation: {language} -> {translate}")
+        if chapter_selection:
+            click.echo(
+                "Warning: --chapters applies to a single EPUB and is ignored "
+                "in directory mode."
+            )
 
         click.echo("=" * terminal_width)
         logger.info("Directory Mode: Processing multiple files")
@@ -759,6 +790,13 @@ def cli(
             click.echo(f"Translation: {language} -> {translate}")
         if max_chapters:
             click.echo(f"Max episodes: {max_chapters}")
+        if chapter_selection:
+            if file_extension == ".epub":
+                click.echo(
+                    f"Chapters: {format_chapter_selection(chapter_selection)}"
+                )
+            else:
+                click.echo("Warning: --chapters applies to EPUB only; ignored.")
 
         click.echo("=" * terminal_width)
 
@@ -774,6 +812,8 @@ def cli(
             logger.info(f"Translation: {language} -> {translate}")
         if max_chapters:
             logger.info(f"Max episodes: {max_chapters}")
+        if chapter_selection:
+            logger.info(f"Chapters: {format_chapter_selection(chapter_selection)}")
 
         try:
             creator = convert_module.get_creator(
@@ -796,6 +836,7 @@ def cli(
                 warn_stop=warn_stop,
                 fidelity_check=fidelity_check,
                 library_root=library_root,
+                chapter_selection=chapter_selection,
             )
             if graph:
                 from audify.qa.graph import run_graph

@@ -33,6 +33,7 @@ directory, processes all supported files inside it.
 | `--llm-model`    | `-m`   | LLM model name. Prefix with `api:` for cloud (e.g. `api:openai/gpt-4o`) | `magistral:24b` |
 | `--llm-base-url` |        | Base URL for local Ollama API                                       | `http://localhost:11434` |
 | `--max-chapters` | `-mc`  | Maximum chapters to process (EPUB only)                             |                     |
+| `--chapters`     | `-ch`  | Chapters to narrate, e.g. `7-20` or `3,5,9-11` (EPUB only; applied before `--max-chapters`) | all chapters |
 | `--output`       | `-o`   | Output directory                                                    |                     |
 | `--save-text`    | `-st`  | Save extracted or generated text to a file                          |                     |
 | `--confirm`      | `-y`   | Skip confirmation prompts                                           |                     |

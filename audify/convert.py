@@ -59,11 +59,14 @@ def get_creator(
     warn_stop: bool = False,
     fidelity_check: bool = False,
     library_root: str | None = None,
+    chapter_selection: list[int] | None = None,
 ) -> AudiobookCreator:
     """Get the appropriate AudiobookCreator subclass based on file extension.
 
     Args:
         file_extension: The file extension (e.g., '.epub', '.pdf').
+        chapter_selection: Chapters to narrate as 1-based numbers (from
+            ``--chapters``), EPUB only; None narrates every chapter.
         task: Task name for prompt selection (e.g., 'audiobook', 'podcast').
         prompt_file: Path to a custom prompt file.
 
@@ -93,6 +96,7 @@ def get_creator(
             warn_stop=warn_stop,
             fidelity_check=fidelity_check,
             library_root=library_root,
+            chapter_selection=chapter_selection,
         )
     elif file_extension == ".pdf":
         # remove max_chapters for PDF
