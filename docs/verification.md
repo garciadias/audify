@@ -5,6 +5,14 @@ truncated chapter or a missing episode is reported instead of shipped silently.
 There are three entry points: a check after each episode is synthesized, a
 check on the finished audiobook, and the standalone `audify compare` command.
 
+The first two run inside an EPUB conversion with the default pipeline only:
+
+- PDF sources produce a single episode and skip both checks; run
+  `audify compare` on the finished file instead.
+- The experimental `--graph` pipeline skips both checks too. It replaces them
+  with its own Quality Checks (fidelity and coverage), as described in
+  [ADR 0002](adr/0002-langgraph-as-cyclic-graph-substrate.md).
+
 ## During synthesis: per-episode duration
 
 After each episode is synthesized, its duration is compared with an estimate
@@ -42,7 +50,7 @@ Compare any audiobook with its source, outside a synthesis run:
 ```bash
 audify compare book.epub audiobook.m4b
 audify compare book.epub audiobook.mp3 --json
-audify compare book.pdf audiobook.m4b --verbose
+audify compare book.pdf audiobook.m4b
 ```
 
 Chapters are read from:
