@@ -10,15 +10,28 @@ place can be shown to change nothing but the defects it names.
 
 import json
 from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+from ebooklib import epub
 
 from audify.library.adopt import OldOutput, plan_adoption
+from audify.library.catalogue import CatalogueRecord
+from audify.library.metadata import BookMetadata, narrator_label
 from audify.library.override import OVERRIDE_FILE
+from audify.library.resolve import (
+    CATALOGUE_COVER,
+    BookSource,
+    Enrichment,
+    resolve_book_metadata,
+)
 from audify.text_to_speech import EpubSynthesizer
 from audify.utils.text import get_file_name_title
 from tests.fixtures.books import Chapter, make_epub
 from tests.fixtures.creators import make_creator
 
 OVERRIDE = {"language": "pt-BR", "publisher": "Boitempo"}
+JPEG = b"\xff\xd8\xff\xe0catalogue-cover"
 
 
 def _epub(path: Path, title="A Ordem do Capital", **kwargs) -> Path:
@@ -47,6 +60,226 @@ def _write_override(work: Path, data=OVERRIDE) -> Path:
     return work
 
 
+class _Catalogue:
+    """A catalogue that answers every query with one recorded record."""
+
+    name = "openlibrary"
+
+    def __init__(self, record=None, raises: bool = False) -> None:
+        self.record = record
+        self.raises = raises
+        self.queries: list[tuple[str, str]] = []
+
+    def _answer(self, kind: str, key: str):
+        self.queries.append((kind, key))
+        if self.raises:
+            raise RuntimeError("the catalogue is down")
+        return self.record
+
+    def by_isbn(self, isbn):
+        return self._answer("isbn", isbn)
+
+    def by_title(self, title, authors):
+        return self._answer("title", title)
+
+
+# --- the resolution interface ---------------------------------------------
+
+
+def test_the_same_book_resolves_alike_from_a_path_or_a_parsed_epub(tmp_path):
+    """The two ebook-reading adapters must not drift apart again.
+
+    The creator and the direct path hand over an already parsed EPUB,
+    adoption hands over a path. Everything after that is the same book.
+    """
+    path = _epub(tmp_path / "a_ordem_do_capital.epub")
+    work = _write_override(tmp_path / "work")
+
+    from_path = resolve_book_metadata(BookSource(ebook=path, work_dir=work))
+    from_parsed = resolve_book_metadata(
+        BookSource(ebook=path, parsed_epub=epub.read_epub(str(path)), work_dir=work)
+    )
+
+    assert from_path.metadata == from_parsed.metadata
+    assert from_path.metadata.provenance == from_parsed.metadata.provenance
+    assert from_path.metadata.language == "pt"
+    assert from_path.metadata.publisher == "Boitempo"
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "provenance"),
+    [
+        ("title", "A Ordem do Capital", "ebook"),
+        ("authors", ["Alfred W. Crosby"], "ebook"),
+        ("description", "From the ebook.", "ebook"),
+        ("language", "pt", "override"),
+        ("publisher", "Boitempo", "override"),
+        ("published_date", "2023", "openlibrary"),
+        ("genres", ["History"], "openlibrary"),
+        ("tags", ["winter"], "llm"),
+        ("subtitle", "A Novel of the North", "llm"),
+    ],
+)
+def test_precedence_is_override_then_ebook_then_catalogue_then_llm(
+    tmp_path, name, value, provenance
+):
+    path = _epub(
+        tmp_path / "a_ordem_do_capital.epub",
+        description="From the ebook.",
+        publisher="Ebook Press",
+    )
+    catalogue = _Catalogue(
+        CatalogueRecord(
+            "openlibrary",
+            publisher="Catalogue Press",
+            published_date="2023",
+            genres=["History"],
+            description="From the catalogue.",
+        )
+    )
+    reply = json.dumps(
+        {
+            "description": "From the model.",
+            "genres": ["Invented"],
+            "tags": ["Winter"],
+            "subtitle": "A Novel of the North",
+        }
+    )
+
+    resolved = resolve_book_metadata(
+        BookSource(
+            ebook=path,
+            work_dir=_write_override(tmp_path / "work"),
+            text=lambda: "The ice came early.",
+        ),
+        Enrichment(catalogues=[catalogue], infer=lambda system, user: reply),
+    )
+
+    assert getattr(resolved.metadata, name) == value
+    assert resolved.metadata.provenance[name] == provenance
+
+
+def test_resolution_is_quiet_until_enrichment_is_asked_for(tmp_path):
+    path = _epub(tmp_path / "a_ordem_do_capital.epub")
+    catalogue = _Catalogue(CatalogueRecord("openlibrary", publisher="Catalogue Press"))
+
+    quiet = resolve_book_metadata(BookSource(ebook=path))
+
+    assert Enrichment.off() == Enrichment()
+    assert quiet.metadata.publisher == ""
+    assert quiet.records == ()
+    assert catalogue.queries == []
+
+    asked = resolve_book_metadata(
+        BookSource(ebook=path), Enrichment(catalogues=[catalogue])
+    )
+
+    assert asked.metadata.publisher == "Catalogue Press"
+    assert [kind for kind, _ in catalogue.queries] == ["title"]
+
+
+def test_the_cover_is_the_callers_then_the_ebooks_then_a_catalogues(tmp_path):
+    covered = _epub(tmp_path / "covered.epub", cover=b"\xff\xd8\xff\xe0epub-cover")
+    bare = _epub(tmp_path / "bare.epub")
+    offered = CatalogueRecord("openlibrary", cover_url="https://example/cover.jpg")
+    own = tmp_path / "own.jpg"
+    own.write_bytes(JPEG)
+
+    callers = resolve_book_metadata(
+        BookSource(ebook=covered, cover=own, cover_dir=tmp_path / "w1")
+    )
+    assert callers.cover == own
+    assert "cover" not in callers.metadata.provenance
+
+    ebooks = resolve_book_metadata(BookSource(ebook=covered, cover_dir=tmp_path / "w2"))
+    assert ebooks.cover is not None
+    assert ebooks.cover.read_bytes() == b"\xff\xd8\xff\xe0epub-cover"
+    assert ebooks.metadata.provenance["cover"] == "ebook"
+
+    catalogues = resolve_book_metadata(
+        BookSource(ebook=bare, cover_dir=tmp_path / "w3"),
+        Enrichment(catalogues=[_Catalogue(offered)], fetch=lambda url: JPEG),
+    )
+    assert catalogues.cover == tmp_path / "w3" / CATALOGUE_COVER
+    assert catalogues.metadata.provenance["cover"] == "openlibrary"
+
+    none = resolve_book_metadata(BookSource(ebook=bare, cover_dir=tmp_path / "w4"))
+    assert none.cover is None
+    assert "cover" not in none.metadata.provenance
+
+
+def test_a_rung_that_fails_leaves_its_fields_empty(tmp_path):
+    def angry(system: str, user: str) -> str:
+        raise ConnectionError("no LLM endpoint")
+
+    resolved = resolve_book_metadata(
+        BookSource(
+            ebook=_epub(tmp_path / "a_ordem_do_capital.epub"),
+            text=lambda: "The ice came early.",
+        ),
+        Enrichment(catalogues=[_Catalogue(raises=True)], infer=angry),
+    )
+
+    assert resolved.metadata.title == "A Ordem do Capital"
+    assert resolved.metadata.publisher == ""
+    assert resolved.metadata.description == ""
+
+
+def test_a_book_text_that_cannot_be_read_skips_the_llm(tmp_path):
+    asked: list[str] = []
+
+    def unreadable() -> str:
+        raise RuntimeError("the spine is not readable")
+
+    def generate(system: str, user: str) -> str:
+        asked.append(user)
+        return "{}"
+
+    resolved = resolve_book_metadata(
+        BookSource(ebook=_epub(tmp_path / "b.epub"), text=unreadable),
+        Enrichment(infer=generate),
+    )
+
+    assert asked == []
+    assert resolved.metadata.description == ""
+
+
+@pytest.mark.parametrize("written", ["pt-BR", "por", "Portuguese"])
+def test_an_override_language_becomes_one_iso_639_1_code(tmp_path, written):
+    resolved = resolve_book_metadata(
+        BookSource(
+            ebook=_epub(tmp_path / "b.epub"),
+            work_dir=_write_override(tmp_path / "work", {"language": written}),
+        )
+    )
+
+    assert resolved.metadata.language == "pt"
+
+
+def test_a_fallback_language_is_normalised_too(tmp_path):
+    resolved = resolve_book_metadata(
+        BookSource(ebook=None, fallback_language="en-US", fallback_title="A Title")
+    )
+
+    assert resolved.metadata == BookMetadata(title="A Title", language="en")
+    assert resolved.metadata.provenance == {"title": "filename", "language": "audify"}
+
+
+def test_the_narrator_is_named_by_the_caller(tmp_path):
+    resolved = resolve_book_metadata(
+        BookSource(
+            ebook=_epub(tmp_path / "b.epub"),
+            narrators=[narrator_label("kokoro", "pf_dora", model="phonon:40m-pt")],
+        )
+    )
+
+    assert resolved.metadata.narrators == ["Phonon (pf_dora)"]
+    assert resolved.metadata.provenance["narrators"] == "audify"
+
+
+# --- the callers -----------------------------------------------------------
+
+
 def test_the_creator_resolves_the_ebook_the_override_and_the_narrator(tmp_path):
     source = _epub(tmp_path / "a_ordem_do_capital.epub")
     _write_override(tmp_path / "output" / "a_ordem_do_capital")
@@ -71,6 +304,37 @@ def test_the_creator_resolves_the_ebook_the_override_and_the_narrator(tmp_path):
     assert metadata.provenance["language"] == "override"
     assert metadata.provenance["publisher"] == "override"
     assert metadata.provenance["narrators"] == "audify"
+
+
+def test_the_creator_enriches_only_when_it_publishes(tmp_path, monkeypatch):
+    monkeypatch.setenv("AUDIFY_METADATA_LOOKUP", "1")
+    catalogue = _Catalogue(CatalogueRecord("openlibrary", publisher="Catalogue Press"))
+
+    with patch(
+        "audify.audiobook_creator.default_catalogues", return_value=[catalogue]
+    ) as factory:
+        creator = make_creator(
+            tmp_path,
+            source=_epub(tmp_path / "a_ordem_do_capital.epub"),
+            library_root=tmp_path / "lib",
+            task="direct",
+            translate=None,
+        )
+
+    assert creator.book_metadata.publisher == "Catalogue Press"
+    assert creator.book_metadata.provenance["publisher"] == "openlibrary"
+    assert factory.called
+
+    unpublished = tmp_path / "unpublished"
+    with patch("audify.audiobook_creator.default_catalogues") as factory:
+        make_creator(
+            unpublished,
+            source=_epub(unpublished / "b.epub"),
+            task="direct",
+            translate=None,
+        )
+
+    factory.assert_not_called()
 
 
 def test_the_creator_titles_a_titleless_epub_from_the_readers_placeholder(tmp_path):

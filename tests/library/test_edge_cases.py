@@ -353,29 +353,3 @@ def test_chapter_list_skips_bad_and_empty_episodes(tmp_path):
     assert [(m.title, m.start, m.end) for m in marks] == [("Episode 1", 0.0, 5.0)]
     creator.episodes_path = None  # type: ignore[assignment]
     assert creator._whole_book_chapters() == []
-
-
-def test_enrichment_runs_only_when_publishing(tmp_path, monkeypatch):
-    creator = _creator(tmp_path)
-    monkeypatch.setenv("AUDIFY_METADATA_LOOKUP", "1")
-    record = CatalogueRecord("openlibrary", cover_url="u")
-
-    def fake_enrich(meta):
-        meta.publisher = "P"
-        return [record]
-
-    cover = tmp_path / "work" / "cover.catalogue.jpg"
-    with (
-        patch("audify.audiobook_creator.enrich_from_catalogues", fake_enrich),
-        patch("audify.audiobook_creator.fetch_cover", return_value=cover),
-    ):
-        meta = _meta()
-        creator._enrich_from_catalogues(meta)
-    assert meta.publisher == "P"
-    assert creator.cover_image_path == cover
-    assert meta.provenance["cover"] == "openlibrary"
-
-    creator.library_root = None
-    with patch("audify.audiobook_creator.enrich_from_catalogues") as enrich:
-        creator._enrich_from_catalogues(_meta())
-    enrich.assert_not_called()
