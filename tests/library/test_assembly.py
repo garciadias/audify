@@ -154,6 +154,23 @@ def test_an_existing_temporary_file_is_not_encoded_again(tmp_path):
     assert [mark.title for mark in read_chapters(m4b)] == ["Opening", "Ending"]
 
 
+@needs_ffmpeg
+def test_a_whole_book_that_ffmpeg_refuses_raises(tmp_path):
+    """One file, one failure: the run stops rather than publishing nothing."""
+    work = tmp_path / "work"
+    work.mkdir()
+    request = AssemblyRequest(
+        tracks=_tracks(tmp_path, ("Opening", 1)), work_dir=work, name="a_book"
+    )
+
+    with patch(
+        "audify.library.assembly.assemble_m4b",
+        side_effect=subprocess.CalledProcessError(1, "ffmpeg"),
+    ):
+        with pytest.raises(subprocess.CalledProcessError):
+            assemble_audio(request)
+
+
 def test_a_request_without_audio_is_refused(tmp_path):
     with pytest.raises(ValueError, match="at least one track"):
         assemble_audio(

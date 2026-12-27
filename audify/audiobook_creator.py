@@ -10,6 +10,12 @@ from pydub import AudioSegment
 from pydub.exceptions import CouldntDecodeError
 from rich.progress import track
 
+from audify.library.assembly import (
+    AssemblyRequest,
+    Track,
+    assemble_audio,
+    chapter_marks,
+)
 from audify.library.catalogue import (
     enrich_from_catalogues,
     fetch_cover,
@@ -378,8 +384,6 @@ class AudiobookCreator(BaseSynthesizer):
 
     # Class-level default so tests that bypass __init__ still have a valid mode.
     mode: str = "full"
-    # Number of M4B parts in the current run; None until a long book is split.
-    _chunk_count: Optional[int] = None
     # Finished M4B files (one, or every Part) and the published Library item.
     m4b_outputs: List[Path] = []
     library_root: Optional[Path] = None
@@ -1388,216 +1392,55 @@ class AudiobookCreator(BaseSynthesizer):
 
         return episode_paths
 
-    def _initialize_metadata_file(self) -> None:
-        """Writes the initial header to the FFmpeg metadata file."""
-        self.metadata_path = self.audiobook_path / "chapters.txt"
-        write_metadata_header(self.metadata_path, self._book_tags())
+    def _episode_tracks(self) -> List[Track]:
+        """The Episodes on disk in order, each with the chapter it narrates.
 
-    def _calculate_total_duration(self, mp3_files: List[Path]) -> float:
-        """Calculate total duration of MP3 files in seconds."""
-        total_duration = 0.0
-        for mp3_file in mp3_files:
-            try:
-                duration = AudioProcessor.get_duration(str(mp3_file))
-                total_duration += duration
-            except Exception as e:
-                logger.warning(f"Could not get duration for {mp3_file}: {e}")
-        return total_duration
-
-    def _log_episode_metadata(
-        self,
-        episode_number: int,
-        start_time_ms: int,
-        duration_s: float,
-        chapter_title: Optional[str] = None,
-    ) -> int:
-        """Appends episode metadata to the FFmpeg metadata file."""
-        title = chapter_title or f"Episode {episode_number}"
-        return append_chapter_metadata(
-            self.metadata_path, title, start_time_ms, duration_s
-        )
-
-    def _split_episodes_by_duration(
-        self, episode_mp3_files: List[Path], max_hours: float = MAX_PART_HOURS
-    ) -> List[List[Path]]:
-        """Split episode MP3 files into chunks with maximum duration in hours."""
-        return AudioProcessor.split_audio_by_duration(episode_mp3_files, max_hours)
-
-    def _create_temp_m4b_for_chunk(
-        self, chunk_files: List[Path], chunk_index: int
-    ) -> Path:
-        """Create a temporary M4B file for a specific chunk of episodes."""
-        chunk_temp_path = (
-            self.audiobook_path / f"{self.file_name}_part{chunk_index + 1}.tmp.m4b"
-        )
-
-        if chunk_temp_path.exists():
-            logger.info(
-                f"Temporary M4B for chunk {chunk_index + 1} already exists: "
-                f"{chunk_temp_path}"
-            )
-            return chunk_temp_path
-
-        logger.info(
-            f"Combining {len(chunk_files)} episode MP3s for chunk {chunk_index + 1}..."
-        )
-        AudioProcessor.combine_audio_files(
-            chunk_files,
-            chunk_temp_path,
-            output_format="mp4",
-            description=f"Combining Chunk {chunk_index + 1}",
-        )
-        return chunk_temp_path
-
-    def _create_metadata_for_chunk(
-        self, chunk_files: List[Path], chunk_index: int
-    ) -> Path:
-        """Create a metadata file for a specific chunk."""
-        chunk_metadata_path = (
-            self.audiobook_path / f"chapters_part{chunk_index + 1}.txt"
-        )
-        logger.info(
-            f"Creating metadata file for chunk {chunk_index + 1}: {chunk_metadata_path}"
-        )
-        write_metadata_header(
-            chunk_metadata_path,
-            self._book_tags(track=chunk_index + 1, total_tracks=self._chunk_count),
-        )
-        current_start_ms = 0
-        for mp3_file in chunk_files:
-            try:
-                # Extract episode number from filename: episode_<number>.mp3
-                episode_num = int(mp3_file.stem.split("_")[1])
-                duration = AudioProcessor.get_duration(str(mp3_file))
-                if duration > 0:
-                    # Use chapter title if available, otherwise "Episode X"
-                    chapter_title = (
-                        self.chapter_titles[episode_num - 1]
-                        if (episode_num - 1) < len(self.chapter_titles)
-                        else None
-                    )
-                    title = chapter_title or f"Episode {episode_num}"
-                    current_start_ms = append_chapter_metadata(
-                        chunk_metadata_path,
-                        title,
-                        current_start_ms,
-                        duration,
-                    )
-            except Exception as e:
-                logger.warning(f"Could not process metadata for {mp3_file}: {e}")
-        return chunk_metadata_path
-
-    def create_m4b(self) -> None:
-        """Combines audiobook episodes into M4B audiobook file."""
-        self.progress.set_phase("Combining")
-        logger.info("Starting M4B creation process for audiobook...")
-
-        episode_mp3_files = sorted(self.episodes_path.glob("episode_*.mp3"))
-        if not episode_mp3_files:
-            logger.error("No episode MP3 files found to create M4B.")
-            return
-
-        self.temp_m4b_path = self.audiobook_path / f"{self.file_name}.tmp.m4b"
-        self.final_m4b_path = self.audiobook_path / f"{self.file_name}.m4b"
-
-        total_duration_hours = self._calculate_total_duration(episode_mp3_files) / 3600
-        logger.info(f"Total audiobook duration: {total_duration_hours:.2f} hours")
-
-        # M4B/MP4 with AAC at 64 kbps can technically hold well over a hundred
-        # hours, but ~15h is the practical ceiling across common audiobook
-        # players. Only split when above 14h to leave a small safety margin.
-        if total_duration_hours <= MAX_PART_HOURS:
-            logger.info("Creating single M4B file (duration <= 14 hours)")
-            self._initialize_metadata_file()
-            self._create_single_m4b(episode_mp3_files)
-            if self.final_m4b_path.exists():
-                self.m4b_outputs = [self.final_m4b_path]
-        else:
-            logger.info(
-                f"Duration ({total_duration_hours:.2f}h) exceeds 14 hours, "
-                f"splitting into multiple M4B files for player compatibility"
-            )
-            chunks = self._split_episodes_by_duration(
-                episode_mp3_files, max_hours=MAX_PART_HOURS
-            )
-            logger.info(f"Split into {len(chunks)} chunks")
-            self._chunk_count = len(chunks)
-            parts: List[Path] = []
-
-            for chunk_index, chunk_files in enumerate(chunks):
-                chunk_duration = self._calculate_total_duration(chunk_files) / 3600
-                logger.info(
-                    f"Processing chunk {chunk_index + 1}/{len(chunks)} "
-                    f"({len(chunk_files)} episodes, {chunk_duration:.2f}h)"
-                )
-
-                chunk_temp_path = self._create_temp_m4b_for_chunk(
-                    chunk_files, chunk_index
-                )
-                if not chunk_temp_path.exists():
-                    logger.error(
-                        f"Failed to create temporary M4B for chunk {chunk_index + 1}"
-                    )
-                    continue
-
-                chunk_metadata_path = self._create_metadata_for_chunk(
-                    chunk_files, chunk_index
-                )
-                chunk_final_path = (
-                    self.audiobook_path / f"{self.file_name}_part{chunk_index + 1}.m4b"
-                )
-                logger.info(
-                    f"Creating final M4B for chunk {chunk_index + 1}: "
-                    f"{chunk_final_path}"
-                )
-                try:
-                    assemble_m4b(
-                        chunk_temp_path,
-                        chunk_metadata_path,
-                        chunk_final_path,
-                        self.cover_image_path,
-                    )
-                    chunk_metadata_path.unlink(missing_ok=True)
-                    parts.append(chunk_final_path)
-                except Exception as e:
-                    logger.error(
-                        f"M4B creation failed for chunk {chunk_index + 1}: {e}"
-                    )
-
-            logger.info(f"Created {len(chunks)} M4B files for long audiobook")
-            # A book with a missing Part is not a complete Library item.
-            self.m4b_outputs = parts if len(parts) == len(chunks) else []
-
-        self._publish_library_item()
-
-    def _whole_book_chapters(self) -> List[ChapterMark]:
-        """One chapter per episode, with offsets running across every Part.
-
-        Parts are cut at episode boundaries in episode order, so the
-        cumulative episode durations are also the offsets within the whole
-        book, whichever Part an episode ended up in.
+        The number in the file name says which chapter an Episode narrates,
+        so a run whose Episode 2 failed still names chapter three correctly.
         """
         episodes_path = self.episodes_path
         if episodes_path is None:
             return []
-        marks: List[ChapterMark] = []
-        start = 0.0
+        tracks: List[Track] = []
         for mp3_file in sorted(Path(episodes_path).glob("episode_*.mp3")):
             try:
-                duration = AudioProcessor.get_duration(str(mp3_file))
                 number = int(mp3_file.stem.split("_")[1])
-            except Exception as e:
-                logger.warning(f"Skipping {mp3_file.name} in the chapter list: {e}")
-                continue
-            if duration <= 0:
+            except (IndexError, ValueError):
+                logger.warning(f"Skipping {mp3_file.name}: no Episode number in it")
                 continue
             titles = self.chapter_titles
             title = (titles[number - 1] if 0 < number <= len(titles) else None) or (
                 f"Episode {number}"
             )
-            marks.append(ChapterMark(title, start, start + duration))
-            start += duration
-        return marks
+            tracks.append(Track(mp3_file, title))
+        return tracks
+
+    def create_m4b(self) -> None:
+        """Assembles the Episodes into the finished audio, then publishes it."""
+        self.progress.set_phase("Combining")
+        logger.info("Starting M4B creation process for audiobook...")
+
+        tracks = self._episode_tracks()
+        if not tracks:
+            logger.error("No episode MP3 files found to create M4B.")
+            return
+
+        assembled = assemble_audio(
+            AssemblyRequest(
+                tracks=tracks,
+                work_dir=self.audiobook_path,
+                name=str(self.file_name),
+                tags=self._book_tags,
+                cover=self.cover_image_path,
+                max_part_hours=MAX_PART_HOURS,
+            )
+        )
+        self.m4b_outputs = list(assembled.parts)
+        self._publish_library_item()
+
+    def _whole_book_chapters(self) -> List[ChapterMark]:
+        """The book's one continuous chapter list, across every Part."""
+        return list(chapter_marks(self._episode_tracks()))
 
     def _item_identity(self) -> Optional[ItemIdentity]:
         """Book key plus rendition kind, or None when the key cannot be made."""
@@ -1661,89 +1504,6 @@ class AudiobookCreator(BaseSynthesizer):
             return None
         self.published_item = item
         return item
-
-    def _log_whole_book_metadata(self, episode_mp3_files: List[Path]) -> None:
-        """Append one chapter per Episode, titled by the Episode's number.
-
-        The number in the file name says which chapter an Episode narrates,
-        so a run whose Episode 2 failed still names chapter three correctly;
-        the position in the list would name it after chapter two. This is the
-        same rule as the per Part metadata and the whole book chapter list.
-        """
-        start_time_ms = 0
-        for mp3_file in episode_mp3_files:
-            try:
-                number = int(mp3_file.stem.split("_")[1])
-            except (IndexError, ValueError):
-                logger.warning(f"Skipping {mp3_file.name}: no Episode number in it")
-                continue
-            duration_s = AudioProcessor.get_duration(str(mp3_file))
-            if duration_s <= 0:
-                logger.warning(f"Skipping {mp3_file.name}: no readable duration")
-                continue
-            titles = self.chapter_titles
-            start_time_ms = self._log_episode_metadata(
-                number,
-                start_time_ms,
-                duration_s,
-                chapter_title=(
-                    titles[number - 1] if 0 < number <= len(titles) else None
-                ),
-            )
-
-    def _create_single_m4b(self, episode_mp3_files: List[Path]) -> None:
-        """Create a single M4B file from all audiobook episodes."""
-        # Written before combining, so a run that reuses an earlier temporary
-        # M4B still ships its chapter marks.
-        self._log_whole_book_metadata(episode_mp3_files)
-
-        if not self.temp_m4b_path.exists():
-            logger.info(f"Combining {len(episode_mp3_files)} episode MP3s...")
-            combined_audio = AudioSegment.empty()
-
-            for mp3_file in track(
-                episode_mp3_files, description="Combining Episodes"
-            ):
-                try:
-                    combined_audio += AudioSegment.from_mp3(mp3_file)
-                except CouldntDecodeError:
-                    logger.error(
-                        f"Could not decode episode file: {mp3_file}, skipping."
-                    )
-                except Exception as e:
-                    logger.error(
-                        f"Error processing episode file {mp3_file}: {e}, skipping.",
-                        exc_info=True,
-                    )
-
-            if len(combined_audio) == 0:
-                logger.error("Combined audio is empty. Cannot create M4B.")
-                return
-
-            logger.info(
-                f"Exporting combined audio to temporary M4B: {self.temp_m4b_path}"
-            )
-            try:
-                combined_audio.export(
-                    self.temp_m4b_path, format="mp4", codec="aac", bitrate="64k"
-                )
-            except Exception as e:
-                logger.error(f"Failed to export temporary M4B file: {e}", exc_info=True)
-                self.temp_m4b_path.unlink(missing_ok=True)
-                raise
-        else:
-            logger.info(
-                f"Temporary M4B already exists: {self.temp_m4b_path}. Skipping."
-            )
-
-        logger.info("Adding metadata and cover image using FFmpeg...")
-        assemble_m4b(
-            self.temp_m4b_path,
-            self.metadata_path,
-            self.final_m4b_path,
-            getattr(self, "cover_image_path", None),
-        )
-        logger.info(f"M4B audiobook created: {self.final_m4b_path}")
 
     def synthesize(self) -> Path:
         """Main synthesis method - creates the audiobook series."""
