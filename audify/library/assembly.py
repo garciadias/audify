@@ -1,0 +1,352 @@
+"""Part assembly: ordered audio into one M4B, or into ordered Parts.
+
+A book is one M4B while it fits inside ``max_part_hours``, and is cut at
+track boundaries into ordered Parts when it does not. Every Part carries the
+book's tags and a track number ``n/N``, so a server plays the Parts of one
+book in order (CONTEXT.md, "Part").
+
+The caller hands over the ordered audio together with the title each piece
+narrates. Nothing here derives a title from a file name: deriving it in two
+places is what made a book's embedded chapters disagree with the chapter
+list in its ``metadata.json``.
+
+Everything is written inside the caller's Work directory (ADR-0003).
+Publishing a Library item is the caller's next step, not part of assembly,
+so this module knows nothing about the Library root.
+"""
+
+from __future__ import annotations
+
+import logging
+import subprocess
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Mapping, Optional, Protocol, Sequence
+
+from audify.library.publish import ChapterMark
+from audify.utils.audio import AudioProcessor
+from audify.utils.constants import MAX_PART_HOURS
+from audify.utils.m4b_builder import (
+    append_chapter_metadata,
+    assemble_m4b,
+    write_metadata_header,
+)
+
+logger = logging.getLogger(__name__)
+
+# The chapter file of a whole book stays next to its M4B: verify.py reads it
+# when ffprobe is unavailable. A Part's chapter file is a working file.
+WHOLE_BOOK_METADATA = "chapters.txt"
+
+# Audio density. A book that fits in one file is encoded at 64 kbps while a
+# book cut into Parts is encoded at 40 kbps, so today a book's quality
+# depends on its length. Both values live here, in one place, until one of
+# them is chosen.
+WHOLE_BOOK_BITRATE = "64k"
+PART_BITRATE = "40k"
+
+
+class PartTags(Protocol):
+    """The book's global M4B tags, given a Part's place in the book.
+
+    ``BookMetadata.m4b_tags`` is the adapter for a book; audio that is not a
+    book (a directory of files, voice samples) uses :func:`no_tags`.
+    """
+
+    def __call__(
+        self, track: Optional[int] = None, total_tracks: Optional[int] = None
+    ) -> Mapping[str, str]: ...
+
+
+def no_tags(
+    track: Optional[int] = None, total_tracks: Optional[int] = None
+) -> Mapping[str, str]:
+    """No global tags at all, for audio that is not a book."""
+    return {}
+
+
+@dataclass(frozen=True)
+class Track:
+    """One piece of audio and the title of the chapter it narrates."""
+
+    audio: Path
+    title: str
+
+
+@dataclass(frozen=True)
+class AssemblyRequest:
+    """Everything assembly needs to know, and nothing more.
+
+    Args:
+        tracks: the audio in playback order, each with its title.
+        work_dir: the Work directory; every file is written inside it.
+        name: the base name of the output, without a suffix.
+        tags: the book's global tags, asked once per Part.
+        cover: the image to attach, when there is one.
+        max_part_hours: how long one file may be before the book is cut.
+        bitrate: encoding density of a book that fits in one file.
+        part_bitrate: encoding density of each Part of a longer book.
+    """
+
+    tracks: Sequence[Track]
+    work_dir: Path
+    name: str
+    tags: PartTags = field(default=no_tags)
+    cover: Optional[Path] = None
+    max_part_hours: float = MAX_PART_HOURS
+    bitrate: str = WHOLE_BOOK_BITRATE
+    part_bitrate: str = PART_BITRATE
+
+
+@dataclass(frozen=True)
+class AssembledAudio:
+    """What one assembly produced.
+
+    Args:
+        parts: the book's M4B files in playback order, and empty when the
+            book is incomplete, because the Library root only ever receives
+            complete items.
+        chapters: the book's one continuous chapter list, with offsets that
+            run across every Part.
+        written: every M4B that assembled, whether or not the book is
+            complete, so a caller can report what is on disk.
+        failures: one line per Part that did not assemble.
+    """
+
+    parts: tuple[Path, ...]
+    chapters: tuple[ChapterMark, ...]
+    written: tuple[Path, ...]
+    failures: tuple[str, ...] = ()
+
+
+def chapter_marks(
+    tracks: Sequence[Track], durations: Optional[Sequence[float]] = None
+) -> tuple[ChapterMark, ...]:
+    """The book's one continuous chapter list, in seconds from its start.
+
+    Parts are cut at track boundaries in playback order, so the cumulative
+    track durations are also the offsets within the whole book, whichever
+    Part a track ended up in. A track with no readable duration carries no
+    audio and so gets no chapter.
+    """
+    tracks = tuple(tracks)
+    if durations is None:
+        durations = _durations(tracks)
+    marks: list[ChapterMark] = []
+    start = 0.0
+    for item, duration in zip(tracks, durations):
+        if duration <= 0:
+            continue
+        marks.append(ChapterMark(item.title, start, start + duration))
+        start += duration
+    return tuple(marks)
+
+
+def assemble_audio(request: AssemblyRequest) -> AssembledAudio:
+    """Turn the request's tracks into one M4B, or into ordered Parts.
+
+    A Part that FFmpeg refuses is logged and recorded in ``failures``, which
+    leaves the book incomplete; a whole book that FFmpeg refuses raises,
+    which is what every caller does today.
+
+    Raises:
+        ValueError: when the request has no tracks, or names audio that is
+            not on disk.
+        subprocess.CalledProcessError: when FFmpeg fails on a whole book.
+        FileNotFoundError: when FFmpeg is not installed.
+    """
+    tracks = tuple(request.tracks)
+    if not tracks:
+        raise ValueError("Assembling an M4B needs at least one track")
+    missing = [str(item.audio) for item in tracks if not item.audio.exists()]
+    if missing:
+        raise ValueError(f"No audio to assemble at: {', '.join(missing)}")
+
+    durations = _durations(tracks)
+    total_hours = sum(durations) / 3600
+    logger.info(f"Total audiobook duration: {total_hours:.2f} hours")
+    chapters = chapter_marks(tracks, durations)
+
+    # M4B/MP4 with AAC can technically hold well over a hundred hours, but
+    # ~15h is the practical ceiling across common audiobook players, so the
+    # default limit leaves a small safety margin.
+    if total_hours <= request.max_part_hours:
+        return _assemble_whole_book(request, tracks, durations, chapters)
+    logger.info(
+        f"Duration ({total_hours:.2f}h) exceeds {request.max_part_hours:.2f}h, "
+        f"splitting into Parts for player compatibility"
+    )
+    return _assemble_parts(request, tracks, durations, chapters)
+
+
+def _durations(tracks: Sequence[Track]) -> list[float]:
+    """Each track's length in seconds, 0.0 for audio that cannot be read."""
+    return [AudioProcessor.get_duration(str(item.audio)) for item in tracks]
+
+
+def _plan_parts(
+    durations: Sequence[float], max_part_hours: float
+) -> list[list[int]]:
+    """Group track positions into Parts, cutting before a Part overflows.
+
+    A single track longer than the limit still gets a Part of its own: a
+    track is never split, because a chapter is the unit a listener resumes.
+    """
+    limit = max_part_hours * 3600
+    parts: list[list[int]] = []
+    current: list[int] = []
+    current_duration = 0.0
+    for index, duration in enumerate(durations):
+        if current and current_duration + duration > limit:
+            parts.append(current)
+            current = [index]
+            current_duration = duration
+        else:
+            current.append(index)
+            current_duration += duration
+    if current:
+        parts.append(current)
+    return parts
+
+
+def _write_metadata(
+    metadata_path: Path,
+    tags: Mapping[str, str],
+    tracks: Sequence[Track],
+    durations: Sequence[float],
+) -> None:
+    """Write the FFmpeg metadata file: the global tags, then the chapters.
+
+    The tags must precede every ``[CHAPTER]`` section, which is why the
+    header writer takes them.
+    """
+    write_metadata_header(metadata_path, tags)
+    start_ms = 0
+    for item, duration in zip(tracks, durations):
+        if duration <= 0:
+            logger.warning(
+                f"No readable duration for {item.audio.name}; "
+                f"it gets no chapter mark"
+            )
+            continue
+        start_ms = append_chapter_metadata(
+            metadata_path, item.title, start_ms, duration
+        )
+
+
+def _combine(
+    tracks: Sequence[Track], temp: Path, bitrate: str, description: str
+) -> None:
+    """Concatenate *tracks* into *temp*, or reuse the one already there.
+
+    Re-encoding hours of audio is expensive, so a temporary file left by an
+    earlier run is reused. A failed export leaves no half file behind.
+    """
+    if temp.exists():
+        logger.info(f"Temporary M4B already exists: {temp}. Skipping.")
+        return
+    logger.info(f"Combining {len(tracks)} audio files into {temp.name}...")
+    try:
+        AudioProcessor.combine_audio_files(
+            [item.audio for item in tracks],
+            temp,
+            output_format="mp4",
+            bitrate=bitrate,
+            description=description,
+        )
+    except OSError:
+        temp.unlink(missing_ok=True)
+        raise
+
+
+def _assemble_whole_book(
+    request: AssemblyRequest,
+    tracks: Sequence[Track],
+    durations: Sequence[float],
+    chapters: tuple[ChapterMark, ...],
+) -> AssembledAudio:
+    """One M4B for the whole book, with its chapters and its tags."""
+    final = request.work_dir / f"{request.name}.m4b"
+    temp = request.work_dir / f"{request.name}.tmp.m4b"
+    metadata_path = request.work_dir / WHOLE_BOOK_METADATA
+    logger.info(f"Creating a single M4B: {final}")
+
+    # Written before any combining, so a run that reuses an earlier
+    # temporary M4B still ships its chapter marks.
+    _write_metadata(metadata_path, request.tags(), tracks, durations)
+
+    try:
+        _combine(tracks, temp, request.bitrate, "Combining Episodes")
+    except ValueError as e:
+        logger.error(f"Cannot create the M4B: {e}")
+        # Today's behaviour: an M4B left by an earlier run still counts.
+        found = (final,) if final.exists() else ()
+        return AssembledAudio(
+            parts=found, chapters=chapters, written=found, failures=(str(e),)
+        )
+
+    logger.info("Adding metadata and cover image using FFmpeg...")
+    assemble_m4b(temp, metadata_path, final, request.cover)
+    logger.info(f"M4B audiobook created: {final}")
+    produced = (final,) if final.exists() else ()
+    return AssembledAudio(parts=produced, chapters=chapters, written=produced)
+
+
+def _assemble_parts(
+    request: AssemblyRequest,
+    tracks: Sequence[Track],
+    durations: Sequence[float],
+    chapters: tuple[ChapterMark, ...],
+) -> AssembledAudio:
+    """One M4B per Part, each tagged with its place in the book."""
+    groups = _plan_parts(durations, request.max_part_hours)
+    total = len(groups)
+    logger.info(f"Split into {total} parts")
+    built: list[Path] = []
+    failures: list[str] = []
+
+    for number, group in enumerate(groups, start=1):
+        part_tracks = [tracks[index] for index in group]
+        part_durations = [durations[index] for index in group]
+        logger.info(
+            f"Processing part {number}/{total} ({len(part_tracks)} tracks, "
+            f"{sum(part_durations) / 3600:.2f}h)"
+        )
+        temp = request.work_dir / f"{request.name}_part{number}.tmp.m4b"
+        final = request.work_dir / f"{request.name}_part{number}.m4b"
+        metadata_path = request.work_dir / f"chapters_part{number}.txt"
+
+        _combine(
+            part_tracks, temp, request.part_bitrate, f"Combining Part {number}"
+        )
+        if not temp.exists():
+            logger.error(f"Failed to create the temporary M4B for part {number}")
+            failures.append(f"Part {number}: no temporary M4B was created")
+            continue
+
+        _write_metadata(
+            metadata_path,
+            request.tags(track=number, total_tracks=total),
+            part_tracks,
+            part_durations,
+        )
+        logger.info(f"Creating final M4B for part {number}: {final}")
+        try:
+            assemble_m4b(temp, metadata_path, final, request.cover)
+        except (subprocess.CalledProcessError, OSError) as e:
+            logger.error(f"M4B creation failed for part {number}: {e}")
+            failures.append(f"Part {number}: {e}")
+            continue
+        metadata_path.unlink(missing_ok=True)
+        built.append(final)
+
+    logger.info(f"Created {len(built)} of {total} M4B files for a long audiobook")
+    # The Library root only ever receives complete items, so a book with a
+    # missing Part has no Parts to publish at all.
+    complete = len(built) == total
+    return AssembledAudio(
+        parts=tuple(built) if complete else (),
+        chapters=chapters,
+        written=tuple(built),
+        failures=tuple(failures),
+    )

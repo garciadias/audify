@@ -90,6 +90,7 @@ class AudioProcessor:
         output_format: str = "wav",
         show_progress: bool = True,
         description: str = "Combining Audio",
+        bitrate: Optional[str] = None,
     ) -> AudioSegment:
         """
         Combine multiple audio files into a single audio file.
@@ -100,6 +101,9 @@ class AudioProcessor:
             output_format: Output format ("wav", "mp3", "mp4")
             show_progress: Whether to show progress bar
             description: Description for progress bar
+            bitrate: Encoding bitrate for the compressed formats; the
+                format's own default when None. The caller that decides how
+                long a file may be also decides how dense it is.
 
         Returns:
             Combined AudioSegment
@@ -153,6 +157,8 @@ class AudioProcessor:
         elif output_format == "mp4":
             export_params["codec"] = "aac"
             export_params["bitrate"] = "40k"
+        if bitrate is not None and output_format in ("mp3", "mp4"):
+            export_params["bitrate"] = bitrate
 
         logger.info(f"Exporting combined audio to {output_path}")
         combined_audio.export(str(output_path), **export_params)
