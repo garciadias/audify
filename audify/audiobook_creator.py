@@ -100,6 +100,10 @@ _DEFAULT_LLM_PARAMS = {
 # prose without hitting the output cap.
 _MAX_WORDS_PER_LLM_CHUNK = 2500
 
+# Below this many words a chapter is treated as suspiciously short: too thin
+# to be worth an LLM pass, and worth flagging in the word-count table.
+_MIN_CHAPTER_WORDS = 200
+
 logger = setup_logging(module_name=__name__)
 
 
@@ -793,7 +797,7 @@ class AudiobookCreator(BaseSynthesizer):
                 f"Skipping LLM for task '{task_name}', using cleaned text directly"
             )
             audiobook_script = cleaned_text
-        elif len(cleaned_text.split()) < 200:
+        elif len(cleaned_text.split()) < _MIN_CHAPTER_WORDS:
             logger.warning(
                 f"Chapter {chapter_number} has very little text after cleaning. "
                 "The generated audiobook may be very short."
@@ -1053,17 +1057,17 @@ class AudiobookCreator(BaseSynthesizer):
             logger.warning(f"Failed to load chapter titles: {e}")
             return []
 
-    def validate_chapters(
-        self, script_word_counts: list[tuple[str, int]]
-    ) -> list[tuple[str, int, str]]:
-        """Print a word-count table and flag suspiciously short chapters.
+    def validate_chapters(self, script_word_counts: list[tuple[str, int]]) -> None:
+        """Log a word-count table and warn about suspiciously short chapters.
 
         Part of the public interface the QA graph (``audify/qa/``) drives.
 
-        Returns the flagged entries so callers can decide how to proceed.
+        This reports; it does not decide. Short chapters are warned about and
+        the run continues, so there is nothing for a caller to act on and
+        nothing is returned.
         """
         if not script_word_counts:
-            return []
+            return
 
         # Print an aligned table header
         sep = "-" * 72
@@ -1073,7 +1077,7 @@ class AudiobookCreator(BaseSynthesizer):
 
         flagged: list[tuple[str, int, str]] = []
         for idx, (title, wc) in enumerate(script_word_counts, 1):
-            if wc < 200:
+            if wc < _MIN_CHAPTER_WORDS:
                 status = "⚠ SHORT"
                 flagged.append((title, wc, f"Chapter {idx}: {wc} words"))
             else:
@@ -1094,8 +1098,6 @@ class AudiobookCreator(BaseSynthesizer):
             )
         else:
             logger.info("All chapters have sufficient content. ✓")
-
-        return flagged
 
     def _synthesize_from_existing_scripts(self) -> list[Path]:
         """Load saved scripts from the filesystem and synthesize TTS audio.

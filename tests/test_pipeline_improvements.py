@@ -1,6 +1,7 @@
 """Tests for pipeline improvements: modes, preflight, validation, resumability."""
 
 import json
+import logging
 from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
 
@@ -253,31 +254,39 @@ class TestChapterTitlesPersistence:
 # validate_chapters
 # ---------------------------------------------------------------------------
 class TestValidateChapters:
-    def test_empty_list(self):
-        creator = _make_creator()
-        assert creator.validate_chapters([]) == []
+    """It reports (logs a table, warns on short chapters) and returns nothing."""
 
-    def test_all_sufficient(self):
+    def test_empty_list(self, caplog):
+        creator = _make_creator()
+        with caplog.at_level(logging.INFO, logger="audify.audiobook_creator"):
+            assert creator.validate_chapters([]) is None
+        assert "Chapter word-count validation" not in caplog.text
+
+    def test_all_sufficient(self, caplog):
         creator = _make_creator()
         counts = [("Ch1", 500), ("Ch2", 300)]
-        flagged = creator.validate_chapters(counts)
-        assert flagged == []
+        with caplog.at_level(logging.INFO, logger="audify.audiobook_creator"):
+            assert creator.validate_chapters(counts) is None
+        assert "All chapters have sufficient content" in caplog.text
+        assert "short chapter(s)" not in caplog.text
 
-    def test_short_chapters_flagged(self):
+    def test_short_chapters_flagged(self, caplog):
         creator = _make_creator()
         counts = [("Intro", 50), ("Ch1", 500), ("Outro", 10)]
-        flagged = creator.validate_chapters(counts)
-        assert len(flagged) == 2
-        assert flagged[0][0] == "Intro"
-        assert flagged[1][0] == "Outro"
+        with caplog.at_level(logging.WARNING, logger="audify.audiobook_creator"):
+            assert creator.validate_chapters(counts) is None
+        assert "Found 2 short chapter(s)" in caplog.text
+        assert "Chapter 1: 50 words" in caplog.text
+        assert "Chapter 3: 10 words" in caplog.text
 
-    def test_long_title_truncated(self):
+    def test_long_title_truncated(self, caplog):
         """Titles > 50 chars should be truncated in the table (no crash)."""
         creator = _make_creator()
         long_title = "A" * 60
         counts = [(long_title, 500)]
-        flagged = creator.validate_chapters(counts)
-        assert flagged == []
+        with caplog.at_level(logging.INFO, logger="audify.audiobook_creator"):
+            assert creator.validate_chapters(counts) is None
+        assert "A" * 47 + "..." in caplog.text
 
 
 # ---------------------------------------------------------------------------
