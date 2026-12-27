@@ -145,7 +145,7 @@ def _resynthesize(state: GraphState, pending_retry: list[int]) -> dict:
 def _tts_base_length(creator: Any) -> Optional[int]:
     """Best-effort read of the provider's default batch size (chars)."""
     try:
-        return int(creator._get_tts_config().max_text_length)
+        return int(creator.get_tts_config().max_text_length)
     except Exception:
         return None
 

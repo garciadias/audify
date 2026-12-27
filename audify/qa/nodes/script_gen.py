@@ -62,7 +62,7 @@ def script_gen_node(state: GraphState) -> dict:
                 creator.chapter_titles.append(chapter_title)
 
     creator.progress.set_phase("Validating")
-    creator._validate_chapters(script_word_counts)
-    creator._save_chapter_titles()
+    creator.validate_chapters(script_word_counts)
+    creator.save_chapter_titles()
 
     return {"chapter_scripts": chapter_scripts}

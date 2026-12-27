@@ -100,6 +100,10 @@ _DEFAULT_LLM_PARAMS = {
 # prose without hitting the output cap.
 _MAX_WORDS_PER_LLM_CHUNK = 2500
 
+# Below this many words a chapter is treated as suspiciously short: too thin
+# to be worth an LLM pass, and worth flagging in the word-count table.
+_MIN_CHAPTER_WORDS = 200
+
 logger = setup_logging(module_name=__name__)
 
 
@@ -682,11 +686,14 @@ class AudiobookCreator(BaseSynthesizer):
 
         logger.info(f"Audiobook output directory set to: {self.audiobook_path}")
 
-    def _verify_tts_provider_available(self) -> None:
+    def verify_tts_provider_available(self) -> None:
         """Verify TTS provider is available before starting synthesis.
 
         This check runs early to catch configuration issues before
         wasting time on LLM processing.
+
+        Part of the public interface the QA graph (``audify/qa/``) drives; see
+        :func:`audify.qa.graph.run_graph`.
 
         Raises:
             RuntimeError: If TTS provider is not available or misconfigured.
@@ -707,6 +714,15 @@ class AudiobookCreator(BaseSynthesizer):
             return
 
         verify_tts_ready(self._get_tts_config(), self.tts_provider, self.task_name)
+
+    def get_tts_config(self) -> TTSAPIConfig:
+        """Return the resolved TTS provider configuration.
+
+        Public accessor over the synthesizer's own lookup, so the QA graph can
+        read provider limits (``max_text_length``, for instance) without
+        reaching into creator internals.
+        """
+        return self._get_tts_config()
 
     def _clean_text_for_audiobook(self, text: str) -> str:
         return clean_text_for_audiobook(text)
@@ -781,7 +797,7 @@ class AudiobookCreator(BaseSynthesizer):
                 f"Skipping LLM for task '{task_name}', using cleaned text directly"
             )
             audiobook_script = cleaned_text
-        elif len(cleaned_text.split()) < 200:
+        elif len(cleaned_text.split()) < _MIN_CHAPTER_WORDS:
             logger.warning(
                 f"Chapter {chapter_number} has very little text after cleaning. "
                 "The generated audiobook may be very short."
@@ -1003,8 +1019,11 @@ class AudiobookCreator(BaseSynthesizer):
             segments.append(current.strip())
         return [s for s in segments if s.strip()]
 
-    def _save_chapter_titles(self) -> None:
-        """Persist chapter titles for synthesize-only mode."""
+    def save_chapter_titles(self) -> None:
+        """Persist chapter titles for synthesize-only mode.
+
+        Part of the public interface the QA graph (``audify/qa/``) drives.
+        """
         path = self.scripts_path / "chapter_titles.json"
         try:
             with open(path, "w", encoding="utf-8") as f:
@@ -1013,8 +1032,11 @@ class AudiobookCreator(BaseSynthesizer):
         except IOError as e:
             logger.warning(f"Failed to save chapter titles: {e}")
 
-    def _load_chapter_titles(self) -> list[str]:
-        """Load chapter titles from JSON saved during a previous process-only run."""
+    def load_chapter_titles(self) -> list[str]:
+        """Load chapter titles from JSON saved during a previous process-only run.
+
+        Part of the public interface the QA graph (``audify/qa/``) drives.
+        """
         path = self.scripts_path / "chapter_titles.json"
         if not path.exists():
             logger.warning("No chapter_titles.json found for synthesize-only mode")
@@ -1035,15 +1057,17 @@ class AudiobookCreator(BaseSynthesizer):
             logger.warning(f"Failed to load chapter titles: {e}")
             return []
 
-    def _validate_chapters(
-        self, script_word_counts: list[tuple[str, int]]
-    ) -> list[tuple[str, int, str]]:
-        """Print a word-count table and flag suspiciously short chapters.
+    def validate_chapters(self, script_word_counts: list[tuple[str, int]]) -> None:
+        """Log a word-count table and warn about suspiciously short chapters.
 
-        Returns the flagged entries so callers can decide how to proceed.
+        Part of the public interface the QA graph (``audify/qa/``) drives.
+
+        This reports; it does not decide. Short chapters are warned about and
+        the run continues, so there is nothing for a caller to act on and
+        nothing is returned.
         """
         if not script_word_counts:
-            return []
+            return
 
         # Print an aligned table header
         sep = "-" * 72
@@ -1053,7 +1077,7 @@ class AudiobookCreator(BaseSynthesizer):
 
         flagged: list[tuple[str, int, str]] = []
         for idx, (title, wc) in enumerate(script_word_counts, 1):
-            if wc < 200:
+            if wc < _MIN_CHAPTER_WORDS:
                 status = "⚠ SHORT"
                 flagged.append((title, wc, f"Chapter {idx}: {wc} words"))
             else:
@@ -1075,8 +1099,6 @@ class AudiobookCreator(BaseSynthesizer):
         else:
             logger.info("All chapters have sufficient content. ✓")
 
-        return flagged
-
     def _synthesize_from_existing_scripts(self) -> list[Path]:
         """Load saved scripts from the filesystem and synthesize TTS audio.
 
@@ -1084,7 +1106,7 @@ class AudiobookCreator(BaseSynthesizer):
         ``scripts_path/episode_XXX_script.txt`` files, synthesises each,
         and produces the final M4B.
         """
-        self._verify_tts_provider_available()
+        self.verify_tts_provider_available()
 
         script_files = sorted(self.scripts_path.glob("episode_*_script.txt"))
         if not script_files:
@@ -1103,7 +1125,7 @@ class AudiobookCreator(BaseSynthesizer):
             return []
 
         episode_paths: list[Path] = []
-        self.chapter_titles = self._load_chapter_titles()
+        self.chapter_titles = self.load_chapter_titles()
 
         for script_file in script_files:
             # Extract episode number from filename
@@ -1175,7 +1197,7 @@ class AudiobookCreator(BaseSynthesizer):
         # strict preflight is explicitly enabled.  Skip in process-only mode
         # since no synthesis will happen.
         if self.mode != "process":
-            self._verify_tts_provider_available()
+            self.verify_tts_provider_available()
 
         if isinstance(self.reader, EpubReader):
             chapters = self.reader.get_chapters()
@@ -1268,8 +1290,8 @@ class AudiobookCreator(BaseSynthesizer):
         # Phase 2 - validate chapter lengths
         # ------------------------------------------------------------------
         self.progress.set_phase("Validating")
-        self._validate_chapters(script_word_counts)
-        self._save_chapter_titles()
+        self.validate_chapters(script_word_counts)
+        self.save_chapter_titles()
 
         # In process-only mode we stop before TTS synthesis.
         if self.mode == "process":
@@ -1753,9 +1775,6 @@ class AudiobookEpubCreator(AudiobookCreator):
 class AudiobookPdfCreator(AudiobookCreator):
     """Specialized audiobook creator for PDF files."""
 
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-
     def create_audiobook_series(self) -> List[Path]:
         """Create a single audiobook episode from the PDF content.
 
@@ -1775,7 +1794,7 @@ class AudiobookPdfCreator(AudiobookCreator):
         # strict preflight is explicitly enabled.  Skip in process-only mode
         # since no synthesis will happen.
         if self.mode != "process":
-            self._verify_tts_provider_available()
+            self.verify_tts_provider_available()
 
         # Get the full PDF content
         if isinstance(self.reader, PdfReader):

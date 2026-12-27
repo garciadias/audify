@@ -39,9 +39,6 @@ logger = logging.getLogger(__name__)
 DURATION_RATIO_THRESHOLD = 0.5
 """Scripts shorter than 50% of expected narration length trigger the LLM judge."""
 
-# Duration estimate basis — matches audify/verify.py's narration heuristic.
-WORDS_PER_MINUTE = 75
-
 # Judge prompt — XML-tagged, matching the conventions from commit ce3f191.
 # The judge evaluates both content faithfulness and policy compliance.
 _JUDGE_SYSTEM_PROMPT = """

@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from audify.utils.narration import WORDS_PER_MINUTE, estimate_narration_seconds
 from audify.verification_integration import (
     AudiobookVerificationCheck,
     ChapterDurationChecker,
@@ -15,6 +16,28 @@ from audify.verification_integration import (
     check_chapter_during_synthesis,
     verify_complete_audiobook,
 )
+
+
+class TestNarrationHeuristic:
+    """The shared narration length estimate (audify.utils.narration)."""
+
+    def test_words_per_minute_is_the_documented_figure(self):
+        assert WORDS_PER_MINUTE == 75
+
+    def test_estimate_scales_with_word_count(self):
+        # 1500 words at 75 wpm = 20 minutes = 1200 seconds
+        assert estimate_narration_seconds(1500) == pytest.approx(1200)
+
+    def test_minimum_minutes_is_a_floor(self):
+        assert estimate_narration_seconds(10, minimum_minutes=0.5) == 30
+        assert estimate_narration_seconds(10, minimum_minutes=1) == 60
+
+    def test_every_caller_shares_the_constant(self):
+        """The duration checks must not re-derive their own words per minute."""
+        from audify.qa.nodes import fidelity
+
+        assert ChapterDurationChecker.WORDS_PER_MINUTE == WORDS_PER_MINUTE
+        assert not hasattr(fidelity, "WORDS_PER_MINUTE")
 
 
 class TestChapterDurationChecker:

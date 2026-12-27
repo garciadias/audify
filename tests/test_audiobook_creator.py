@@ -2060,7 +2060,7 @@ class TestAudiobookPdfCreator:
         creator.reader = mock_reader
 
         with (
-            patch.object(creator, "_verify_tts_provider_available"),
+            patch.object(creator, "verify_tts_provider_available"),
             patch.object(
                 creator,
                 "generate_audiobook_script",

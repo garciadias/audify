@@ -30,6 +30,7 @@ from audify.qa.nodes.report import MAX_BUDGET_PER_CYCLE
 from audify.qa.state import CycleId, FlagEntry, GraphState
 from audify.qa.stt import STTClient, STTServiceError, WhisperSTTClient
 from audify.qa.wer import comparable_reference, word_error_rate
+from audify.utils.narration import estimate_narration_seconds
 from audify.utils.text import format_title_announcement
 
 logger = logging.getLogger(__name__)
@@ -38,9 +39,6 @@ logger = logging.getLogger(__name__)
 WER_THRESHOLD = 0.3
 FIDELITY_WINDOW_S = 8.0
 DURATION_RATIO_THRESHOLD = 0.5
-
-# Duration estimate basis — matches audify/verify.py's narration heuristic.
-WORDS_PER_MINUTE = 75
 
 _CYCLE: CycleId = "cycle_3_retry"
 
@@ -284,9 +282,9 @@ def _duration_ratio(episode_path: Path, script: str) -> float:
     """Actual audio seconds / expected seconds from script word count."""
     from audify.utils.audio import AudioProcessor
 
-    word_count = len(script.split())
-    expected_minutes = max(word_count / WORDS_PER_MINUTE, 1)
-    expected_s = expected_minutes * 60
+    expected_s = estimate_narration_seconds(
+        len(script.split()), minimum_minutes=1
+    )
     actual_s = AudioProcessor.get_duration(episode_path)
     return actual_s / expected_s if expected_s else 0.0
 

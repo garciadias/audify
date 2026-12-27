@@ -717,7 +717,7 @@ Audify uses a flexible multi-provider architecture supporting both local and clo
                │
 ┌──────────────▼───────────────────┐
 │   Audify CLI / Python API        │
-│ • EPUB/PDF/TXT Reader            │
+│ • EPUB/PDF Reader, inline TXT/MD │
 │ • LLM Script Generation          │
 │ • Audio Combine & M4B Assembly   │
 └──────┬───────────────────────────┘

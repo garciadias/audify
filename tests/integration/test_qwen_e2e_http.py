@@ -190,7 +190,7 @@ class TestQwenE2EPipeline:
 
         with patch.object(
             AudiobookEpubCreator,
-            "_verify_tts_provider_available",
+            "verify_tts_provider_available",
             return_value=None,
         ):
             creator = AudiobookEpubCreator(
@@ -245,7 +245,7 @@ class TestQwenE2EPipeline:
 
         with patch.object(
             AudiobookEpubCreator,
-            "_verify_tts_provider_available",
+            "verify_tts_provider_available",
             return_value=None,
         ):
             creator = AudiobookEpubCreator(

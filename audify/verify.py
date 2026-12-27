@@ -27,6 +27,7 @@ from typing import Any, Optional
 
 from audify.readers.ebook import EpubReader
 from audify.readers.pdf import PdfReader
+from audify.utils.narration import estimate_narration_seconds
 
 logger = logging.getLogger(__name__)
 
@@ -161,10 +162,10 @@ class VerifyReport:
             else ap.get_duration(self.audiobook_path)
         )
 
-        # Rough estimate: ~75 words per minute for audiobook narration
-        words_per_minute = 75
-        expected_minutes = max(self.source_word_count / words_per_minute, 1)
-        expected_s = expected_minutes * 60
+        # Rough estimate of the narration length the source text implies.
+        expected_s = estimate_narration_seconds(
+            self.source_word_count, minimum_minutes=1
+        )
 
         return DurationHint(
             source_word_count=self.source_word_count,
