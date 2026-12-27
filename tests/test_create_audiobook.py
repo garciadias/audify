@@ -13,114 +13,38 @@ from click.testing import CliRunner
 
 from audify.cli import cli
 from audify.convert import get_creator
+from audify.run_settings import RunSettings
 
 
 class TestGetCreator:
-    """Tests for get_creator function."""
+    """get_creator picks the creator that reads the source file."""
 
-    def test_get_creator_epub(self):
-        """Test get_creator returns AudiobookEpubCreator for .epub files."""
+    def test_get_creator_epub(self, tmp_path):
+        """An EPUB run is handed to the EPUB creator, settings and all."""
+        settings = RunSettings.for_book(tmp_path / "test.epub", voice="af_bella")
+
         with patch("audify.convert.AudiobookEpubCreator") as mock_epub_creator:
-            mock_instance = Mock()
-            mock_epub_creator.return_value = mock_instance
+            creator = get_creator(".epub", settings)
 
-            creator = get_creator(
-                file_extension=".epub",
-                path="test.epub",
-                language="en",
-                voice="af_bella",
-                model_name="kokoro",
-                translate=None,
-                save_text=False,
-                llm_base_url="http://localhost:11434",
-                llm_model="llama3.1",
-                max_chapters=None,
-                confirm=True,
-            )
+            assert creator == mock_epub_creator.return_value
+            mock_epub_creator.assert_called_once_with(settings=settings)
 
-            assert creator == mock_instance
-            mock_epub_creator.assert_called_once_with(
-                path="test.epub",
-                language="en",
-                voice="af_bella",
-                model_name="kokoro",
-                translate=None,
-                save_text=False,
-                llm_base_url="http://localhost:11434",
-                llm_model="llama3.1",
-                max_chapters=None,
-                confirm=True,
-                output_dir=None,
-                tts_provider=None,
-                task=None,
-                prompt_file=None,
-                mode="full",
-                warn_stop=False,
-                fidelity_check=False,
-                library_root=None,
-                chapter_selection=None,
-                replace_item=False,
-            )
+    def test_get_creator_pdf(self, tmp_path):
+        """A PDF run is handed to the PDF creator, settings and all."""
+        settings = RunSettings.for_book(tmp_path / "test.pdf")
 
-    def test_get_creator_pdf(self):
-        """Test get_creator returns AudiobookPdfCreator for .pdf files."""
         with patch("audify.convert.AudiobookPdfCreator") as mock_pdf_creator:
-            mock_instance = Mock()
-            mock_pdf_creator.return_value = mock_instance
+            creator = get_creator(".pdf", settings)
 
-            creator = get_creator(
-                file_extension=".pdf",
-                path="test.pdf",
-                language="en",
-                voice="af_bella",
-                model_name="kokoro",
-                translate=None,
-                save_text=False,
-                llm_base_url="http://localhost:11434",
-                llm_model="llama3.1",
-                max_chapters=5,  # Should be ignored for PDF
-                confirm=True,
-            )
+            assert creator == mock_pdf_creator.return_value
+            mock_pdf_creator.assert_called_once_with(settings=settings)
 
-            assert creator == mock_instance
-            mock_pdf_creator.assert_called_once_with(
-                path="test.pdf",
-                language="en",
-                voice="af_bella",
-                model_name="kokoro",
-                translate=None,
-                save_text=False,
-                llm_base_url="http://localhost:11434",
-                llm_model="llama3.1",
-                confirm=True,
-                output_dir=None,
-                tts_provider=None,
-                task=None,
-                prompt_file=None,
-                mode="full",
-                warn_stop=False,
-                fidelity_check=False,
-                library_root=None,
-                replace_item=False,
-                # Note: max_chapters is not passed to PDF creator
-            )
-
-    def test_get_creator_unsupported_format(self):
+    def test_get_creator_unsupported_format(self, tmp_path):
         """Test get_creator raises TypeError for unsupported file formats."""
+        settings = RunSettings.for_book(tmp_path / "test.txt")
+
         with pytest.raises(TypeError, match="Unsupported file format '.txt'"):
-            get_creator(
-                file_extension=".txt",
-                path="test.txt",
-                language="en",
-                voice="af_bella",
-                model_name="kokoro",
-                translate=None,
-                save_text=False,
-                llm_base_url="http://localhost:11434",
-                llm_model="llama3.1",
-                max_chapters=None,
-                confirm=True,
-            )
+            get_creator(".txt", settings)
 
 
 class TestMain:
@@ -387,9 +311,9 @@ class TestMain:
         assert result.exit_code == 0
 
         # Verify get_creator was called with correct arguments
-        call_args = mock_get_creator.call_args
-        assert call_args.kwargs["llm_model"] == "my-llm-model"
-        assert call_args.kwargs["model_name"] == "my-tts-model"
+        settings = mock_get_creator.call_args.args[1]
+        assert settings.scripting.llm_model == "my-llm-model"
+        assert settings.narration.voice_model == "my-tts-model"
 
     @patch("audify.convert.get_creator")
     @patch("audify.cli.get_file_extension")
@@ -420,10 +344,10 @@ class TestMain:
             )
 
         assert result.exit_code == 0
-        call_args = mock_get_creator.call_args
-        assert call_args.kwargs["tts_provider"] == "qwen"
-        assert call_args.kwargs["llm_model"] == "qwen3.6:35b"
-        assert call_args.kwargs["task"] == "audiobook"
+        settings = mock_get_creator.call_args.args[1]
+        assert settings.narration.tts_provider == "qwen"
+        assert settings.scripting.llm_model == "qwen3.6:35b"
+        assert settings.scripting.task == "audiobook"
 
     @patch("audify.convert.get_creator")
     @patch("audify.cli.get_file_extension")

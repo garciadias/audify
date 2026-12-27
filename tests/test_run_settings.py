@@ -131,6 +131,14 @@ class TestValidation:
         with pytest.raises(ValueError, match="EPUB only"):
             RunSettings.for_book(pdf, chapter_selection=[2, 3])
 
+    def test_a_chapter_limit_needs_an_epub(self, tmp_path: Path) -> None:
+        """A PDF is one chapter, so there is nothing for a limit to cut."""
+        pdf = tmp_path / "paper.pdf"
+        pdf.write_bytes(b"")
+
+        with pytest.raises(ValueError, match="chapter limit applies to an EPUB"):
+            RunSettings.for_book(pdf, max_chapters=5)
+
     def test_an_upload_with_a_chapter_selection_needs_an_epub(
         self, tmp_path: Path
     ) -> None:

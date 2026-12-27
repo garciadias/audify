@@ -23,6 +23,7 @@ import audify.convert as convert_module
 from audify.audiobook_creator import DirectoryAudiobookCreator
 from audify.prompts.manager import PromptManager
 from audify.prompts.tasks import TaskRegistry
+from audify.run_settings import RunSettings
 from audify.runtime import container_paths
 from audify.text_to_speech import VoiceSamplesSynthesizer
 from audify.utils.api_config import get_tts_config
@@ -718,29 +719,34 @@ def cli(
         _report_settings(file_lines, logger, terminal_width)
 
         try:
-            creator = convert_module.get_creator(
-                file_extension=file_extension,
-                path=path_str,
+            run_settings = RunSettings.for_book(
+                path_str,
+                work_dir=output,
                 language=language,
                 voice=voice,
-                model_name=voice_model,
+                voice_model=voice_model,
                 translate=translate,
                 save_text=save_text,
                 llm_base_url=llm_base_url,
                 llm_model=effective_llm_model,
-                max_chapters=max_chapters,
-                confirm=not confirm,
-                output_dir=output,
                 tts_provider=tts_provider,
                 task=task,
                 prompt_file=prompt_file,
                 mode=mode,
+                # Both count chapters, so both apply to an EPUB; the report
+                # above says so when the source is not one.
+                chapter_selection=(
+                    chapter_selection if file_extension == ".epub" else None
+                ),
+                max_chapters=max_chapters if file_extension == ".epub" else None,
+                skip_confirmation=confirm,
                 warn_stop=warn_stop,
+                use_graph=graph,
                 fidelity_check=fidelity_check,
                 library_root=library_root,
-                chapter_selection=chapter_selection,
                 replace_item=replace_item,
             )
+            creator = convert_module.get_creator(file_extension, run_settings)
             if graph:
                 from audify.qa.graph import run_graph
 

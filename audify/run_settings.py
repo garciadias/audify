@@ -196,11 +196,17 @@ class RunSettings:
                 pipeline that runs it.
         """
         source_path = Path(source)
-        if keywords.get("chapter_selection") and source_path.suffix.lower() != ".epub":
-            raise ValueError(
-                "A chapter selection applies to an EPUB only; "
-                f"{source_path.suffix or 'this source'} is one chapter."
-            )
+        if source_path.suffix.lower() != ".epub":
+            if keywords.get("chapter_selection"):
+                raise ValueError(
+                    "A chapter selection applies to an EPUB only; "
+                    f"{source_path.suffix or 'this source'} is one chapter."
+                )
+            if keywords.get("max_chapters"):
+                raise ValueError(
+                    "A chapter limit applies to an EPUB only; "
+                    f"{source_path.suffix or 'this source'} is one chapter."
+                )
         if keywords.get("fidelity_check") and not use_graph:
             raise ValueError(
                 "The fidelity check runs in the graph pipeline only; "
