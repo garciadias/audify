@@ -23,6 +23,9 @@ def test_audiobook_task_is_a_book_rendition_with_llm_script_tag():
     assert r.metadata.title == "The Three-Body Problem"
     assert r.metadata.tags == [LLM_SCRIPT_TAG]
     assert r.include_ebook is True
+    assert r.task == "audiobook"
+    assert r.kind == "book"
+    assert r.translation_target is None
 
 
 def test_direct_task_is_verbatim_and_untagged():
@@ -38,6 +41,7 @@ def test_other_tasks_are_derived_works(task):
     assert r.metadata.tags == [task]
     assert LLM_SCRIPT_TAG not in r.metadata.tags
     assert r.include_ebook is False
+    assert r.kind == task
 
 
 def test_translated_rendition_keeps_title_and_changes_language():
@@ -47,12 +51,14 @@ def test_translated_rendition_keeps_title_and_changes_language():
     assert "translated-from-en" in r.metadata.tags
     assert r.folder_title == "The Three-Body Problem [pt]"
     assert r.include_ebook is True
+    assert r.translation_target == "pt"
 
 
 def test_translation_to_the_same_language_is_not_a_translation():
     r = apply_rendition(_meta(), task="audiobook", requires_llm=True, translate_to="en")
     assert r.folder_title == "The Three-Body Problem"
     assert not any(t.startswith("translated-from") for t in r.metadata.tags)
+    assert r.translation_target is None
 
 
 def test_source_metadata_is_not_modified():
