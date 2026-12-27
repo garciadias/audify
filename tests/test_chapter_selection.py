@@ -172,7 +172,7 @@ class TestChaptersApiField:
         with (
             patch("audify.api.app.os.remove"),
             patch(
-                "audify.audiobook_creator.AudiobookEpubCreator",
+                "audify.convert.AudiobookEpubCreator",
                 return_value=creator,
             ) as mock_cls,
         ):
@@ -180,7 +180,8 @@ class TestChaptersApiField:
                 "/audiobook", files=self._upload(), data={"chapters": "2-3"}
             )
         assert response.status_code == 200
-        assert mock_cls.call_args.kwargs["chapter_selection"] == [2, 3]
+        settings = mock_cls.call_args.kwargs["settings"]
+        assert settings.scope.chapter_selection == (2, 3)
 
 
 class TestSelectionBounds:

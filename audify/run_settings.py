@@ -246,10 +246,15 @@ class RunSettings:
                 source.
         """
         source_path = Path(source)
-        if keywords.get("chapter_selection") and source_path.suffix.lower() != ".epub":
-            raise ValueError(
-                "chapters applies to EPUB uploads only; a PDF is one chapter"
-            )
+        if source_path.suffix.lower() != ".epub":
+            if keywords.get("chapter_selection"):
+                raise ValueError(
+                    "chapters applies to EPUB uploads only; a PDF is one chapter"
+                )
+            if keywords.get("max_chapters"):
+                raise ValueError(
+                    "max_chapters applies to EPUB uploads only; a PDF is one chapter"
+                )
         settings = cls.from_creator_keywords(
             source_path,
             work_dir=work_dir,
