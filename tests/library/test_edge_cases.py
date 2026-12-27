@@ -299,12 +299,10 @@ def test_publish_without_outputs_or_root(tmp_path, caplog):
 
 
 def test_publish_refuses_a_foreign_folder(tmp_path, caplog):
+    """A folder with no Item manifest is somebody else's, so it is left alone."""
     creator = _creator(tmp_path)
     (creator.library_root / "A" / "T").mkdir(parents=True)
-    with (
-        patch.object(AudiobookCreator, "_item_identity", return_value=None),
-        caplog.at_level(logging.ERROR),
-    ):
+    with caplog.at_level(logging.ERROR):
         assert creator._publish_library_item() is None
     assert "Not overwriting" in caplog.text
 
@@ -313,28 +311,27 @@ def test_publish_failure_is_logged_not_raised(tmp_path, caplog):
     creator = _creator(tmp_path)
     with (
         patch(
-            "audify.audiobook_creator.publish_library_item",
+            "audify.audiobook_creator.apply_publish",
             side_effect=RuntimeError("disk full"),
         ),
-        patch.object(AudiobookCreator, "_item_identity", return_value=None),
         caplog.at_level(logging.ERROR),
     ):
         assert creator._publish_library_item() is None
     assert "disk full" in caplog.text
 
 
-def test_item_identity_for_pdf_and_on_failure(tmp_path):
+def test_book_key_for_pdf_and_on_failure(tmp_path):
     creator = _creator(tmp_path, task="podcast", translate="pt")
     creator.reader = MagicMock(spec=PdfReader)
     creator.reader.cleaned_text = "some text"
-    identity = creator._item_identity()
-    assert identity is not None
-    assert identity.task == "podcast"
-    assert identity.language == "pt"
+    assert creator._book_key() is not None
+    rendition = creator._rendition()
+    assert rendition.kind == "podcast"
+    assert rendition.translation_target == "pt"
 
     creator.reader = MagicMock()  # not a PDF, and the "EPUB" is not a zip
     creator.path = _file(tmp_path / "not-really.epub")
-    assert creator._item_identity() is None
+    assert creator._book_key() is None
 
 
 def test_chapter_list_skips_bad_and_empty_episodes(tmp_path):

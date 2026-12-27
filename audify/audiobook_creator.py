@@ -16,11 +16,9 @@ from audify.library.catalogue import (
     lookup_enabled,
 )
 from audify.library.identity import (
-    ItemIdentity,
     book_key_from_epub,
     book_key_from_text,
     epub_spine_text,
-    item_identity,
 )
 from audify.library.inference import infer_text_fields
 from audify.library.metadata import (
@@ -33,9 +31,11 @@ from audify.library.metadata import (
 from audify.library.override import OVERRIDE_FILE, apply_override, load_override
 from audify.library.publish import (
     ChapterMark,
-    SelectionConflict,
+    PublishAction,
+    PublishRequest,
+    apply_publish,
     check_separate,
-    publish_library_item,
+    plan_publish,
     resolve_library_root,
 )
 from audify.library.rendition import (
@@ -1615,17 +1615,32 @@ class AudiobookCreator(BaseSynthesizer):
             translation_target=self.translation_target or None,
         )
 
-    def _item_identity(self) -> Optional[ItemIdentity]:
-        """Book key plus rendition kind, or None when the key cannot be made."""
+    def _book_key(self) -> Optional[str]:
+        """The book's key across runs, or None when it cannot be computed."""
         try:
             if isinstance(self.reader, PdfReader):
-                key = book_key_from_text(self.reader.cleaned_text)
-            else:
-                key = book_key_from_epub(self.path)
+                return book_key_from_text(self.reader.cleaned_text)
+            return book_key_from_epub(self.path)
         except Exception as e:
             logger.warning(f"Could not compute the Book key: {e}")
             return None
-        return item_identity(key, self._rendition())
+
+    def _publish_request(
+        self, library_root: Path, outputs: List[Path]
+    ) -> PublishRequest:
+        """What this finished run asks Publish to put into the Library."""
+        return PublishRequest(
+            library_root=library_root,
+            rendition=self._rendition(),
+            audio=outputs,
+            book_key=self._book_key(),
+            chapters=self._whole_book_chapters(),
+            source_ebook=self.path,
+            cover=self.cover_image_path,
+            selection=selection_label(self.chapter_selection, self.max_chapters),
+            replace_item=self.replace_item,
+            manifest_extra={"provenance": dict(self.book_metadata.provenance)},
+        )
 
     def _publish_library_item(self) -> Optional[Path]:
         """Publish the finished book into the Library root, when one is set.
@@ -1640,33 +1655,19 @@ class AudiobookCreator(BaseSynthesizer):
         if not outputs:
             logger.error("No complete M4B output; nothing published to the library.")
             return None
-        ebook = self.path if self.include_ebook else None
         try:
-            item = publish_library_item(
-                library_root,
-                self.book_metadata,
-                outputs,
-                source_ebook=ebook,
-                cover=self.cover_image_path,
-                chapters=self._whole_book_chapters(),
-                identity=self._item_identity(),
-                folder_title=self.item_folder_title,
-                manifest_extra={"provenance": dict(self.book_metadata.provenance)},
-                selection=selection_label(
-                    self.chapter_selection,
-                    self.max_chapters,
-                ),
-                replace=self.replace_item,
-            )
-        except SelectionConflict as e:
-            logger.error(
-                f"{e}. Not replacing it; pass --replace-item to replace it. "
-                f"The M4B stays in {', '.join(str(p.parent) for p in outputs)}."
-            )
-            return None
-        except FileExistsError as e:
-            logger.error(f"{e}. Not overwriting it.")
-            return None
+            plan = plan_publish(self._publish_request(library_root, outputs))
+            if plan.action is PublishAction.REFUSE:
+                if plan.existing is not None:
+                    logger.error(
+                        f"{plan.refusal}. Not replacing it; pass --replace-item to "
+                        f"replace it. The M4B stays in "
+                        f"{', '.join(str(p.parent) for p in outputs)}."
+                    )
+                else:
+                    logger.error(f"{plan.refusal}. Not overwriting it.")
+                return None
+            item = apply_publish(plan)
         except Exception as e:
             logger.error(f"Publishing the Library item failed: {e}", exc_info=True)
             return None

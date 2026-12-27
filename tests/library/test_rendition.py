@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from audify.library.identity import ItemIdentity
+from audify.library.identity import ItemIdentity, item_identity
 from audify.library.metadata import BookMetadata
 from audify.library.publish import publish_library_item
 from audify.library.rendition import LLM_SCRIPT_TAG, apply_rendition, rendition_kind
@@ -136,11 +136,8 @@ def test_translating_into_the_source_language_is_the_book_itself():
 
 
 def test_creator_identity_has_no_language_for_a_same_language_run(tmp_path):
-    from unittest.mock import patch
-
     creator = make_creator(tmp_path, translate="en", task="direct")
     assert creator.translation_target is None  # set by _build_book_metadata
-    with patch("audify.audiobook_creator.book_key_from_epub", return_value="v1:k"):
-        identity = creator._item_identity()
-    assert identity is not None
-    assert identity.language is None
+    rendition = creator._rendition()
+    assert rendition.translation_target is None
+    assert item_identity("v1:k", rendition) == ItemIdentity("v1:k", "book", None)

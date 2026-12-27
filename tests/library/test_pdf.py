@@ -147,8 +147,9 @@ def test_rerunning_the_same_pdf_finds_the_same_item(tmp_path):
     audio = tmp_path / "a.m4b"
     audio.write_bytes(b"audio")
 
-    identity = _creator(tmp_path, pdf)._item_identity()
-    assert identity is not None
+    key = _creator(tmp_path, pdf)._book_key()
+    assert key is not None
+    identity = ItemIdentity(key, task="book")
     item = publish_library_item(
         root, book_metadata_from_pdf(pdf), [audio], source_ebook=pdf, identity=identity
     )
@@ -156,11 +157,10 @@ def test_rerunning_the_same_pdf_finds_the_same_item(tmp_path):
 
     # Same text, different metadata (a fixed-up title) -> same Book key.
     edited = _pdf(tmp_path / "edited.pdf", title="A Better Title", author="Ann Author")
-    again = _creator(tmp_path, edited)._item_identity()
-    assert again is not None
-    assert again == identity
-    assert find_library_item(root, again) == item
+    again = _creator(tmp_path, edited)._book_key()
+    assert again == key
+    assert find_library_item(root, ItemIdentity(again, task="book")) == item
 
     other = _pdf(tmp_path / "other.pdf", text="A different book entirely.")
-    assert _creator(tmp_path, other)._item_identity() != identity
+    assert _creator(tmp_path, other)._book_key() != key
     assert find_library_item(root, ItemIdentity("v1:none", task="book")) is None
