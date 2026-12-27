@@ -4,11 +4,10 @@ import json
 import logging
 from pathlib import Path
 
-from ebooklib import epub
-
 from audify.library.metadata import BookMetadata, SeriesEntry, book_metadata_from_epub
 from audify.library.override import OVERRIDE_FILE, apply_override, load_override
 from audify.library.publish import abs_metadata
+from tests.fixtures.books import Chapter, epub_metadata_book, make_epub
 
 
 def _ebook_meta() -> BookMetadata:
@@ -65,11 +64,7 @@ def test_load_override_missing_or_broken(tmp_path):
 
 
 def test_ebook_fields_are_marked_ebook(tmp_path):
-    book = epub.EpubBook()
-    book.set_identifier("x")
-    book.set_title("T")
-    book.set_language("en")
-    book.add_author("A")
+    book = epub_metadata_book(identifier="x", title="T", language="en", authors=["A"])
     meta = book_metadata_from_epub(book, narrators=["Kokoro (af_bella)"])
     assert meta.provenance == {
         "title": "ebook",
@@ -83,19 +78,21 @@ def test_creator_applies_override_from_the_work_directory(tmp_path):
     from audify.audiobook_creator import AudiobookCreator
     from audify.readers.ebook import EpubReader
 
-    book = epub.EpubBook()
-    book.set_identifier("x")
-    book.set_title("The Capital Order")
-    book.set_language("en")
-    book.add_author("Clara E. Mattei")
-    chapter = epub.EpubHtml(title="One", file_name="one.xhtml", lang="en")
-    chapter.content = "<h1>One</h1><p>Text.</p>"
-    book.add_item(chapter)
-    book.spine = [chapter]
-    book.add_item(epub.EpubNcx())
-    book.add_item(epub.EpubNav())
-    path = tmp_path / "book.epub"
-    epub.write_epub(str(path), book)
+    path = make_epub(
+        tmp_path / "book.epub",
+        identifier="x",
+        title="The Capital Order",
+        language="en",
+        authors=["Clara E. Mattei"],
+        chapters=[
+            Chapter(
+                title="One",
+                content="<h1>One</h1><p>Text.</p>",
+                file_name="one.xhtml",
+            )
+        ],
+        toc=None,
+    )
 
     work = tmp_path / "work" / "the_capital_order"
     work.mkdir(parents=True)

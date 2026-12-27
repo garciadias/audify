@@ -6,7 +6,6 @@ from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
-from ebooklib import epub
 
 from audify.cli import cli
 from audify.library.adopt import adopt, find_old_outputs, index_ebooks, match_ebook
@@ -16,6 +15,7 @@ from audify.utils.m4b_builder import (
     assemble_m4b,
     write_metadata_header,
 )
+from tests.fixtures.books import Chapter, make_epub
 from tests.fixtures.capabilities import needs_ffmpeg
 
 
@@ -26,22 +26,20 @@ def _epub(
     text: str = "Chapter text.",
     cover: bool = False,
 ) -> Path:
-    book = epub.EpubBook()
-    if cover:
-        book.set_cover("cover.jpg", b"\xff\xd8\xff\xe0epub-cover")
-    book.set_identifier(title)
-    book.set_title(title)
-    book.set_language("en")
-    book.add_author(author)
-    chapter = epub.EpubHtml(title="One", file_name="one.xhtml", lang="en")
-    chapter.content = f"<h1>One</h1><p>{text}</p>"
-    book.add_item(chapter)
-    book.spine = [chapter]
-    book.add_item(epub.EpubNcx())
-    book.add_item(epub.EpubNav())
-    path.parent.mkdir(parents=True, exist_ok=True)
-    epub.write_epub(str(path), book)
-    return path
+    return make_epub(
+        path,
+        identifier=title,
+        title=title,
+        language="en",
+        authors=[author],
+        cover=b"\xff\xd8\xff\xe0epub-cover" if cover else None,
+        chapters=[
+            Chapter(
+                title="One", content=f"<h1>One</h1><p>{text}</p>", file_name="one.xhtml"
+            )
+        ],
+        toc=None,
+    )
 
 
 def _m4b(path: Path, chapters: list[tuple[str, int]]) -> Path:
