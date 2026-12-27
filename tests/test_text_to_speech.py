@@ -7,6 +7,7 @@ import pytest
 import requests
 from pydub.exceptions import CouldntDecodeError
 
+from audify.library.adopt import read_chapters
 from audify.text_to_speech import (
     BaseSynthesizer,
     EpubSynthesizer,
@@ -15,6 +16,38 @@ from audify.text_to_speech import (
     suppress_stdout,
 )
 from audify.utils.constants import CHAPTER_TITLE_PAUSE_MS
+from tests.fixtures.audio import m4b_tags, silent_mp3
+from tests.fixtures.books import Chapter, make_epub
+from tests.fixtures.capabilities import needs_ffmpeg
+
+
+def _synthesized_book(tmp_path, *titles):
+    """An EPUB synthesizer whose chapters are already narrated on disk.
+
+    Nothing is synthesized: the chapter MP3s exist, so processing only reads
+    their durations and records what each one narrates, which is the state a
+    resumed run is in when it assembles.
+    """
+    chapters = [
+        Chapter(
+            title=title,
+            content=f"<h1>{title}</h1><p>{'A sentence of chapter text. ' * 10}</p>",
+            file_name=f"chapter_{index}.xhtml",
+        )
+        for index, title in enumerate(titles, start=1)
+    ]
+    epub = make_epub(
+        tmp_path / "book.epub",
+        title="Test Book",
+        language="en",
+        authors=["Test Author"],
+        chapters=chapters,
+    )
+    synthesizer = EpubSynthesizer(path=epub, output_dir=tmp_path / "out")
+    for index in range(1, len(titles) + 1):
+        silent_mp3(synthesizer.audiobook_path / f"chapter_{index:03d}.mp3", 2)
+    synthesizer.process_chapters()
+    return synthesizer
 
 
 class TestSuppressStdout:
@@ -2694,3 +2727,32 @@ def test_epub_synthesizer_names_the_model_and_one_language(
         )
     assert synthesizer.book_metadata.narrators == ["Phonon (Zoey)"]
     assert synthesizer.book_metadata.language == "en"
+
+
+class TestEpubSynthesizerAssembly:
+    """What the EPUB synthesizer leaves on disk once the chapters exist."""
+
+    @needs_ffmpeg
+    def test_a_long_book_keeps_its_chapter_titles_in_every_part(
+        self, tmp_path, monkeypatch
+    ):
+        """A Part names its chapters, instead of numbering them again."""
+        monkeypatch.setattr("audify.text_to_speech.MAX_PART_HOURS", 5 / 3600)
+        synthesizer = _synthesized_book(tmp_path, "Opening", "Middle", "Ending")
+
+        synthesizer.create_m4b()
+
+        parts = sorted(synthesizer.audiobook_path.glob("*_part*.m4b"))
+        assert [part.name for part in parts] == [
+            "test_book_part1.m4b",
+            "test_book_part2.m4b",
+        ]
+        assert [mark.title for mark in read_chapters(parts[0])] == [
+            "Chapter 1: Opening",
+            "Chapter 2: Middle",
+        ]
+        assert [mark.title for mark in read_chapters(parts[1])] == [
+            "Chapter 3: Ending"
+        ]
+        assert [m4b_tags(part)["track"] for part in parts] == ["1/2", "2/2"]
+        assert all(m4b_tags(part)["title"] == "Test Book" for part in parts)

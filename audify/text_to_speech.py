@@ -571,6 +571,8 @@ class EpubSynthesizer(BaseSynthesizer):
 
         self.file_name = get_file_name_title(self.title)
         self._setup_paths(self.file_name)
+        # What each numbered chapter MP3 narrates, filled while processing.
+        self.chapter_titles: dict[int, str] = {}
         self._initialize_metadata_file()
         self.confirm = confirm
 
@@ -760,7 +762,8 @@ class EpubSynthesizer(BaseSynthesizer):
                 if duration > 0:
                     current_start_ms = append_chapter_metadata(
                         chunk_metadata_path,
-                        f"Chapter {chapter_num}",
+                        self.chapter_titles.get(chapter_num)
+                        or f"Chapter {chapter_num}",
                         current_start_ms,
                         duration,
                     )
@@ -881,6 +884,7 @@ class EpubSynthesizer(BaseSynthesizer):
             else f"Chapter {chapter_index}"
         )
 
+        self.chapter_titles[chapter_index] = title
         chapter_mp3_path = self.audiobook_path / f"chapter_{chapter_index:03d}.mp3"
         duration_s = 0.0
 
