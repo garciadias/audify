@@ -1,7 +1,6 @@
 """Tests for adopting outputs made before Library items existed."""
 
 import json
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -17,11 +16,7 @@ from audify.utils.m4b_builder import (
     assemble_m4b,
     write_metadata_header,
 )
-
-needs_ffmpeg = pytest.mark.skipif(
-    shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
-    reason="ffmpeg not installed",
-)
+from tests.fixtures.capabilities import needs_ffmpeg
 
 
 def _epub(

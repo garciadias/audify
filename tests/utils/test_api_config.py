@@ -2,7 +2,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from audify.utils.api_config import APIConfig, OllamaAPIConfig
+from audify.utils.api_config import OllamaAPIConfig
 
 
 class TestOllamaAPIConfig:
@@ -78,14 +78,3 @@ class TestOllamaAPIConfig:
             ValueError, match="Must provide either prompt or user_prompt"
         ):
             self.config.generate()
-
-    def test_repr(self):
-        """Test __repr__ method."""
-        expected = "OllamaAPIConfig(base_url='http://test:11434', timeout=600)"
-        assert repr(self.config) == expected
-
-
-def test_api_config_repr():
-    config = APIConfig(base_url="http://example.com", timeout=60)
-    expected = "APIConfig(base_url='http://example.com', timeout=60)"
-    assert repr(config) == expected

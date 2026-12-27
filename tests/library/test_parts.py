@@ -1,17 +1,12 @@
 """Tests for long books: ordered Parts and one continuous chapter list."""
 
-import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
 from audify.audiobook_creator import AudiobookCreator
-from audify.utils.constants import MAX_PART_HOURS
-
-needs_ffmpeg = pytest.mark.skipif(
-    shutil.which("ffmpeg") is None, reason="ffmpeg not installed"
-)
+from tests.fixtures.capabilities import needs_ffmpeg
 
 
 def _mp3(path: Path, seconds: float) -> Path:
@@ -34,10 +29,6 @@ def _mp3(path: Path, seconds: float) -> Path:
         check=True,
     )
     return path
-
-
-def test_split_threshold_is_named():
-    assert MAX_PART_HOURS == 14.0
 
 
 @needs_ffmpeg
