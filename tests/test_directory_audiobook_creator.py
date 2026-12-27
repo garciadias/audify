@@ -8,7 +8,10 @@ from unittest.mock import Mock, patch
 import pytest
 
 from audify.audiobook_creator import DirectoryAudiobookCreator
+from audify.library.adopt import read_chapters
 from audify.utils.api_config import LLMAuthenticationError
+from tests.fixtures.audio import m4b_tags, silent_mp3
+from tests.fixtures.capabilities import needs_ffmpeg
 
 
 @pytest.fixture(autouse=True)
@@ -111,53 +114,6 @@ class TestDirectoryAudiobookCreatorCleanText:
             assert "[1]" not in cleaned
             assert "(Smith 2020)" not in cleaned
             assert "http://example.com" not in cleaned
-
-
-class TestDirectoryAudiobookCreatorInitializeMetadata:
-    """Test _initialize_metadata_file method."""
-
-    @patch("audify.audiobook_creator.BaseSynthesizer")
-    def test_initialize_metadata_file(self, mock_base_synth):
-        """Test metadata file initialization."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            # Use the temp directory as output_dir so paths are created there
-            creator = DirectoryAudiobookCreator(
-                directory_path=tmpdir, output_dir=tmpdir
-            )
-            creator._initialize_metadata_file()
-
-            assert creator.metadata_path.exists()
-            content = creator.metadata_path.read_text()
-            assert ";FFMETADATA1" in content
-            assert "major_brand=M4A" in content
-
-
-class TestDirectoryAudiobookCreatorLogEpisodeMetadata:
-    """Test _log_episode_metadata method."""
-
-    @patch("audify.audiobook_creator.BaseSynthesizer")
-    def test_log_episode_metadata(self, mock_base_synth):
-        """Test logging episode metadata."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            # Use the temp directory as output_dir so paths are created there
-            creator = DirectoryAudiobookCreator(
-                directory_path=tmpdir, output_dir=tmpdir
-            )
-            creator._initialize_metadata_file()
-
-            end_time = creator._log_episode_metadata(
-                episode_number=1,
-                start_time_ms=0,
-                duration_s=60.5,
-                chapter_title="Test Chapter",
-            )
-
-            assert end_time == 60500
-            content = creator.metadata_path.read_text()
-            assert "[CHAPTER]" in content
-            assert "title=Test Chapter" in content
-            assert "START=0" in content
-            assert "END=60500" in content
 
 
 class TestDirectoryAudiobookCreatorSynthesize:
@@ -512,507 +468,6 @@ class TestDirectoryAudiobookCreatorAuthFailure:
                 creator._process_single_file(test_file, 1)
 
 
-class TestDirectoryAudiobookCreatorCreateM4b:
-    """Test create_m4b method."""
-
-    @patch("audify.audiobook_creator.BaseSynthesizer")
-    def test_create_m4b_no_episodes(self, mock_base_synth):
-        """Test create_m4b with no episode files."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            creator = DirectoryAudiobookCreator(
-                directory_path=tmpdir, output_dir=tmpdir
-            )
-
-            # No episode files in the directory
-            result = creator.create_m4b()
-
-            # Should return early with no episodes
-            assert result is None
-
-    @patch("audify.audiobook_creator.BaseSynthesizer")
-    @patch("subprocess.run")
-    @patch("audify.audiobook_creator.AudioSegment")
-    @patch("audify.audiobook_creator.track")
-    def test_create_m4b_success(
-        self, mock_tqdm, mock_audio_segment, mock_subprocess, mock_base_synth
-    ):
-        """Test successful M4B creation."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            creator = DirectoryAudiobookCreator(
-                directory_path=tmpdir, output_dir=tmpdir
-            )
-            creator.chapter_titles = ["Chapter 1", "Chapter 2"]
-
-            # Create mock episode files
-            ep1 = creator.episodes_path / "episode_001.mp3"
-            ep2 = creator.episodes_path / "episode_002.mp3"
-            ep1.touch()
-            ep2.touch()
-
-            # Mock tqdm to just pass through
-            mock_tqdm.side_effect = lambda x, **kwargs: x
-
-            # Mock audio segments
-            mock_combined = Mock()
-            mock_combined.__len__ = Mock(return_value=5000)
-            mock_combined.__add__ = Mock(return_value=mock_combined)
-            mock_combined.__iadd__ = Mock(return_value=mock_combined)
-            mock_combined.export = Mock()
-            mock_audio_segment.empty.return_value = mock_combined
-
-            mock_audio = Mock()
-            mock_audio.__len__ = Mock(return_value=2500)
-            mock_audio_segment.from_mp3.return_value = mock_audio
-
-            # Mock subprocess
-            mock_result = Mock()
-            mock_result.stdout = ""
-            mock_result.stderr = ""
-            mock_subprocess.return_value = mock_result
-
-            creator.create_m4b()
-
-            # Verify FFmpeg was called
-            mock_subprocess.assert_called_once()
-
-    @patch("audify.audiobook_creator.BaseSynthesizer")
-    @patch("pathlib.Path.glob")
-    def test_create_m4b_with_splitting(self, mock_glob, mock_base_synth):
-        """Test create_m4b with duration >14 hours triggers splitting."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            creator = DirectoryAudiobookCreator(
-                directory_path=tmpdir, output_dir=tmpdir
-            )
-            creator.chapter_titles = [
-                "Chapter 1",
-                "Chapter 2",
-                "Chapter 3",
-                "Chapter 4",
-            ]
-
-            # Mock episode files (4 episodes)
-            episode_files = [
-                creator.episodes_path / "episode_001.mp3",
-                creator.episodes_path / "episode_002.mp3",
-                creator.episodes_path / "episode_003.mp3",
-                creator.episodes_path / "episode_004.mp3",
-            ]
-            mock_glob.return_value = episode_files
-
-            # Mock chunks: split into 2 chunks of 2 episodes each
-            chunk1 = episode_files[:2]
-            chunk2 = episode_files[2:]
-
-            with (
-                patch.object(
-                    creator, "_calculate_total_duration"
-                ) as mock_calc_duration,
-                patch.object(
-                    creator,
-                    "_split_episodes_by_duration",
-                    return_value=[chunk1, chunk2],
-                ),
-                patch.object(creator, "_create_temp_m4b_for_chunk") as mock_create_temp,
-                patch.object(creator, "_create_metadata_for_chunk") as mock_create_meta,
-                patch("audify.audiobook_creator.assemble_m4b") as mock_assemble,
-                patch(
-                    "pathlib.Path.exists", return_value=True
-                ),  # Make temp paths exist
-            ):
-                # Mock calculate_total_duration to return 16 hours for total
-                # (above the 14h threshold), 8 hours per chunk.
-                mock_calc_duration.side_effect = [
-                    16 * 3600,  # total duration
-                    8 * 3600,  # chunk1 duration
-                    8 * 3600,  # chunk2 duration
-                ]
-
-                # Mock temporary M4B paths
-                temp_path1 = creator.audiobook_path / "test_part1.tmp.m4b"
-                temp_path2 = creator.audiobook_path / "test_part2.tmp.m4b"
-                mock_create_temp.side_effect = [temp_path1, temp_path2]
-
-                # Mock metadata paths
-                meta_path1 = creator.audiobook_path / "chapters_part1.txt"
-                meta_path2 = creator.audiobook_path / "chapters_part2.txt"
-                mock_create_meta.side_effect = [meta_path1, meta_path2]
-
-                creator.create_m4b()
-
-                # Verify splitting was triggered - first call with all episodes
-                mock_calc_duration.assert_any_call(episode_files)
-                creator._split_episodes_by_duration.assert_called_once_with(
-                    episode_files, max_hours=14.0
-                )
-
-                # Verify chunk processing
-                assert mock_create_temp.call_count == 2
-                mock_create_temp.assert_any_call(chunk1, 0)
-                mock_create_temp.assert_any_call(chunk2, 1)
-
-                assert mock_create_meta.call_count == 2
-                mock_create_meta.assert_any_call(chunk1, 0)
-                mock_create_meta.assert_any_call(chunk2, 1)
-
-                # Verify assemble_m4b calls
-                assert mock_assemble.call_count == 2
-                expected_final_path1 = (
-                    creator.audiobook_path / f"{creator.file_name}_part1.m4b"
-                )
-                expected_final_path2 = (
-                    creator.audiobook_path / f"{creator.file_name}_part2.m4b"
-                )
-                mock_assemble.assert_any_call(
-                    temp_path1,
-                    meta_path1,
-                    expected_final_path1,
-                    None,
-                )
-                mock_assemble.assert_any_call(
-                    temp_path2,
-                    meta_path2,
-                    expected_final_path2,
-                    None,
-                )
-
-    @patch("audify.audiobook_creator.BaseSynthesizer")
-    @patch("subprocess.run")
-    @patch("audify.audiobook_creator.AudioSegment")
-    @patch("audify.audiobook_creator.track")
-    def test_create_m4b_ffmpeg_error(
-        self, mock_tqdm, mock_audio_segment, mock_subprocess, mock_base_synth
-    ):
-        """Test M4B creation with FFmpeg error."""
-        import subprocess as sp
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            creator = DirectoryAudiobookCreator(
-                directory_path=tmpdir, output_dir=tmpdir
-            )
-            creator.chapter_titles = ["Chapter 1"]
-
-            ep1 = creator.episodes_path / "episode_001.mp3"
-            ep1.touch()
-
-            mock_tqdm.side_effect = lambda x, **kwargs: x
-
-            mock_combined = Mock()
-            mock_combined.__len__ = Mock(return_value=5000)
-            mock_combined.__add__ = Mock(return_value=mock_combined)
-            mock_combined.__iadd__ = Mock(return_value=mock_combined)
-            mock_combined.export = Mock()
-            mock_audio_segment.empty.return_value = mock_combined
-            mock_ep_audio = Mock(__len__=Mock(return_value=2500))
-            mock_audio_segment.from_mp3.return_value = mock_ep_audio
-
-            # Mock FFmpeg failure
-            error = sp.CalledProcessError(1, "ffmpeg")
-            error.stdout = ""
-            error.stderr = "FFmpeg error"
-            mock_subprocess.side_effect = error
-
-            with pytest.raises(sp.CalledProcessError):
-                creator.create_m4b()
-
-    @patch("audify.audiobook_creator.BaseSynthesizer")
-    def test_split_episodes_by_duration(self, mock_base_synth):
-        """Test _split_episodes_by_duration delegates to AudioProcessor."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            creator = DirectoryAudiobookCreator(
-                directory_path=tmpdir, output_dir=tmpdir
-            )
-            episode_files = [
-                creator.episodes_path / "episode_001.mp3",
-                creator.episodes_path / "episode_002.mp3",
-            ]
-
-            with patch(
-                "audify.audiobook_creator.AudioProcessor.split_audio_by_duration"
-            ) as mock_split:
-                mock_split.return_value = [[episode_files[0]], [episode_files[1]]]
-
-                result = creator._split_episodes_by_duration(
-                    episode_files, max_hours=5.0
-                )
-
-                mock_split.assert_called_once_with(episode_files, 5.0)
-                assert result == [[episode_files[0]], [episode_files[1]]]
-
-    @patch("audify.audiobook_creator.BaseSynthesizer")
-    def test_create_temp_m4b_for_chunk_exists(self, mock_base_synth):
-        """Test _create_temp_m4b_for_chunk when temp file already exists."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            creator = DirectoryAudiobookCreator(
-                directory_path=tmpdir, output_dir=tmpdir
-            )
-            creator.file_name = "test"
-
-            chunk_files = [creator.episodes_path / "episode_001.mp3"]
-            chunk_temp_path = creator.audiobook_path / "test_part1.tmp.m4b"
-
-            with (
-                patch.object(Path, "exists", return_value=True),
-                patch("audify.audiobook_creator.logger.info") as mock_logger,
-            ):
-                result = creator._create_temp_m4b_for_chunk(chunk_files, 0)
-
-                assert result == chunk_temp_path
-                mock_logger.assert_called()
-
-    @patch("audify.audiobook_creator.BaseSynthesizer")
-    def test_create_temp_m4b_for_chunk_create_new(self, mock_base_synth):
-        """Test _create_temp_m4b_for_chunk creates new temp file."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            creator = DirectoryAudiobookCreator(
-                directory_path=tmpdir, output_dir=tmpdir
-            )
-            creator.file_name = "test"
-
-            chunk_files = [creator.episodes_path / "episode_001.mp3"]
-            chunk_temp_path = creator.audiobook_path / "test_part1.tmp.m4b"
-
-            with (
-                patch.object(Path, "exists", return_value=False),
-                patch(
-                    "audify.audiobook_creator.AudioProcessor.combine_audio_files"
-                ) as mock_combine,
-                patch("audify.audiobook_creator.logger.info") as mock_logger,
-            ):
-                result = creator._create_temp_m4b_for_chunk(chunk_files, 0)
-
-                assert result == chunk_temp_path
-                mock_combine.assert_called_once_with(
-                    chunk_files,
-                    chunk_temp_path,
-                    output_format="mp4",
-                    description="Combining Chunk 1",
-                )
-                mock_logger.assert_called()
-
-    @patch("audify.audiobook_creator.BaseSynthesizer")
-    def test_create_metadata_for_chunk(self, mock_base_synth):
-        """Test _create_metadata_for_chunk creates metadata file."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            creator = DirectoryAudiobookCreator(
-                directory_path=tmpdir, output_dir=tmpdir
-            )
-            creator.chapter_titles = ["Chapter 1", "Chapter 2"]
-
-            chunk_files = [
-                creator.episodes_path / "episode_001.mp3",
-                creator.episodes_path / "episode_002.mp3",
-            ]
-
-            with (
-                patch(
-                    "audify.audiobook_creator.write_metadata_header"
-                ) as mock_write_header,
-                patch(
-                    "audify.audiobook_creator.AudioProcessor.get_duration"
-                ) as mock_get_duration,
-                patch(
-                    "audify.audiobook_creator.append_chapter_metadata"
-                ) as mock_append,
-                patch("audify.audiobook_creator.logger.info") as mock_logger,
-                patch("audify.audiobook_creator.logger.warning") as mock_warning,
-            ):
-                mock_get_duration.side_effect = [100.0, 200.0]  # durations in seconds
-                mock_append.side_effect = [
-                    100000,
-                    300000,
-                ]  # new start times after each chapter
-
-                result = creator._create_metadata_for_chunk(chunk_files, 0)
-
-                # Verify metadata file path
-                expected_path = creator.audiobook_path / "chapters_part1.txt"
-                assert result == expected_path
-
-                # Verify header written
-                mock_write_header.assert_called_once_with(expected_path)
-
-                # Verify durations fetched
-                assert mock_get_duration.call_count == 2
-                mock_get_duration.assert_any_call(str(chunk_files[0]))
-                mock_get_duration.assert_any_call(str(chunk_files[1]))
-
-                # Verify metadata appended
-                assert mock_append.call_count == 2
-                mock_append.assert_any_call(expected_path, "Chapter 1", 0, 100.0)
-                mock_append.assert_any_call(expected_path, "Chapter 2", 100000, 200.0)
-
-                mock_logger.assert_called()
-                mock_warning.assert_not_called()
-
-    @patch("audify.audiobook_creator.BaseSynthesizer")
-    def test_create_metadata_for_chunk_second_chunk_starts_at_zero(
-        self, mock_base_synth
-    ):
-        """Each chunk's metadata file must be self-contained: timestamps must
-        restart at 0 so the resulting per-part M4B has an accurate table of
-        contents instead of one continuing the full-book timeline.
-        """
-        with tempfile.TemporaryDirectory() as tmpdir:
-            creator = DirectoryAudiobookCreator(
-                directory_path=tmpdir, output_dir=tmpdir
-            )
-            creator.chapter_titles = [
-                "Chapter 1",
-                "Chapter 2",
-                "Chapter 3",
-                "Chapter 4",
-            ]
-
-            # Chunk 2 covers episodes 3 and 4 (indices 2, 3 in chapter_titles).
-            chunk_files = [
-                creator.episodes_path / "episode_003.mp3",
-                creator.episodes_path / "episode_004.mp3",
-            ]
-
-            with (
-                patch(
-                    "audify.audiobook_creator.write_metadata_header"
-                ) as mock_write_header,
-                patch(
-                    "audify.audiobook_creator.AudioProcessor.get_duration"
-                ) as mock_get_duration,
-                patch(
-                    "audify.audiobook_creator.append_chapter_metadata"
-                ) as mock_append,
-            ):
-                mock_get_duration.side_effect = [50.0, 75.0]
-                mock_append.side_effect = [50000, 125000]
-
-                result = creator._create_metadata_for_chunk(chunk_files, 1)
-
-                # Metadata file is part-2 specific.
-                expected_path = creator.audiobook_path / "chapters_part2.txt"
-                assert result == expected_path
-                mock_write_header.assert_called_once_with(expected_path)
-
-                # Each per-part TOC must restart from 0, NOT pick up where the
-                # previous part left off. This is the bug we're guarding
-                # against: chunks must not share a global timeline.
-                first_call_args = mock_append.call_args_list[0].args
-                assert first_call_args[0] == expected_path
-                assert first_call_args[1] == "Chapter 3"
-                assert first_call_args[2] == 0  # start_ms must be 0
-
-                # Titles come from chapter_titles by episode index, so chunk 2
-                # uses entries for episodes 3 and 4.
-                mock_append.assert_any_call(expected_path, "Chapter 3", 0, 50.0)
-                mock_append.assert_any_call(expected_path, "Chapter 4", 50000, 75.0)
-
-
-class TestDirectoryAudiobookCreatorCreateSingleM4b:
-    """Test _create_single_m4b method."""
-
-    @patch("audify.audiobook_creator.BaseSynthesizer")
-    @patch("audify.audiobook_creator.AudioSegment")
-    @patch("audify.audiobook_creator.track")
-    def test_create_single_m4b_empty_audio(
-        self, mock_tqdm, mock_audio_segment, mock_base_synth
-    ):
-        """Test _create_single_m4b with empty combined audio."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            creator = DirectoryAudiobookCreator(
-                directory_path=tmpdir, output_dir=tmpdir
-            )
-            creator.temp_m4b_path = creator.audiobook_path / "temp.m4b"
-            creator.chapter_titles = []
-
-            mock_tqdm.side_effect = lambda x, **kwargs: x
-
-            # Mock empty audio
-            mock_combined = Mock()
-            mock_combined.__len__ = Mock(return_value=0)
-            mock_combined.__add__ = Mock(return_value=mock_combined)
-            mock_combined.__iadd__ = Mock(return_value=mock_combined)
-            mock_audio_segment.empty.return_value = mock_combined
-
-            from pydub.exceptions import CouldntDecodeError
-
-            mock_audio_segment.from_mp3.side_effect = CouldntDecodeError("Error")
-
-            episode_files = [Path(tmpdir) / "episode_001.mp3"]
-
-            result = creator._create_single_m4b(episode_files)
-
-            # Should return early with empty audio
-            assert result is None
-
-    @patch("audify.audiobook_creator.BaseSynthesizer")
-    @patch("subprocess.run")
-    @patch("audify.audiobook_creator.AudioSegment")
-    @patch("audify.audiobook_creator.track")
-    def test_create_single_m4b_existing_temp_file(
-        self, mock_tqdm, mock_audio_segment, mock_subprocess, mock_base_synth
-    ):
-        """Test _create_single_m4b when temp file already exists."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            creator = DirectoryAudiobookCreator(
-                directory_path=tmpdir, output_dir=tmpdir
-            )
-
-            # Create temp M4B file that already exists
-            creator.temp_m4b_path = creator.audiobook_path / "temp.m4b"
-            creator.temp_m4b_path.touch()
-            creator.final_m4b_path = creator.audiobook_path / "final.m4b"
-            creator._initialize_metadata_file()
-            creator.chapter_titles = []
-
-            mock_tqdm.side_effect = lambda x, **kwargs: x
-
-            mock_result = Mock()
-            mock_result.stdout = ""
-            mock_result.stderr = ""
-            mock_subprocess.return_value = mock_result
-
-            episode_files = [Path(tmpdir) / "episode_001.mp3"]
-
-            creator._create_single_m4b(episode_files)
-
-            # Should skip audio combination and go straight to FFmpeg
-            mock_audio_segment.from_mp3.assert_not_called()
-            mock_subprocess.assert_called_once()
-
-    @patch("audify.audiobook_creator.BaseSynthesizer")
-    @patch("subprocess.run")
-    @patch("audify.audiobook_creator.AudioSegment")
-    @patch("audify.audiobook_creator.track")
-    def test_create_single_m4b_ffmpeg_not_found(
-        self, mock_tqdm, mock_audio_segment, mock_subprocess, mock_base_synth
-    ):
-        """Test _create_single_m4b when FFmpeg is not found."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            creator = DirectoryAudiobookCreator(
-                directory_path=tmpdir, output_dir=tmpdir
-            )
-            creator.temp_m4b_path = creator.audiobook_path / "temp.m4b"
-            creator.final_m4b_path = creator.audiobook_path / "final.m4b"
-            creator._initialize_metadata_file()
-            creator.chapter_titles = ["Chapter 1"]
-
-            mock_tqdm.side_effect = lambda x, **kwargs: x
-
-            mock_combined = Mock()
-            mock_combined.__len__ = Mock(return_value=5000)
-            mock_combined.__add__ = Mock(return_value=mock_combined)
-            mock_combined.__iadd__ = Mock(return_value=mock_combined)
-            mock_combined.export = Mock()
-            mock_audio_segment.empty.return_value = mock_combined
-            mock_ep_audio = Mock(__len__=Mock(return_value=2500))
-            mock_audio_segment.from_mp3.return_value = mock_ep_audio
-
-            # Mock FFmpeg not found
-            mock_subprocess.side_effect = FileNotFoundError("ffmpeg not found")
-
-            episode_files = [Path(tmpdir) / "episode_001.mp3"]
-
-            with pytest.raises(FileNotFoundError):
-                creator._create_single_m4b(episode_files)
-
-
 class TestDirectoryAudiobookCreatorSynthesizeFull:
     """Test full synthesize method scenarios."""
 
@@ -1134,3 +589,59 @@ class TestDirectoryAudiobookCreatorSynthesizeTitleAudioExtended:
             result = creator._synthesize_title_audio("Test Title", 1)
 
             assert result is None
+
+
+class TestDirectoryAudiobookCreatorCreateM4b:
+    """What a directory run leaves on disk once every file is narrated."""
+
+    @patch("audify.audiobook_creator.BaseSynthesizer")
+    def test_no_episodes_means_no_m4b(self, mock_base_synth, tmp_path):
+        creator = DirectoryAudiobookCreator(
+            directory_path=tmp_path, output_dir=tmp_path / "out"
+        )
+
+        assert creator.create_m4b() is None
+        assert not list(creator.audiobook_path.glob("*.m4b"))
+
+    @needs_ffmpeg
+    @patch("audify.audiobook_creator.BaseSynthesizer")
+    def test_one_m4b_whose_chapters_are_the_files(self, mock_base_synth, tmp_path):
+        creator = DirectoryAudiobookCreator(
+            directory_path=tmp_path, output_dir=tmp_path / "out"
+        )
+        creator.chapter_titles = ["First file", "Second file"]
+        silent_mp3(creator.episodes_path / "episode_001.mp3", 2)
+        silent_mp3(creator.episodes_path / "episode_002.mp3", 2)
+
+        creator.create_m4b()
+
+        m4b = creator.audiobook_path / f"{creator.file_name}.m4b"
+        assert creator.m4b_outputs == [m4b]
+        assert [mark.title for mark in read_chapters(m4b)] == [
+            "First file",
+            "Second file",
+        ]
+        # A directory of files carries no book metadata to tag the M4B with.
+        assert "title" not in m4b_tags(m4b)
+
+    @needs_ffmpeg
+    @patch("audify.audiobook_creator.BaseSynthesizer")
+    def test_a_long_directory_becomes_ordered_parts(
+        self, mock_base_synth, tmp_path, monkeypatch
+    ):
+        monkeypatch.setattr("audify.audiobook_creator.MAX_PART_HOURS", 5 / 3600)
+        creator = DirectoryAudiobookCreator(
+            directory_path=tmp_path, output_dir=tmp_path / "out"
+        )
+        creator.chapter_titles = ["One", "Two", "Three"]
+        for number in (1, 2, 3):
+            silent_mp3(creator.episodes_path / f"episode_{number:03d}.mp3", 2)
+
+        creator.create_m4b()
+
+        parts = sorted(creator.audiobook_path.glob("*_part*.m4b"))
+        assert len(parts) == 2
+        assert creator.m4b_outputs == parts
+        assert [mark.title for mark in read_chapters(parts[1])] == ["Three"]
+        # No book metadata to tag with, but a player still gets the order.
+        assert [m4b_tags(part)["track"] for part in parts] == ["1/2", "2/2"]

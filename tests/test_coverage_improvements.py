@@ -306,28 +306,6 @@ class TestAudiobookCreatorCoverage:
         creator._resolve_task_prompt()
         assert creator._requires_llm is True
 
-    @patch("audify.audiobook_creator.AudiobookCreator.__init__", return_value=None)
-    def test_create_single_m4b_temp_exists(self, mock_init):
-        """When temp M4B already exists, skip combination."""
-        from audify.audiobook_creator import AudiobookCreator
-
-        creator = AudiobookCreator.__new__(AudiobookCreator)
-        creator.chapter_titles = []
-        creator.metadata_path = Path("/fake/chapters.txt")
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            tmp_m4b = Path(tmpdir) / "test.tmp.m4b"
-            tmp_m4b.touch()
-            final_m4b = Path(tmpdir) / "test.m4b"
-            creator.temp_m4b_path = tmp_m4b
-            creator.final_m4b_path = final_m4b
-
-            with (
-                patch("audify.audiobook_creator.assemble_m4b"),
-                patch.object(creator, "_initialize_metadata_file"),
-            ):
-                creator._create_single_m4b([])
-
 
 # ---------------------------------------------------------------------------
 # text_to_speech.py – VoiceSamplesSynthesizer error paths

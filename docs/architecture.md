@@ -87,6 +87,13 @@ Convert text to speech via TTS providers:
 - `audio.py` -- Combines audio, format conversion
 - `m4b_builder.py` -- FFmpeg metadata, chapter markers, M4B assembly
 
+### Part assembly (`audify/library/assembly.py`)
+
+Turns the ordered audio of a run into the finished files: one M4B while the
+book fits inside the duration limit, otherwise ordered Parts, each carrying
+the book's tags and its track number. Returns the Parts, the book's one
+continuous chapter list and what failed; publishing is the caller's step.
+
 ## External Services
 
 Configured via `docker-compose.yml`:

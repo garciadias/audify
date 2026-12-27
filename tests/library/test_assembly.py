@@ -1,0 +1,231 @@
+"""Tests for assembling ordered audio into one M4B, or into ordered Parts."""
+
+import subprocess
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+from audify.library.adopt import read_chapters
+from audify.library.assembly import (
+    AssemblyRequest,
+    Track,
+    _plan_parts,
+    assemble_audio,
+    chapter_marks,
+)
+from audify.utils.audio import AudioProcessor
+from tests.fixtures.audio import aac_track, m4b_tags, silent_mp3
+from tests.fixtures.capabilities import needs_ffmpeg
+
+
+def _book_tags(track=None, total_tracks=None) -> dict:
+    """A book's global tags, the way BookMetadata.m4b_tags gives them."""
+    tags = {"title": "A Book", "album": "A Book", "artist": "An Author"}
+    if track is not None:
+        tags["track"] = f"{track}/{total_tracks}" if total_tracks else str(track)
+    return tags
+
+
+def _tracks(tmp_path, *titled_durations) -> list:
+    """One MP3 per (title, seconds) pair, in playback order."""
+    audio = tmp_path / "audio"
+    audio.mkdir(parents=True, exist_ok=True)
+    return [
+        Track(silent_mp3(audio / f"track_{index:03d}.mp3", seconds), title)
+        for index, (title, seconds) in enumerate(titled_durations, start=1)
+    ]
+
+
+@needs_ffmpeg
+def test_a_short_book_is_one_m4b_with_its_chapters_and_tags(tmp_path):
+    work = tmp_path / "work"
+    work.mkdir()
+    request = AssemblyRequest(
+        tracks=_tracks(tmp_path, ("Opening", 2), ("Ending", 2)),
+        work_dir=work,
+        name="a_book",
+        tags=_book_tags,
+    )
+
+    assembled = assemble_audio(request)
+
+    m4b = work / "a_book.m4b"
+    assert assembled.parts == (m4b,)
+    assert assembled.written == (m4b,)
+    assert assembled.failures == ()
+    assert [mark.title for mark in read_chapters(m4b)] == ["Opening", "Ending"]
+    tags = m4b_tags(m4b)
+    assert tags["title"] == "A Book"
+    assert "track" not in tags
+    assert (work / "chapters.txt").exists()
+    assert not (work / "a_book.tmp.m4b").exists()
+
+
+@needs_ffmpeg
+def test_audio_that_is_not_a_book_still_states_its_order(tmp_path):
+    """No title and no author, but a Part says which Part it is."""
+    work = tmp_path / "work"
+    work.mkdir()
+    request = AssemblyRequest(
+        tracks=_tracks(tmp_path, ("One", 2), ("Two", 2), ("Three", 2)),
+        work_dir=work,
+        name="samples",
+        max_part_hours=5 / 3600,
+    )
+
+    assembled = assemble_audio(request)
+
+    assert [m4b_tags(part)["track"] for part in assembled.parts] == ["1/2", "2/2"]
+    assert all("title" not in m4b_tags(part) for part in assembled.parts)
+
+
+@needs_ffmpeg
+def test_a_long_book_becomes_ordered_parts(tmp_path):
+    work = tmp_path / "work"
+    work.mkdir()
+    request = AssemblyRequest(
+        tracks=_tracks(tmp_path, ("One", 2), ("Two", 2), ("Three", 2)),
+        work_dir=work,
+        name="a_book",
+        tags=_book_tags,
+        # Five seconds of Part: the first two tracks fit, the third does not.
+        max_part_hours=5 / 3600,
+    )
+
+    assembled = assemble_audio(request)
+
+    assert assembled.parts == (work / "a_book_part1.m4b", work / "a_book_part2.m4b")
+    assert assembled.written == assembled.parts
+    assert not (work / "a_book.m4b").exists()
+    assert [m4b_tags(part)["track"] for part in assembled.parts] == ["1/2", "2/2"]
+    assert all(m4b_tags(part)["title"] == "A Book" for part in assembled.parts)
+    # Each Part's own marks start at the Part; the book's list does not.
+    assert [m.title for m in read_chapters(assembled.parts[0])] == ["One", "Two"]
+    assert [m.title for m in read_chapters(assembled.parts[1])] == ["Three"]
+    assert read_chapters(assembled.parts[1])[0].start == 0.0
+    assert [m.title for m in assembled.chapters] == ["One", "Two", "Three"]
+    assert assembled.chapters[2].start == pytest.approx(
+        assembled.chapters[1].end
+    )
+    assert not list(work.glob("chapters_part*.txt"))
+    assert not list(work.glob("*.tmp.m4b"))
+
+
+@needs_ffmpeg
+def test_a_book_missing_a_part_has_no_parts_to_publish(tmp_path):
+    """One Part FFmpeg refused leaves an incomplete book, not half a book."""
+    work = tmp_path / "work"
+    work.mkdir()
+    request = AssemblyRequest(
+        tracks=_tracks(tmp_path, ("One", 2), ("Two", 2), ("Three", 2)),
+        work_dir=work,
+        name="a_book",
+        tags=_book_tags,
+        max_part_hours=5 / 3600,
+    )
+
+    def refuse_the_second(temp, metadata, final, cover=None):
+        if final.name.endswith("part2.m4b"):
+            raise subprocess.CalledProcessError(1, "ffmpeg")
+        final.write_bytes(b"an m4b")
+
+    with patch("audify.library.assembly.assemble_m4b", refuse_the_second):
+        assembled = assemble_audio(request)
+
+    assert assembled.parts == ()
+    assert assembled.written == (work / "a_book_part1.m4b",)
+    assert len(assembled.failures) == 1
+    assert "Part 2" in assembled.failures[0]
+
+
+@needs_ffmpeg
+def test_an_existing_temporary_file_is_not_encoded_again(tmp_path):
+    """Hours of audio are not re-encoded when a run resumes."""
+    work = tmp_path / "work"
+    work.mkdir()
+    aac_track(work / "a_book.tmp.m4b", seconds=1)
+    request = AssemblyRequest(
+        tracks=_tracks(tmp_path, ("Opening", 2), ("Ending", 2)),
+        work_dir=work,
+        name="a_book",
+        tags=_book_tags,
+    )
+
+    assembled = assemble_audio(request)
+
+    m4b = assembled.parts[0]
+    assert AudioProcessor.get_duration(str(m4b)) == pytest.approx(1, abs=0.3)
+    assert [mark.title for mark in read_chapters(m4b)] == ["Opening", "Ending"]
+
+
+@needs_ffmpeg
+def test_a_book_with_no_usable_audio_publishes_nothing(tmp_path):
+    """An M4B left by an earlier run is not this run's output."""
+    work = tmp_path / "work"
+    work.mkdir()
+    stale = work / "a_book.m4b"
+    stale.write_bytes(b"an m4b from an earlier run")
+    audio = tmp_path / "audio"
+    audio.mkdir()
+    broken = audio / "track_001.mp3"
+    broken.write_bytes(b"not audio at all")
+
+    assembled = assemble_audio(
+        AssemblyRequest(
+            tracks=[Track(broken, "Opening")], work_dir=work, name="a_book"
+        )
+    )
+
+    assert assembled.parts == ()
+    assert assembled.written == ()
+    assert assembled.failures != ()
+    assert stale.read_bytes() == b"an m4b from an earlier run"
+
+
+@needs_ffmpeg
+def test_a_whole_book_that_ffmpeg_refuses_raises(tmp_path):
+    """One file, one failure: the run stops rather than publishing nothing."""
+    work = tmp_path / "work"
+    work.mkdir()
+    request = AssemblyRequest(
+        tracks=_tracks(tmp_path, ("Opening", 1)), work_dir=work, name="a_book"
+    )
+
+    with patch(
+        "audify.library.assembly.assemble_m4b",
+        side_effect=subprocess.CalledProcessError(1, "ffmpeg"),
+    ):
+        with pytest.raises(subprocess.CalledProcessError):
+            assemble_audio(request)
+
+
+def test_a_request_without_audio_is_refused(tmp_path):
+    with pytest.raises(ValueError, match="at least one track"):
+        assemble_audio(
+            AssemblyRequest(tracks=[], work_dir=tmp_path, name="a_book")
+        )
+    with pytest.raises(ValueError, match="No audio to assemble"):
+        assemble_audio(
+            AssemblyRequest(
+                tracks=[Track(Path(tmp_path) / "gone.mp3", "Gone")],
+                work_dir=tmp_path,
+                name="a_book",
+            )
+        )
+
+
+def test_a_track_is_never_split_across_parts():
+    """Planning is arithmetic over durations: one track, one Part at least."""
+    assert _plan_parts([], 1.0) == []
+    # A book exactly at the limit is not cut.
+    assert _plan_parts([1800.0, 1800.0], 1.0) == [[0, 1]]
+    assert _plan_parts([1800.0, 1801.0], 1.0) == [[0], [1]]
+    # A single track longer than the limit still gets a Part of its own.
+    assert _plan_parts([7200.0, 60.0], 1.0) == [[0], [1]]
+
+
+def test_a_track_with_no_readable_duration_gets_no_chapter(tmp_path):
+    silent = Track(tmp_path / "quiet.mp3", "Quiet")
+    with patch.object(AudioProcessor, "get_duration", return_value=0.0):
+        assert chapter_marks([silent]) == ()

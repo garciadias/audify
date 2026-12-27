@@ -11,6 +11,7 @@ import requests
 from pydub import AudioSegment
 from rich.progress import track
 
+from audify.library.assembly import AssemblyRequest, Track, assemble_audio
 from audify.library.metadata import (
     BookMetadata,
     book_metadata_from_epub,
@@ -529,9 +530,6 @@ class BaseSynthesizer:
 class EpubSynthesizer(BaseSynthesizer):
     """Synthesizer for EPUB files, creating an M4B audiobook."""
 
-    # Number of M4B parts in the current run; None until a long book is split.
-    _chunk_count: Optional[int] = None
-
     def __init__(
         self,
         path: str | Path,
@@ -571,6 +569,8 @@ class EpubSynthesizer(BaseSynthesizer):
 
         self.file_name = get_file_name_title(self.title)
         self._setup_paths(self.file_name)
+        # What each numbered chapter MP3 narrates, filled while processing.
+        self.chapter_titles: dict[int, str] = {}
         self._initialize_metadata_file()
         self.confirm = confirm
 
@@ -698,169 +698,38 @@ class EpubSynthesizer(BaseSynthesizer):
 
         return self._convert_to_mp3(chapter_wav_path)
 
-    def _calculate_total_duration(self, mp3_files: List[Path]) -> float:
-        """Calculate total duration of MP3 files in seconds."""
-        total_duration = 0.0
-        for mp3_file in mp3_files:
-            duration = AudioProcessor.get_duration(str(mp3_file))
-            total_duration += duration
-        return total_duration
-
-    def _split_chapters_by_duration(
-        self, chapter_mp3_files: List[Path], max_hours: float = MAX_PART_HOURS
-    ) -> List[List[Path]]:
-        """Split chapter MP3 files into chunks with maximum duration in hours."""
-        return AudioProcessor.split_audio_by_duration(chapter_mp3_files, max_hours)
-
-    def _create_temp_m4b_for_chunk(
-        self, chunk_files: List[Path], chunk_index: int
-    ) -> Path:
-        """Create a temporary M4B file for a specific chunk of chapters."""
-        chunk_temp_path = (
-            self.audiobook_path / f"{self.file_name}_part{chunk_index + 1}.tmp.m4b"
-        )
-
-        if chunk_temp_path.exists():
-            logger.info(
-                f"Temporary M4B for chunk {chunk_index + 1} already exists: "
-                f"{chunk_temp_path}"
-            )
-            return chunk_temp_path
-
-        logger.info(
-            f"Combining {len(chunk_files)} chapter MP3s for chunk {chunk_index + 1}..."
-        )
-        AudioProcessor.combine_audio_files(
-            chunk_files,
-            chunk_temp_path,
-            output_format="mp4",
-            description=f"Combining Chunk {chunk_index + 1}",
-        )
-        return chunk_temp_path
-
-    def _create_metadata_for_chunk(
-        self, chunk_files: List[Path], chunk_index: int
-    ) -> Path:
-        """Create a metadata file for a specific chunk."""
-        chunk_metadata_path = (
-            self.audiobook_path / f"chapters_part{chunk_index + 1}.txt"
-        )
-        logger.info(
-            f"Creating metadata file for chunk {chunk_index + 1}: {chunk_metadata_path}"
-        )
-        write_metadata_header(
-            chunk_metadata_path,
-            self._book_tags(track=chunk_index + 1, total_tracks=self._chunk_count),
-        )
-        current_start_ms = 0
-        for mp3_file in chunk_files:
+    def _chapter_tracks(self) -> List[Track]:
+        """The narrated chapters in order, each with the title it narrates."""
+        tracks: List[Track] = []
+        for mp3_file in sorted(self.audiobook_path.glob("chapter_*.mp3")):
             try:
-                chapter_num = int(mp3_file.stem.split("_")[1])
-                duration = AudioProcessor.get_duration(str(mp3_file))
-                if duration > 0:
-                    current_start_ms = append_chapter_metadata(
-                        chunk_metadata_path,
-                        f"Chapter {chapter_num}",
-                        current_start_ms,
-                        duration,
-                    )
-            except Exception as e:
-                logger.warning(f"Could not process metadata for {mp3_file}: {e}")
-        return chunk_metadata_path
+                number = int(mp3_file.stem.split("_")[1])
+            except (IndexError, ValueError):
+                logger.warning(f"Skipping {mp3_file.name}: no chapter number in it")
+                continue
+            title = self.chapter_titles.get(number) or f"Chapter {number}"
+            tracks.append(Track(mp3_file, title))
+        return tracks
 
     def create_m4b(self) -> None:
-        """Combines chapter MP3s and metadata into M4B file(s),
-        splitting if necessary."""
+        """Assembles the narrated chapters into the finished audio."""
         logger.info("Starting M4B creation process...")
-        chapter_mp3_files = sorted(self.audiobook_path.glob("chapter_*.mp3"))
 
-        if not chapter_mp3_files:
+        tracks = self._chapter_tracks()
+        if not tracks:
             logger.error("No chapter MP3 files found to create M4B.")
             return
 
-        # Calculate total duration and check if we need to split
-        total_duration_hours = self._calculate_total_duration(chapter_mp3_files) / 3600
-        logger.info(f"Total audiobook duration: {total_duration_hours:.2f} hours")
-
-        # M4B/MP4 with AAC at 64 kbps can technically hold well over a hundred
-        # hours, but ~15h is the practical ceiling across common audiobook
-        # players. Only split when above 14h to leave a small safety margin.
-        if total_duration_hours <= MAX_PART_HOURS:
-            logger.info("Creating single M4B file (duration <= 14 hours)")
-            self._create_single_m4b(chapter_mp3_files)
-        else:
-            logger.info(
-                f"Duration ({total_duration_hours:.2f}h) exceeds 14 hours, "
-                f"splitting into multiple M4B files for player compatibility"
+        assemble_audio(
+            AssemblyRequest(
+                tracks=tracks,
+                work_dir=self.audiobook_path,
+                name=self.file_name,
+                tags=self._book_tags,
+                cover=self.cover_image_path,
+                max_part_hours=MAX_PART_HOURS,
             )
-            self._create_multiple_m4bs(chapter_mp3_files)
-
-    def _create_single_m4b(self, chapter_mp3_files: List[Path]) -> None:
-        """Create a single M4B file from all chapters."""
-        if not self.temp_m4b_path.exists():
-            logger.info(f"Combining {len(chapter_mp3_files)} chapter MP3s...")
-            AudioProcessor.combine_audio_files(
-                chapter_mp3_files,
-                self.temp_m4b_path,
-                output_format="mp4",
-                description="Combining Chapters",
-            )
-        else:
-            logger.info(
-                f"Temporary M4B already exists: {self.temp_m4b_path}. Skipping."
-            )
-
-        logger.info("Adding metadata and cover image using FFmpeg...")
-        assemble_m4b(
-            self.temp_m4b_path,
-            self.list_of_contents_path,
-            self.final_m4b_path,
-            getattr(self, "cover_image_path", None),
         )
-
-    def _create_multiple_m4bs(self, chapter_mp3_files: List[Path]) -> None:
-        """Create multiple M4B files by splitting chapters into chunks."""
-        chunks = self._split_chapters_by_duration(
-            chapter_mp3_files, max_hours=MAX_PART_HOURS
-        )
-        logger.info(f"Split into {len(chunks)} chunks")
-        self._chunk_count = len(chunks)
-
-        for chunk_index, chunk_files in enumerate(chunks):
-            chunk_duration = self._calculate_total_duration(chunk_files) / 3600
-            logger.info(
-                f"Processing chunk {chunk_index + 1}/{len(chunks)} "
-                f"({len(chunk_files)} chapters, {chunk_duration:.2f}h)"
-            )
-
-            chunk_temp_path = self._create_temp_m4b_for_chunk(chunk_files, chunk_index)
-            if not chunk_temp_path.exists():
-                logger.error(
-                    f"Failed to create temporary M4B for chunk {chunk_index + 1}"
-                )
-                continue
-
-            chunk_metadata_path = self._create_metadata_for_chunk(
-                chunk_files, chunk_index
-            )
-            chunk_final_path = (
-                self.audiobook_path / f"{self.file_name}_part{chunk_index + 1}.m4b"
-            )
-            logger.info(
-                f"Creating final M4B for chunk {chunk_index + 1}: {chunk_final_path}"
-            )
-            try:
-                assemble_m4b(
-                    chunk_temp_path,
-                    chunk_metadata_path,
-                    chunk_final_path,
-                    getattr(self, "cover_image_path", None),
-                )
-                chunk_metadata_path.unlink(missing_ok=True)
-            except Exception as e:
-                logger.error(f"M4B creation failed for chunk {chunk_index + 1}: {e}")
-
-        logger.info(f"Created {len(chunks)} M4B files for long audiobook")
 
     def _log_chapter_metadata(
         self, title: str, start_time_ms: int, duration_s: float
@@ -881,6 +750,7 @@ class EpubSynthesizer(BaseSynthesizer):
             else f"Chapter {chapter_index}"
         )
 
+        self.chapter_titles[chapter_index] = title
         chapter_mp3_path = self.audiobook_path / f"chapter_{chapter_index:03d}.mp3"
         duration_s = 0.0
 
