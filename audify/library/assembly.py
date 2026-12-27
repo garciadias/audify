@@ -119,6 +119,31 @@ class AssembledAudio:
     failures: tuple[str, ...] = ()
 
 
+def episode_tracks(
+    episodes_path: Optional[Path], chapter_titles: Sequence[str]
+) -> list[Track]:
+    """The Episodes on disk in order, each with the chapter it narrates.
+
+    The number in the file name says which chapter an Episode narrates, so a
+    run whose Episode 2 failed still names chapter three correctly; the
+    position among the files on disk would name it after chapter two.
+    """
+    if episodes_path is None:
+        return []
+    tracks: list[Track] = []
+    for mp3_file in sorted(Path(episodes_path).glob("episode_*.mp3")):
+        try:
+            number = int(mp3_file.stem.split("_")[1])
+        except (IndexError, ValueError):
+            logger.warning(f"Skipping {mp3_file.name}: no Episode number in it")
+            continue
+        title = (
+            chapter_titles[number - 1] if 0 < number <= len(chapter_titles) else None
+        ) or f"Episode {number}"
+        tracks.append(Track(mp3_file, title))
+    return tracks
+
+
 def chapter_marks(
     tracks: Sequence[Track], durations: Optional[Sequence[float]] = None
 ) -> tuple[ChapterMark, ...]:
