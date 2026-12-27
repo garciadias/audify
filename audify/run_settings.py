@@ -13,9 +13,10 @@ The value says what the run is *for*, not only which values it was given:
   from other chapters may be replaced) or it does not (:class:`NoDelivery`,
   which carries the reason, so a log line can say why nothing was published).
   There is no nullable library root to forget to pass.
-- :meth:`RunSettings.enrichment_allowed` and
-  :meth:`RunSettings.selection_label` answer the two questions the creator and
-  the Library modules ask about a run, so they do not have to re-derive them.
+- :attr:`RunSettings.publishes` and :meth:`RunSettings.selection_label` answer
+  the two questions the creator and the Library modules ask about a run, so
+  they do not have to re-derive them. Metadata enrichment, for instance, is
+  worth its catalogue calls exactly when the run publishes.
 
 Where the rules live. Invariants that hold for every run are checked in
 :meth:`RunSettings.__post_init__`: the mode is one of the three the graph
@@ -152,16 +153,6 @@ class RunSettings:
     def publishes(self) -> bool:
         """Whether this run ends by publishing a Library item."""
         return isinstance(self.delivery, PublishTo)
-
-    def enrichment_allowed(self) -> bool:
-        """Whether Metadata enrichment may spend catalogue and LLM calls.
-
-        A run that publishes needs complete Book metadata, so it pays for it.
-        A run that publishes nothing writes no ``metadata.json``, so it does
-        not. The operator switch that disables catalogue lookup for the whole
-        machine is a separate question, answered where the lookup is made.
-        """
-        return self.publishes
 
     def selection_label(self) -> Optional[str]:
         """The chapters this run asked for, canonically; None for the book."""

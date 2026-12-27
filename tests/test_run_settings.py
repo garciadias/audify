@@ -213,16 +213,17 @@ class TestDelivery:
             library_root=(tmp_path / "asked").resolve(), replace_item=False
         )
 
-    def test_enrichment_is_allowed_exactly_when_the_run_publishes(
+    def test_a_run_with_no_root_publishes_nothing(
         self, tmp_path: Path, book: Path
     ) -> None:
+        """What the Library modules ask: does this run publish at all?"""
         publishing = RunSettings.for_book(
             book, work_dir=tmp_path / "work", library_root=tmp_path / "library"
         )
         local = RunSettings.for_book(book, work_dir=tmp_path / "work")
 
-        assert publishing.enrichment_allowed() is True
-        assert local.enrichment_allowed() is False
+        assert publishing.publishes is True
+        assert local.publishes is False
 
 
 class TestScope:
