@@ -155,6 +155,30 @@ def test_an_existing_temporary_file_is_not_encoded_again(tmp_path):
 
 
 @needs_ffmpeg
+def test_a_book_with_no_usable_audio_publishes_nothing(tmp_path):
+    """An M4B left by an earlier run is not this run's output."""
+    work = tmp_path / "work"
+    work.mkdir()
+    stale = work / "a_book.m4b"
+    stale.write_bytes(b"an m4b from an earlier run")
+    audio = tmp_path / "audio"
+    audio.mkdir()
+    broken = audio / "track_001.mp3"
+    broken.write_bytes(b"not audio at all")
+
+    assembled = assemble_audio(
+        AssemblyRequest(
+            tracks=[Track(broken, "Opening")], work_dir=work, name="a_book"
+        )
+    )
+
+    assert assembled.parts == ()
+    assert assembled.written == ()
+    assert assembled.failures != ()
+    assert stale.read_bytes() == b"an m4b from an earlier run"
+
+
+@needs_ffmpeg
 def test_a_whole_book_that_ffmpeg_refuses_raises(tmp_path):
     """One file, one failure: the run stops rather than publishing nothing."""
     work = tmp_path / "work"

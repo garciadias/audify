@@ -279,10 +279,10 @@ def _assemble_whole_book(
         _combine(tracks, temp, request.bitrate, "Combining Episodes")
     except ValueError as e:
         logger.error(f"Cannot create the M4B: {e}")
-        # Today's behaviour: an M4B left by an earlier run still counts.
-        found = (final,) if final.exists() else ()
+        # An M4B left by an earlier run is not this run's output, so it is
+        # not offered for publishing: it can be older than the Episodes.
         return AssembledAudio(
-            parts=found, chapters=chapters, written=found, failures=(str(e),)
+            parts=(), chapters=chapters, written=(), failures=(str(e),)
         )
 
     logger.info("Adding metadata and cover image using FFmpeg...")
