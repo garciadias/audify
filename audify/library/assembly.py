@@ -50,7 +50,7 @@ class PartTags(Protocol):
     """The book's global M4B tags, given a Part's place in the book.
 
     ``BookMetadata.m4b_tags`` is the adapter for a book; audio that is not a
-    book (a directory of files, voice samples) uses :func:`no_tags`.
+    book (a directory of files, voice samples) uses :func:`order_tags`.
     """
 
     def __call__(
@@ -58,11 +58,17 @@ class PartTags(Protocol):
     ) -> Mapping[str, str]: ...
 
 
-def no_tags(
+def order_tags(
     track: Optional[int] = None, total_tracks: Optional[int] = None
 ) -> Mapping[str, str]:
-    """No global tags at all, for audio that is not a book."""
-    return {}
+    """Only a Part's place in the sequence, for audio with no metadata.
+
+    A file with no title and no author still has to be played in order, so a
+    Part states its track number even when nothing else is known about it.
+    """
+    if track is None:
+        return {}
+    return {"track": f"{track}/{total_tracks}" if total_tracks else str(track)}
 
 
 @dataclass(frozen=True)
@@ -91,7 +97,7 @@ class AssemblyRequest:
     tracks: Sequence[Track]
     work_dir: Path
     name: str
-    tags: PartTags = field(default=no_tags)
+    tags: PartTags = field(default=order_tags)
     cover: Optional[Path] = None
     max_part_hours: float = MAX_PART_HOURS
     bitrate: str = WHOLE_BOOK_BITRATE

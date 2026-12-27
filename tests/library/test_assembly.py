@@ -63,16 +63,21 @@ def test_a_short_book_is_one_m4b_with_its_chapters_and_tags(tmp_path):
 
 
 @needs_ffmpeg
-def test_audio_that_is_not_a_book_carries_no_tags(tmp_path):
+def test_audio_that_is_not_a_book_still_states_its_order(tmp_path):
+    """No title and no author, but a Part says which Part it is."""
     work = tmp_path / "work"
     work.mkdir()
     request = AssemblyRequest(
-        tracks=_tracks(tmp_path, ("One", 1)), work_dir=work, name="samples"
+        tracks=_tracks(tmp_path, ("One", 2), ("Two", 2), ("Three", 2)),
+        work_dir=work,
+        name="samples",
+        max_part_hours=5 / 3600,
     )
 
-    assemble_audio(request)
+    assembled = assemble_audio(request)
 
-    assert "title" not in m4b_tags(work / "samples.m4b")
+    assert [m4b_tags(part)["track"] for part in assembled.parts] == ["1/2", "2/2"]
+    assert all("title" not in m4b_tags(part) for part in assembled.parts)
 
 
 @needs_ffmpeg

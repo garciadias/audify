@@ -643,3 +643,5 @@ class TestDirectoryAudiobookCreatorCreateM4b:
         assert len(parts) == 2
         assert creator.m4b_outputs == parts
         assert [mark.title for mark in read_chapters(parts[1])] == ["Three"]
+        # No book metadata to tag with, but a player still gets the order.
+        assert [m4b_tags(part)["track"] for part in parts] == ["1/2", "2/2"]
