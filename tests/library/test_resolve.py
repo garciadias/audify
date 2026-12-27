@@ -337,17 +337,14 @@ def test_the_creator_enriches_only_when_it_publishes(tmp_path, monkeypatch):
     factory.assert_not_called()
 
 
-def test_the_creator_titles_a_titleless_epub_from_the_readers_placeholder(tmp_path):
-    """Current behaviour, and a defect: ``missing title`` reaches the library.
-
-    ``EpubReader.get_title`` returns the string ``missing title`` when the OPF
-    has none, and the creator takes the reader's title as its fallback.
-    """
+def test_a_titleless_epub_is_titled_from_its_file_name(tmp_path):
+    """``EpubReader.get_title`` hands over ``missing title`` for an OPF with
+    none, and that stand-in used to be published as the book's title."""
     source = _epub(tmp_path / "the_wandering_earth.epub", title=None)
 
     creator = make_creator(tmp_path, source=source, task="direct", translate=None)
 
-    assert creator.book_metadata.title == "missing title"
+    assert creator.book_metadata.title == "The Wandering Earth"
     assert creator.book_metadata.provenance["title"] == "filename"
 
 

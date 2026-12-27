@@ -429,6 +429,15 @@ def title_from_filename(path: Path) -> str:
 
 
 _PDF_PLACEHOLDERS = {"untitled", "untitled document", "anonymous", "unknown", "user"}
+# Stand-ins a reader hands over when a book has no title of its own: a PDF
+# generator's default, and EpubReader's sentinel for an OPF without a title.
+# A stand-in must never reach the library as a book's title.
+_PLACEHOLDER_TITLES = _PDF_PLACEHOLDERS | {"missing title"}
+
+
+def is_placeholder_title(title: str) -> bool:
+    """Whether *title* stands in for a title rather than being one."""
+    return title.strip().casefold() in _PLACEHOLDER_TITLES
 
 
 def book_metadata_from_pdf(

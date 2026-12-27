@@ -38,7 +38,9 @@ from audify.library.metadata import (
     BookMetadata,
     book_metadata_from_epub,
     book_metadata_from_pdf,
+    is_placeholder_title,
     normalize_language,
+    title_from_filename,
 )
 from audify.library.override import OVERRIDE_FILE, apply_override, load_override
 
@@ -146,9 +148,15 @@ def _apply_override(metadata: BookMetadata, work_dir: Optional[Path]) -> None:
 
 def _fill_gaps(metadata: BookMetadata, source: BookSource) -> None:
     """The title and the language the caller supplies when nothing else does."""
-    if not metadata.title and source.fallback_title:
-        metadata.title = source.fallback_title
-        metadata.mark("filename", ["title"])
+    if not metadata.title:
+        title = source.fallback_title.strip()
+        # A reader with nothing to read hands over a stand-in ("missing
+        # title"), which is not a title: the file name is the better guess.
+        if (not title or is_placeholder_title(title)) and source.ebook is not None:
+            title = title_from_filename(source.ebook)
+        if title:
+            metadata.title = title
+            metadata.mark("filename", ["title"])
     if not metadata.language and source.fallback_language:
         metadata.language = source.fallback_language
         metadata.mark("audify", ["language"])
