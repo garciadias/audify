@@ -20,6 +20,7 @@ from audify.library.identity import (
     book_key_from_epub,
     book_key_from_text,
     epub_spine_text,
+    item_identity,
 )
 from audify.library.inference import infer_text_fields
 from audify.library.metadata import (
@@ -38,8 +39,8 @@ from audify.library.publish import (
     resolve_library_root,
 )
 from audify.library.rendition import (
+    Rendition,
     apply_rendition,
-    rendition_kind,
     translation_target,
 )
 from audify.readers.ebook import EpubReader
@@ -1599,6 +1600,21 @@ class AudiobookCreator(BaseSynthesizer):
             start += duration
         return marks
 
+    def _rendition(self) -> Rendition:
+        """The Rendition this run publishes.
+
+        Its parts were decided by one ``apply_rendition`` call while the Book
+        metadata was built; reading the Book metadata here (rather than the
+        copy made then) keeps a later metadata change visible to Publish.
+        """
+        return Rendition(
+            metadata=self.book_metadata,
+            folder_title=self.item_folder_title,
+            include_ebook=self.include_ebook,
+            task=self.task_name,
+            translation_target=self.translation_target or None,
+        )
+
     def _item_identity(self) -> Optional[ItemIdentity]:
         """Book key plus rendition kind, or None when the key cannot be made."""
         try:
@@ -1609,12 +1625,7 @@ class AudiobookCreator(BaseSynthesizer):
         except Exception as e:
             logger.warning(f"Could not compute the Book key: {e}")
             return None
-        return ItemIdentity(
-            book_key=key,
-            task=rendition_kind(self.task_name),
-            # Same rule as the folder suffix (see translation_target).
-            language=self.translation_target or None,
-        )
+        return item_identity(key, self._rendition())
 
     def _publish_library_item(self) -> Optional[Path]:
         """Publish the finished book into the Library root, when one is set.

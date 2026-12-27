@@ -64,7 +64,7 @@ def test_read_manifest_missing_broken_or_not_an_object(tmp_path):
 
 
 def test_find_skips_hidden_folders_and_manifests_without_identity(tmp_path):
-    identity = ItemIdentity("v1:k")
+    identity = ItemIdentity("v1:k", task="book")
     hidden = tmp_path / ".audify-publishing-x"
     _file(hidden / MANIFEST, json.dumps({"identity": identity.to_json()}).encode())
     _file(tmp_path / "A" / "T" / MANIFEST, json.dumps({"identity": None}).encode())
@@ -74,7 +74,7 @@ def test_find_skips_hidden_folders_and_manifests_without_identity(tmp_path):
 
 def test_republish_keeps_files_audify_did_not_write(tmp_path):
     root = tmp_path / "lib"
-    identity = ItemIdentity("v1:k")
+    identity = ItemIdentity("v1:k", task="book")
     item = publish_library_item(
         root, _meta(), [_file(tmp_path / "a.m4b", b"1")], identity=identity
     )

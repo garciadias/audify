@@ -163,4 +163,4 @@ def test_rerunning_the_same_pdf_finds_the_same_item(tmp_path):
 
     other = _pdf(tmp_path / "other.pdf", text="A different book entirely.")
     assert _creator(tmp_path, other)._item_identity() != identity
-    assert find_library_item(root, ItemIdentity("v1:none")) is None
+    assert find_library_item(root, ItemIdentity("v1:none", task="book")) is None

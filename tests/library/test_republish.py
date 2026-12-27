@@ -72,7 +72,7 @@ def first_publish(tmp_path):
     ebook = _file(tmp_path / "work" / "book.epub", b"ebook")
     cover = _file(tmp_path / "work" / "cover.jpg", b"cover-1")
     audio = _file(tmp_path / "work" / "book.m4b", b"audio-1")
-    identity = ItemIdentity(book_key="v1:abc")
+    identity = ItemIdentity(book_key="v1:abc", task="book")
     item = publish_library_item(
         root, _meta(), [audio], source_ebook=ebook, cover=cover, identity=identity
     )
@@ -197,7 +197,7 @@ def test_folder_without_manifest_is_never_overwritten(tmp_path):
             root,
             _meta(),
             [_file(tmp_path / "work" / "a.m4b", b"a")],
-            identity=ItemIdentity(book_key="v1:new"),
+            identity=ItemIdentity(book_key="v1:new", task="book"),
         )
 
 

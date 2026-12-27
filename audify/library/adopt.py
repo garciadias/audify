@@ -302,7 +302,7 @@ def plan_adoption(
         metadata.mark("filename", ["title"])
         metadata.mark("audify", ["narrators"])
         # No ebook, so no Book key: the first audio file identifies the item.
-        identity = ItemIdentity(f"audio:{_sha256(output.audio[0])}")
+        identity = ItemIdentity(f"audio:{_sha256(output.audio[0])}", task="audiobook")
     elif ebook.suffix.lower() == ".pdf":
         metadata = book_metadata_from_pdf(ebook, narrators=narrators)
         identity = ItemIdentity(_book_key(ebook), task="book")
