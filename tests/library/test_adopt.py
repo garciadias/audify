@@ -148,6 +148,17 @@ def test_find_old_outputs_groups_parts_and_loose_files(tmp_path):
     }
 
 
+def test_loose_parts_share_one_long_work_name(tmp_path):
+    name = "三" * 40  # 120 bytes before adding the part number
+    parts = [tmp_path / f"{name}_part{n}.m4b" for n in (1, 2)]
+    for path in parts:
+        path.touch()
+
+    [output] = find_old_outputs(tmp_path)
+    assert output.name == name
+    assert output.audio == parts
+
+
 def test_ebook_matching(tmp_path):
     _epub(tmp_path / "x" / "Book One.epub", "Book One", "A", "same")
     _epub(tmp_path / "y" / "Book One.epub", "Book One (fixed)", "A", "same")
@@ -159,6 +170,21 @@ def test_ebook_matching(tmp_path):
     assert note == ""  # two copies, one Book key: fine
     assert match_ebook("twin", index)[1].startswith("unmatched (ambiguous")
     assert match_ebook("nothing", index) == (None, "unmatched")
+
+
+@needs_ffmpeg
+def test_adopt_pairs_each_cjk_output_with_its_own_ebook(tmp_path):
+    books = tmp_path / "books"
+    out = tmp_path / "out"
+    titles = ["三体", "東京物語"]
+    for title in titles:
+        _epub(books / f"{title}.epub", title, "Author", text=title)
+        _m4b(out / title / f"{title}.m4b", [("One", 1)])
+
+    plans = adopt(out, tmp_path / "lib", [books], apply=False, echo=lambda _: None)
+    assert {p.output.name: p.ebook for p in plans} == {
+        title: books / f"{title}.epub" for title in titles
+    }
 
 
 @needs_ffmpeg

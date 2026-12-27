@@ -181,13 +181,54 @@ class TestPathManager:
 
         assert result == "test_book"
 
-    def test_clean_file_name_only_special_characters(self):
-        """Test cleaning file_name with only special characters."""
-        file_name = "!@#$%^&*()"
+    @pytest.mark.parametrize(
+        ("stem", "expected"),
+        [
+            ("Imperialismo Ecológico", "imperialismo_ecologico"),
+            (
+                "A Ordem do Capital (Clara E. Mattei)",
+                "a_ordem_do_capital_clara_e_mattei",
+            ),
+            ("Guerra e Paz – Liev Tolstói", "guerra_e_paz__liev_tolstoi"),
+            ("Die weiße Rose", "die_weie_rose"),
+            ("三体", "三体"),
+            ("Война и мир", "война_и_мир"),
+            ("東京物語（映画）", "東京物語_映画"),
+            ("東京-大阪", "東京_大阪"),
+            ("Cafe\u0301 ひらか\u3099な", "cafe_ひらがな"),
+            ("ﬂor 三体", "flor_三体"),
+            ("!@#$%^&*()", "book_bf24d65c9b"),
+            ("💫", "book_4ece1c94c9"),
+            ("(z-library.sk, 1lib.sk, z-lib.sk)", "book_33e3b73d91"),
+        ],
+    )
+    def test_work_folder_names(self, stem, expected):
+        """Keep existing Latin paths and give otherwise empty stems a stable name."""
+        assert PathManager.clean_file_name(stem) == expected
 
-        result = PathManager.clean_file_name(file_name)
+    def test_shared_download_suffix_does_not_hide_the_book(self):
+        suffix = " (z-library.sk, 1lib.sk, z-lib.sk)"
+        first = "缠斗  中美经贸重构与全球经济新秩序 (翟东升, 朱煜)"
+        a = PathManager.clean_file_name(first + suffix)
+        b = PathManager.clean_file_name("東京物語" + suffix)
+        assert a.startswith("缠斗_中美经贸")
+        assert b.startswith("東京物語_")
 
-        assert result == ""
+    def test_site_labels_without_spaces_are_not_a_title(self):
+        suffix = "(z-library.sk,1lib.sk,z-lib.sk)"
+        a = PathManager.clean_file_name("🌍 " + suffix)
+        b = PathManager.clean_file_name("🌙 " + suffix)
+        assert a.startswith("book_")
+        assert a != b
+
+    def test_long_work_names_keep_distinct_endings_within_the_byte_limit(self):
+        prefix = "三" * 40
+        assert PathManager.clean_file_name(prefix) == prefix
+        a = PathManager.clean_file_name(prefix + "甲")
+        b = PathManager.clean_file_name(prefix + "乙")
+        assert a == "三" * 36 + "_404450bf34"
+        assert len(b.encode("utf-8")) <= 120
+        assert a != b
 
     def test_clean_file_name_numbers_and_letters(self):
         """Test cleaning file_name with numbers and letters."""

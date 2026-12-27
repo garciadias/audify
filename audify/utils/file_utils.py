@@ -5,12 +5,52 @@ This module provides utilities for path validation, directory creation,
 and other file operations that are repeated across modules.
 """
 
+import hashlib
 import logging
 import re
 import tempfile
+import unicodedata
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
+
+_MAX_WORK_NAME_BYTES = 120
+_DOWNLOAD_SITE = re.compile(r"\b(?:z-?lib(?:rary)?|1lib)(?:\.?(?:sk|se|is|org))?\b")
+
+
+def _unicode_slug(title: str) -> str:
+    """Fold Latin accents without stripping the marks in letters like й and が."""
+    letters: list[str] = []
+    for char in unicodedata.normalize("NFC", title):
+        if unicodedata.name(char, "").startswith("LATIN "):
+            parts = unicodedata.normalize("NFKD", char)
+            letters.extend(c for c in parts if not unicodedata.combining(c))
+        else:
+            letters.append(char)
+
+    # Keep download-site labels in the same form as in existing work names.
+    folded = _DOWNLOAD_SITE.sub(
+        lambda match: match[0].replace(".", "").replace("-", ""), "".join(letters)
+    )
+    return re.sub(r"[\W_]+", "_", folded).strip("_")
+
+
+def _bounded_work_name(slug: str, stem: str) -> str:
+    """Disambiguate missing titles and titles that need clipping."""
+    encoded = slug.encode("utf-8")
+    # Use the stem while punctuation still separates adjacent site labels.
+    title = _DOWNLOAD_SITE.sub("", stem.lower().replace("_", " "))
+    missing = not slug or not any(char.isalnum() for char in title)
+    if not missing and len(encoded) <= _MAX_WORK_NAME_BYTES:
+        return slug
+
+    digest = hashlib.sha1(stem.encode("utf-8"), usedforsecurity=False).hexdigest()[:10]
+    if missing:
+        return f"book_{digest}"
+
+    limit = _MAX_WORK_NAME_BYTES - len(digest) - 1
+    prefix = encoded[:limit].decode("utf-8", "ignore").rstrip("_")
+    return f"{prefix}_{digest}"
 
 
 class PathManager:
@@ -101,7 +141,7 @@ class PathManager:
     @staticmethod
     def clean_file_name(file_name: str) -> str:
         """
-        Clean a file_name by removing or replacing invalid characters.
+        Build a non-empty work name for creation, resume and ebook matching.
 
         Args:
             file_name: Original file_name
@@ -109,8 +149,18 @@ class PathManager:
         Returns:
             Cleaned file_name safe for filesystem use
         """
-        # Replace spaces with underscores
-        cleaned = file_name.lower().replace(" ", "_")
+        lowered = file_name.lower()
+        if any(
+            not char.isascii()
+            and char.isalnum()
+            and not unicodedata.name(char, "").startswith("LATIN ")
+            for char in lowered
+        ):
+            return _bounded_work_name(_unicode_slug(lowered), file_name)
+
+        # Resume depends on the exact legacy treatment of Latin titles,
+        # including underscores on either side of a removed character.
+        cleaned = lowered.replace(" ", "_")
 
         # Replace multiple underscores with single underscore
         cleaned = re.sub(r"_+", "_", cleaned)
@@ -133,13 +183,8 @@ class PathManager:
             for char in accented:
                 cleaned = cleaned.replace(char, simple)
 
-        # Remove special characters, keep only alphanumeric and underscores
         cleaned = re.sub(r"[^a-z0-9_]", "", cleaned)
-
-        # Remove leading and trailing underscores again
-        cleaned = cleaned.strip("_")
-
-        return cleaned
+        return _bounded_work_name(cleaned.strip("_"), file_name)
 
     @staticmethod
     def safe_remove_file(file_path: Path, missing_ok: bool = True) -> bool:
