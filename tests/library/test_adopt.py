@@ -245,6 +245,19 @@ def test_selection_and_full_run_are_not_parts_of_one_book(tmp_path):
     assert found == {"f": ["f.m4b"], "f_chapters_2-5": ["f.m4b"]}
 
 
+def test_an_output_without_an_ebook_is_still_a_book_rendition(tmp_path):
+    """Its identity names the rendition kind, not the task that made it."""
+    from audify.library.adopt import plan_adoption
+
+    out = tmp_path / "out"
+    (out / "loose").mkdir(parents=True)
+    (out / "loose" / "loose.m4b").write_bytes(b"audio")
+    plan = plan_adoption(tmp_path / "lib", find_old_outputs(out)[0], {})
+    assert plan.ebook is None
+    assert plan.identity.book_key.startswith("audio:")
+    assert plan.identity.task == "book"
+
+
 def test_selection_suffix_is_stripped_only_to_find_the_ebook(tmp_path):
     from audify.library.adopt import match_output_ebook
 
@@ -293,6 +306,28 @@ def test_plan_lists_the_ebook_name_a_republish_keeps(tmp_path):
     plans = adopt(out, lib, [books], apply=False, echo=lambda s: None)
     assert "novel-download.epub" in plans[0].files
     assert "Novel.epub" not in plans[0].files
+
+
+@needs_ffmpeg
+def test_a_dry_run_lists_the_file_an_adoption_removes(tmp_path):
+    """The item's old audio goes when the book is adopted under a new title."""
+    books = tmp_path / "books"
+    _epub(books / "Novel.epub", "Novel", "Ann Author")
+    out = tmp_path / "out"
+    lib = tmp_path / "lib"
+    make_m4b(out / "novel" / "novel.m4b", [("One", 1)])
+    adopt(out, lib, [books], apply=True, echo=lambda s: None)
+    item = lib / "Ann Author" / "Novel"
+    assert (item / "Novel.m4b").exists()
+
+    # The same book again, this time as two Parts: the single old file goes.
+    make_m4b(out / "novel" / "novel_part1.m4b", [("One", 2)])
+    make_m4b(out / "novel" / "novel_part2.m4b", [("Two", 2)])
+    printed: list[str] = []
+    plans = adopt(out, lib, [books], apply=False, echo=printed.append)
+    assert list(plans[0].publish.deletes) == ["Novel.m4b"]
+    assert "    delete: Novel.m4b" in "\n".join(printed)
+    assert (item / "Novel.m4b").exists()  # a dry run changes nothing
 
 
 @needs_ffmpeg

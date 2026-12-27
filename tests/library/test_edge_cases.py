@@ -28,11 +28,12 @@ from audify.library.override import apply_override, load_override
 from audify.library.publish import (
     MANIFEST,
     find_library_item,
-    publish_library_item,
+    publish_item,
     read_manifest,
 )
 from audify.readers.pdf import PdfReader
 from tests.fixtures.creators import make_creator, tiny_epub
+from tests.fixtures.publishing import make_request
 
 
 def _file(path: Path, content: bytes = b"x") -> Path:
@@ -52,7 +53,7 @@ def _meta(**kw: Any) -> BookMetadata:
 
 def test_no_audio_is_an_error(tmp_path):
     with pytest.raises(ValueError, match="No audio"):
-        publish_library_item(tmp_path, _meta(), [])
+        publish_item(make_request(tmp_path, _meta(), []))
 
 
 def test_read_manifest_missing_broken_or_not_an_object(tmp_path):
@@ -64,7 +65,7 @@ def test_read_manifest_missing_broken_or_not_an_object(tmp_path):
 
 
 def test_find_skips_hidden_folders_and_manifests_without_identity(tmp_path):
-    identity = ItemIdentity("v1:k")
+    identity = ItemIdentity("v1:k", task="book")
     hidden = tmp_path / ".audify-publishing-x"
     _file(hidden / MANIFEST, json.dumps({"identity": identity.to_json()}).encode())
     _file(tmp_path / "A" / "T" / MANIFEST, json.dumps({"identity": None}).encode())
@@ -74,18 +75,22 @@ def test_find_skips_hidden_folders_and_manifests_without_identity(tmp_path):
 
 def test_republish_keeps_files_audify_did_not_write(tmp_path):
     root = tmp_path / "lib"
-    identity = ItemIdentity("v1:k")
-    item = publish_library_item(
-        root, _meta(), [_file(tmp_path / "a.m4b", b"1")], identity=identity
+    identity = ItemIdentity("v1:k", task="book")
+    item = publish_item(
+        make_request(
+            root, _meta(), [_file(tmp_path / "a.m4b", b"1")], book_key=identity.book_key
+        )
     )
     # The user drops their own cover in; Audify now also has one to publish.
     (item / "cover.jpg").write_bytes(b"mine")
-    publish_library_item(
-        root,
-        _meta(),
-        [_file(tmp_path / "b.m4b", b"2")],
-        cover=_file(tmp_path / "c.jpg", b"audify"),
-        identity=identity,
+    publish_item(
+        make_request(
+            root,
+            _meta(),
+            [_file(tmp_path / "b.m4b", b"2")],
+            cover=_file(tmp_path / "c.jpg", b"audify"),
+            book_key=identity.book_key,
+        )
     )
     assert (item / "cover.jpg").read_bytes() == b"mine"
 
@@ -97,7 +102,7 @@ def test_failed_publish_tolerates_a_parent_that_cannot_be_removed(tmp_path):
         patch.object(Path, "rmdir", side_effect=OSError("busy")),
         pytest.raises(OSError, match="boom"),
     ):
-        publish_library_item(root, _meta(), [_file(tmp_path / "a.m4b")])
+        publish_item(make_request(root, _meta(), [_file(tmp_path / "a.m4b")]))
     assert not list(root.glob(".audify-publishing-*"))
 
 
@@ -299,12 +304,10 @@ def test_publish_without_outputs_or_root(tmp_path, caplog):
 
 
 def test_publish_refuses_a_foreign_folder(tmp_path, caplog):
+    """A folder with no Item manifest is somebody else's, so it is left alone."""
     creator = _creator(tmp_path)
     (creator.library_root / "A" / "T").mkdir(parents=True)
-    with (
-        patch.object(AudiobookCreator, "_item_identity", return_value=None),
-        caplog.at_level(logging.ERROR),
-    ):
+    with caplog.at_level(logging.ERROR):
         assert creator._publish_library_item() is None
     assert "Not overwriting" in caplog.text
 
@@ -313,28 +316,27 @@ def test_publish_failure_is_logged_not_raised(tmp_path, caplog):
     creator = _creator(tmp_path)
     with (
         patch(
-            "audify.audiobook_creator.publish_library_item",
+            "audify.audiobook_creator.apply_publish",
             side_effect=RuntimeError("disk full"),
         ),
-        patch.object(AudiobookCreator, "_item_identity", return_value=None),
         caplog.at_level(logging.ERROR),
     ):
         assert creator._publish_library_item() is None
     assert "disk full" in caplog.text
 
 
-def test_item_identity_for_pdf_and_on_failure(tmp_path):
+def test_book_key_for_pdf_and_on_failure(tmp_path):
     creator = _creator(tmp_path, task="podcast", translate="pt")
     creator.reader = MagicMock(spec=PdfReader)
     creator.reader.cleaned_text = "some text"
-    identity = creator._item_identity()
-    assert identity is not None
-    assert identity.task == "podcast"
-    assert identity.language == "pt"
+    assert creator._book_key() is not None
+    rendition = creator._rendition()
+    assert rendition.kind == "podcast"
+    assert rendition.translation_target == "pt"
 
     creator.reader = MagicMock()  # not a PDF, and the "EPUB" is not a zip
     creator.path = _file(tmp_path / "not-really.epub")
-    assert creator._item_identity() is None
+    assert creator._book_key() is None
 
 
 def test_chapter_list_skips_bad_and_empty_episodes(tmp_path):
