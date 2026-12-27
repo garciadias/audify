@@ -32,6 +32,7 @@ from audify.library.publish import (
     read_manifest,
 )
 from audify.readers.pdf import PdfReader
+from tests.fixtures.creators import make_creator, tiny_epub
 
 
 def _file(path: Path, content: bytes = b"x") -> Path:
@@ -272,16 +273,19 @@ def test_fetch_cover_skips_records_without_url(tmp_path):
 # --- AudiobookCreator wiring ----------------------------------------------
 
 
-def _creator(tmp_path: Path) -> AudiobookCreator:
-    creator = object.__new__(AudiobookCreator)
-    creator.library_root = tmp_path / "lib"
-    creator.audiobook_path = tmp_path / "work"
-    creator.audiobook_path.mkdir()
-    creator.path = _file(tmp_path / "book.epub")
-    creator.book_metadata = _meta()
-    creator.cover_image_path = None
-    creator.m4b_outputs = [_file(tmp_path / "work" / "b.m4b")]
-    return creator
+def _creator(tmp_path: Path, **overrides: Any) -> AudiobookCreator:
+    work = tmp_path / "work"
+    work.mkdir(exist_ok=True)
+    return make_creator(
+        tmp_path,
+        source=tiny_epub(tmp_path, title="T", authors=["A"]),
+        library_root=tmp_path / "lib",
+        audiobook_path=work,
+        book_metadata=_meta(),
+        cover_image_path=None,
+        m4b_outputs=[_file(work / "b.m4b")],
+        **overrides,
+    )
 
 
 def test_publish_without_outputs_or_root(tmp_path, caplog):
@@ -320,9 +324,7 @@ def test_publish_failure_is_logged_not_raised(tmp_path, caplog):
 
 
 def test_item_identity_for_pdf_and_on_failure(tmp_path):
-    creator = _creator(tmp_path)
-    creator.task_name = "podcast"
-    creator.translate = "pt"
+    creator = _creator(tmp_path, task="podcast", translate="pt")
     creator.reader = MagicMock(spec=PdfReader)
     creator.reader.cleaned_text = "some text"
     identity = creator._item_identity()
@@ -331,6 +333,7 @@ def test_item_identity_for_pdf_and_on_failure(tmp_path):
     assert identity.language == "pt"
 
     creator.reader = MagicMock()  # not a PDF, and the "EPUB" is not a zip
+    creator.path = _file(tmp_path / "not-really.epub")
     assert creator._item_identity() is None
 
 

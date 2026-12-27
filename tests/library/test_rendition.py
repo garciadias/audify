@@ -9,6 +9,7 @@ from audify.library.identity import ItemIdentity
 from audify.library.metadata import BookMetadata
 from audify.library.publish import publish_library_item
 from audify.library.rendition import LLM_SCRIPT_TAG, apply_rendition, rendition_kind
+from tests.fixtures.creators import make_creator
 
 
 def _meta() -> BookMetadata:
@@ -128,17 +129,11 @@ def test_translating_into_the_source_language_is_the_book_itself():
     assert translation_target("pt", "") == "pt"
 
 
-def test_creator_identity_has_no_language_for_a_same_language_run():
-    from unittest.mock import MagicMock, patch
+def test_creator_identity_has_no_language_for_a_same_language_run(tmp_path):
+    from unittest.mock import patch
 
-    from audify.audiobook_creator import AudiobookCreator
-
-    creator = object.__new__(AudiobookCreator)
-    creator.reader = MagicMock()
-    creator.path = "x.epub"
-    creator.translate = "en"
-    creator.task_name = "direct"
-    creator.translation_target = None  # set by _build_book_metadata
+    creator = make_creator(tmp_path, translate="en", task="direct")
+    assert creator.translation_target is None  # set by _build_book_metadata
     with patch("audify.audiobook_creator.book_key_from_epub", return_value="v1:k"):
         identity = creator._item_identity()
     assert identity is not None

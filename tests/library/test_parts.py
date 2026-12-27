@@ -1,11 +1,10 @@
 """Tests for long books: ordered Parts and one continuous chapter list."""
 
-
 import pytest
 
-from audify.audiobook_creator import AudiobookCreator
 from tests.fixtures.audio import silent_mp3
 from tests.fixtures.capabilities import needs_ffmpeg
+from tests.fixtures.creators import make_creator
 
 
 @needs_ffmpeg
@@ -16,9 +15,11 @@ def test_chapter_list_runs_continuously_across_episodes(tmp_path):
     silent_mp3(episodes / "episode_002.mp3", 3)
     silent_mp3(episodes / "episode_003.mp3", 1)
 
-    creator = object.__new__(AudiobookCreator)
-    creator.episodes_path = episodes
-    creator.chapter_titles = ["Prologue", "", "Epilogue"]
+    creator = make_creator(
+        tmp_path,
+        episodes_path=episodes,
+        chapter_titles=["Prologue", "", "Epilogue"],
+    )
 
     marks = creator._whole_book_chapters()
 
@@ -30,6 +31,5 @@ def test_chapter_list_runs_continuously_across_episodes(tmp_path):
 
 
 def test_no_episodes_means_no_chapter_list(tmp_path):
-    creator = object.__new__(AudiobookCreator)
-    creator.episodes_path = tmp_path / "missing"
+    creator = make_creator(tmp_path, episodes_path=tmp_path / "missing")
     assert creator._whole_book_chapters() == []

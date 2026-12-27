@@ -9,7 +9,7 @@ from audify.audiobook_creator import AudiobookCreator
 from audify.library.identity import ItemIdentity
 from audify.library.metadata import book_metadata_from_pdf, title_from_filename
 from audify.library.publish import find_library_item, publish_library_item
-from audify.readers.pdf import PdfReader
+from tests.fixtures.creators import make_creator
 
 
 def _pdf(
@@ -137,13 +137,8 @@ def test_author_separator_is_case_insensitive(tmp_path):
     assert book_metadata_from_pdf(path).authors == ["Jane Doe", "John Smith"]
 
 
-def _creator(pdf: Path) -> AudiobookCreator:
-    creator = object.__new__(AudiobookCreator)
-    creator.reader = PdfReader(pdf)
-    creator.path = pdf
-    creator.task_name = "direct"
-    creator.translate = None
-    return creator
+def _creator(tmp_path: Path, pdf: Path) -> AudiobookCreator:
+    return make_creator(tmp_path, source=pdf, task="direct", translate=None)
 
 
 def test_rerunning_the_same_pdf_finds_the_same_item(tmp_path):
@@ -152,7 +147,7 @@ def test_rerunning_the_same_pdf_finds_the_same_item(tmp_path):
     audio = tmp_path / "a.m4b"
     audio.write_bytes(b"audio")
 
-    identity = _creator(pdf)._item_identity()
+    identity = _creator(tmp_path, pdf)._item_identity()
     assert identity is not None
     item = publish_library_item(
         root, book_metadata_from_pdf(pdf), [audio], source_ebook=pdf, identity=identity
@@ -161,11 +156,11 @@ def test_rerunning_the_same_pdf_finds_the_same_item(tmp_path):
 
     # Same text, different metadata (a fixed-up title) -> same Book key.
     edited = _pdf(tmp_path / "edited.pdf", title="A Better Title", author="Ann Author")
-    again = _creator(edited)._item_identity()
+    again = _creator(tmp_path, edited)._item_identity()
     assert again is not None
     assert again == identity
     assert find_library_item(root, again) == item
 
     other = _pdf(tmp_path / "other.pdf", text="A different book entirely.")
-    assert _creator(other)._item_identity() != identity
+    assert _creator(tmp_path, other)._item_identity() != identity
     assert find_library_item(root, ItemIdentity("v1:none")) is None

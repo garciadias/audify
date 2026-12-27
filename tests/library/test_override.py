@@ -8,6 +8,7 @@ from audify.library.metadata import BookMetadata, SeriesEntry, book_metadata_fro
 from audify.library.override import OVERRIDE_FILE, apply_override, load_override
 from audify.library.publish import abs_metadata
 from tests.fixtures.books import Chapter, epub_metadata_book, make_epub
+from tests.fixtures.creators import make_creator
 
 
 def _ebook_meta() -> BookMetadata:
@@ -75,9 +76,6 @@ def test_ebook_fields_are_marked_ebook(tmp_path):
 
 
 def test_creator_applies_override_from_the_work_directory(tmp_path):
-    from audify.audiobook_creator import AudiobookCreator
-    from audify.readers.ebook import EpubReader
-
     path = make_epub(
         tmp_path / "book.epub",
         identifier="x",
@@ -100,16 +98,15 @@ def test_creator_applies_override_from_the_work_directory(tmp_path):
         json.dumps({"title": "A Ordem do Capital", "language": "pt"})
     )
 
-    creator = object.__new__(AudiobookCreator)
-    creator.reader = EpubReader(path)
-    creator.title = creator.reader.title
-    creator.language = "en"
-    creator.audiobook_path = work
-    creator.tts_provider = "kokoro"
-    creator.speaker = "pf_dora"
-    creator.task_name = "direct"
-    creator._requires_llm = False
-    creator.translate = None
+    creator = make_creator(
+        tmp_path,
+        source=path,
+        voice="pf_dora",
+        tts_provider="kokoro",
+        task="direct",
+        translate=None,
+        audiobook_path=work,
+    )
     meta = creator._build_book_metadata()
 
     assert meta.title == "A Ordem do Capital"

@@ -18,6 +18,7 @@ from audify.library.publish import (
     resolve_library_root,
     safe_name,
 )
+from tests.fixtures.creators import make_creator, tiny_epub
 
 ABS_KEYS = {
     "tags",
@@ -174,14 +175,16 @@ def test_library_root_from_environment(tmp_path, monkeypatch):
 
 def test_creator_publishes_after_m4b(tmp_path):
     """create_m4b's last step publishes the finished M4B with its Source ebook."""
-    from audify.audiobook_creator import AudiobookCreator
-
-    creator = object.__new__(AudiobookCreator)
-    creator.library_root = tmp_path / "library"
-    creator.book_metadata = _meta()
-    creator.m4b_outputs = _files(tmp_path, "slug.m4b")
-    creator.path = _files(tmp_path, "book.epub")[0]
-    creator.cover_image_path = None
+    creator = make_creator(
+        tmp_path,
+        source=tiny_epub(
+            tmp_path, title="A Ordem do Capital", authors=["Clara E. Mattei"]
+        ),
+        library_root=tmp_path / "library",
+        book_metadata=_meta(),
+        m4b_outputs=_files(tmp_path, "slug.m4b"),
+        cover_image_path=None,
+    )
 
     item = creator._publish_library_item()
 
@@ -193,10 +196,7 @@ def test_creator_publishes_after_m4b(tmp_path):
 
 
 def test_creator_without_library_root_publishes_nothing(tmp_path):
-    from audify.audiobook_creator import AudiobookCreator
-
-    creator = object.__new__(AudiobookCreator)
-    creator.m4b_outputs = _files(tmp_path, "slug.m4b")
+    creator = make_creator(tmp_path, m4b_outputs=_files(tmp_path, "slug.m4b"))
     assert creator._publish_library_item() is None
 
 
@@ -219,19 +219,16 @@ def test_soft_hyphens_are_removed_from_text_fields():
 
 
 def _creator_with_item(tmp_path, **attrs):
-    from audify.audiobook_creator import AudiobookCreator
-
-    creator = object.__new__(AudiobookCreator)
-    creator.library_root = tmp_path / "library"
-    creator.book_metadata = _meta()
-    creator.path = _files(tmp_path, "book.epub")[0]
-    creator.cover_image_path = None
-    creator.chapter_selection = None
-    creator.max_chapters = None
-    creator.reader = object()  # an EPUB reader: the Book key comes from the file
-    for name, value in attrs.items():
-        setattr(creator, name, value)
-    return creator
+    return make_creator(
+        tmp_path,
+        source=tiny_epub(
+            tmp_path, title="A Ordem do Capital", authors=["Clara E. Mattei"]
+        ),
+        library_root=tmp_path / "library",
+        book_metadata=_meta(),
+        cover_image_path=None,
+        **attrs,
+    )
 
 
 def test_creator_does_not_publish_a_selection_over_the_full_book(tmp_path, caplog):

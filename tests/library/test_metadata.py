@@ -15,6 +15,7 @@ from audify.library.metadata import (
 from audify.utils.m4b_builder import escape_ffmetadata, write_metadata_header
 from tests.fixtures.audio import aac_track
 from tests.fixtures.books import Chapter, epub_metadata_book, make_epub
+from tests.fixtures.creators import make_creator
 
 OPF = "http://www.idpf.org/2007/opf"
 
@@ -214,9 +215,6 @@ def test_tags_survive_into_m4b(tmp_path):
 
 def test_creator_builds_tags_from_a_real_epub(tmp_path):
     """The audiobook creator turns the Source ebook's OPF into M4B tags."""
-    from audify.audiobook_creator import AudiobookCreator
-    from audify.readers.ebook import EpubReader
-
     path = make_epub(
         tmp_path / "book.epub",
         title="Everything Is Illuminated",
@@ -226,13 +224,12 @@ def test_creator_builds_tags_from_a_real_epub(tmp_path):
         chapters=[ONE_CHAPTER],
     )
 
-    creator = object.__new__(AudiobookCreator)
-    creator.reader = EpubReader(path)
-    creator.title = creator.reader.title
-    creator.language = "en"
-    creator.tts_provider = "kokoro"
-    creator.speaker = "af_bella"
-    creator.book_metadata = creator._build_book_metadata()
+    creator = make_creator(
+        tmp_path,
+        source=path,
+        voice="af_bella",
+        tts_provider="kokoro",
+    )
 
     tags = creator._book_tags(track=2, total_tracks=3)
     assert tags["title"] == "Everything Is Illuminated"
@@ -316,9 +313,6 @@ def test_epub_language_is_normalised(tmp_path):
 
 
 def test_creator_narrator_names_phonon_behind_the_kokoro_api(tmp_path):
-    from audify.audiobook_creator import AudiobookCreator
-    from audify.readers.ebook import EpubReader
-
     path = make_epub(
         tmp_path / "book.epub",
         title="T",
@@ -334,14 +328,15 @@ def test_creator_narrator_names_phonon_behind_the_kokoro_api(tmp_path):
         ],
     )
 
-    creator = object.__new__(AudiobookCreator)
-    creator.reader = EpubReader(path)
-    creator.title = creator.reader.title
-    creator.language = "pt"
-    creator.tts_provider = "kokoro"
-    creator.speaker = "Isadora"
-    creator.model_name = "phonon:40m-pt"
-    meta = creator._build_book_metadata()
+    creator = make_creator(
+        tmp_path,
+        source=path,
+        language="pt",
+        voice="Isadora",
+        tts_provider="kokoro",
+        model_name="phonon:40m-pt",
+    )
+    meta = creator.book_metadata
     assert meta.narrators == ["Phonon (Isadora)"]
     assert meta.authors == ["Alfred W. Crosby"]
     assert meta.language == "pt"
