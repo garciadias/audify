@@ -371,3 +371,34 @@ def test_a_selection_is_adopted_when_the_book_has_no_item(tmp_path):
     plans = adopt(out, tmp_path / "lib", [books], apply=True, echo=lambda s: None)
     assert len(plans) == 1
     assert (tmp_path / "lib" / "Ann Author" / "Novel" / "Novel.m4b").exists()
+
+
+@needs_ffmpeg
+def test_adopting_a_selection_records_it(tmp_path):
+    books = tmp_path / "books"
+    _epub(books / "Novel.epub", "Novel", "Ann Author")
+    out = tmp_path / "out"
+    _m4b(out / "novel_chapters_2-4_7" / "novel.m4b", [("Two", 1)])
+    adopt(out, tmp_path / "lib", [books], apply=True, echo=lambda s: None)
+    item = tmp_path / "lib" / "Ann Author" / "Novel"
+    assert json.loads((item / MANIFEST).read_text())["selection"] == "2-4,7"
+
+
+@needs_ffmpeg
+def test_a_full_run_is_not_adopted_over_a_selection_item(tmp_path):
+    books = tmp_path / "books"
+    _epub(books / "Novel.epub", "Novel", "Ann Author")
+    out = tmp_path / "out"
+    lib = tmp_path / "lib"
+    _m4b(out / "novel_chapters_2" / "novel.m4b", [("Two", 1)])
+    adopt(out, lib, [books], apply=True, echo=lambda s: None)
+    item_m4b = lib / "Ann Author" / "Novel" / "Novel.m4b"
+    before = item_m4b.read_bytes()
+
+    _m4b(out / "novel" / "novel.m4b", [("One", 1), ("Two", 1)])
+    lines: list[str] = []
+    plans = adopt(out, lib, [books], apply=True, echo=lines.append)
+    assert plans == []
+    assert any(line.startswith("SKIP novel:") for line in lines)
+    assert item_m4b.read_bytes() == before
+    assert (out / "novel" / "novel.m4b").exists()

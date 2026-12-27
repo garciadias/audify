@@ -206,10 +206,14 @@ without conditional edges.
   server keeps the same book and every listener's progress.
 - **Item manifest:** `.audify.json` inside a Library item (the dot prefix keeps
   the server from scanning it). It records the item's identity, the folder path
-  fixed at first Publish, and every file Audify wrote together with its hash.
-  Re-publish uses it in two ways. It finds the existing item, so a later change
-  of title or author never moves the folder; only `metadata.json` changes. It
-  also detects hand edits: a file whose hash no longer matches was edited by
+  fixed at first Publish, the **selection** (the chapters the item was made
+  from, `"2-14"`, or `null` for the whole book), and every file Audify wrote
+  together with its hash. Re-publish uses it in three ways. It refuses a run
+  of other chapters than the selection, unless `--replace-item` is given,
+  because a selection run has the book's Item identity and would otherwise
+  replace the full audiobook. It finds the existing item, so a later change
+  of title or author never moves the folder; only `metadata.json` changes. And
+  it detects hand edits: a file whose hash no longer matches was edited by
   hand, so it is kept and the skip is logged.
 - **Book key:** the identity of a book across runs. It is the hash of the
   book's text: the EPUB spine (chapter content, excluding the OPF metadata and

@@ -32,6 +32,7 @@ from audify.library.metadata import (
 from audify.library.override import OVERRIDE_FILE, apply_override, load_override
 from audify.library.publish import (
     ChapterMark,
+    SelectionConflict,
     check_separate,
     publish_library_item,
     resolve_library_root,
@@ -58,6 +59,7 @@ from audify.utils.chapter_selection import (
     kept_chapter_numbers,
     label_titles_with_book_numbers,
     selection_folder_suffix,
+    selection_label,
 )
 from audify.utils.constants import (
     CHAPTER_TITLE_PAUSE_MS,
@@ -417,6 +419,7 @@ class AudiobookCreator(BaseSynthesizer):
         fidelity_check: bool = False,
         library_root: Optional[str | Path] = None,
         chapter_selection: Optional[list[int]] = None,
+        replace_item: bool = False,
     ):
         self.reader: Union[EpubReader, PdfReader]
         file_path = Path(path)
@@ -455,6 +458,8 @@ class AudiobookCreator(BaseSynthesizer):
         self.library_root = resolve_library_root(library_root)
         if self.library_root is not None:
             check_separate(self.library_root, self.output_base_dir)
+        # Re-publish over a Library item made from other chapters.
+        self.replace_item = replace_item
 
         self.audiobook_title = f"Audiobook - {self.title}"
         self.file_name = Path(get_file_name_title(file_path.stem))
@@ -1624,7 +1629,18 @@ class AudiobookCreator(BaseSynthesizer):
                 identity=self._item_identity(),
                 folder_title=getattr(self, "item_folder_title", None),
                 manifest_extra={"provenance": dict(self.book_metadata.provenance)},
+                selection=selection_label(
+                    getattr(self, "chapter_selection", None),
+                    getattr(self, "max_chapters", None),
+                ),
+                replace=getattr(self, "replace_item", False),
             )
+        except SelectionConflict as e:
+            logger.error(
+                f"{e}. Not replacing it; pass --replace-item to replace it. "
+                f"The M4B stays in {', '.join(str(p.parent) for p in outputs)}."
+            )
+            return None
         except FileExistsError as e:
             logger.error(f"{e}. Not overwriting it.")
             return None

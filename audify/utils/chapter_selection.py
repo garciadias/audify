@@ -160,6 +160,78 @@ def selection_folder_suffix(selection: list[int] | None) -> str:
     return f"_chapters_{compact}"
 
 
+# A <book>_chapters_<selection> work folder (see selection_folder_suffix).
+SELECTION_SUFFIX_RE = re.compile(r"_chapters_\d[\da-f_-]*$")
+# A selection too long for a folder name: first-last plus a digest.
+_DIGEST_FORM = re.compile(r"^\d+-\d+_[0-9a-f]{10}$")
+
+
+def folder_selection(name: str) -> str | None:
+    """Best guess at the selection a work folder named *name* was made from.
+
+    ``novel_chapters_3_5_9-11`` gives "3,5,9-11" and a folder without the
+    suffix gives None (the whole book). It is a guess: ``--max-chapters``
+    never appears in a folder name, so a ``--max-chapters 3`` run reads as
+    the whole book and ``--chapters 2-14 --max-chapters 5`` as "2-14". A
+    long selection stays in the folder's digest form ("1-59_d64cbb5ea2"),
+    which :func:`same_selection` matches to the list it stands for.
+    """
+    match = SELECTION_SUFFIX_RE.search(name)
+    if match is None:
+        return None
+    spec = match.group(0)[len("_chapters_") :]
+    if _DIGEST_FORM.match(spec):
+        return spec
+    try:
+        numbers = parse_chapter_selection(spec.replace("_", ","))
+    except ValueError:
+        return spec
+    return format_chapter_selection(numbers) if numbers else spec
+
+
+def same_selection(a: str | None, b: str | None) -> bool:
+    """Whether two recorded selections name the same chapters.
+
+    Labels are canonical, so equal strings are the same selection; the
+    digest form of a long selection equals the list it was made from.
+    """
+    if a == b:
+        return True
+    if a is None or b is None:
+        return False
+    for digest, label in ((a, b), (b, a)):
+        if _DIGEST_FORM.match(digest) and not _DIGEST_FORM.match(label):
+            try:
+                numbers = parse_chapter_selection(label)
+            except ValueError:
+                return False
+            suffix = selection_folder_suffix(numbers)
+            return suffix[len("_chapters_") :] == digest
+    return False
+
+
+def selection_label(
+    selection: list[int] | None, max_chapters: int | None
+) -> str | None:
+    """The chapters a run asked for, in canonical form; None for the whole book.
+
+    ``--chapters 2-14`` gives "2-14" and ``--max-chapters 3`` gives "1-3".
+    It is what the run requested, not a count of what the book has, so it is
+    the same in every mode (a synthesize-only run never reads the chapters).
+    Recorded in the Item manifest, it keeps a partial run from replacing
+    a Library item made from different chapters.
+    """
+    if selection:
+        numbers = sorted(set(selection))
+    elif max_chapters:
+        numbers = list(range(1, max_chapters + 1))
+    else:
+        return None
+    if max_chapters:
+        numbers = numbers[:max_chapters]
+    return format_chapter_selection(numbers)
+
+
 def format_chapter_selection(selection: list[int]) -> str:
     """Render a selection in compact form: [3, 7, 8, 9] -> "3,7-9"."""
     ranges: list[list[int]] = []

@@ -216,3 +216,50 @@ def test_soft_hyphens_are_removed_from_text_fields():
     from audify.library.metadata import _clean
 
     assert _clean("pub\u00adlic <b>life</b>") == "public life"
+
+
+def _creator_with_item(tmp_path, **attrs):
+    from audify.audiobook_creator import AudiobookCreator
+
+    creator = object.__new__(AudiobookCreator)
+    creator.library_root = tmp_path / "library"
+    creator.book_metadata = _meta()
+    creator.path = _files(tmp_path, "book.epub")[0]
+    creator.cover_image_path = None
+    creator.chapter_selection = None
+    creator.max_chapters = None
+    creator.reader = object()  # an EPUB reader: the Book key comes from the file
+    for name, value in attrs.items():
+        setattr(creator, name, value)
+    return creator
+
+
+def test_creator_does_not_publish_a_selection_over_the_full_book(tmp_path, caplog):
+    from unittest.mock import patch
+
+    full = _creator_with_item(tmp_path, m4b_outputs=_files(tmp_path / "a", "a.m4b"))
+    with patch("audify.audiobook_creator.book_key_from_epub", return_value="v1:k"):
+        item = full._publish_library_item()
+        assert item is not None
+        before = (item / "A Ordem do Capital.m4b").read_bytes()
+        part = _creator_with_item(
+            tmp_path,
+            m4b_outputs=[_file_with(tmp_path / "b" / "b.m4b", b"part")],
+            chapter_selection=[3, 4, 5],
+        )
+        with caplog.at_level("ERROR"):
+            assert part._publish_library_item() is None
+        assert (item / "A Ordem do Capital.m4b").read_bytes() == before
+        assert any("--replace-item" in r.getMessage() for r in caplog.records)
+
+        part.replace_item = True
+        assert part._publish_library_item() == item
+    assert (item / "A Ordem do Capital.m4b").read_bytes() == b"part"
+    manifest = json.loads((item / ".audify.json").read_text())
+    assert manifest["selection"] == "3-5"
+
+
+def _file_with(path, content):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
+    return path

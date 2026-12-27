@@ -43,13 +43,16 @@ from audify.library.override import OVERRIDE_FILE, apply_override, load_override
 from audify.library.publish import (
     MANIFEST,
     ChapterMark,
+    SelectionConflict,
     audio_names,
+    check_selection,
     ebook_name,
     find_library_item,
     item_relative_dir,
     publish_library_item,
     retained_ebook_name,
 )
+from audify.utils.chapter_selection import SELECTION_SUFFIX_RE, folder_selection
 from audify.utils.m4b_builder import run_ffmpeg
 from audify.utils.text import get_file_name_title
 
@@ -59,7 +62,7 @@ EBOOK_SUFFIXES = (".epub", ".pdf")
 _PART_RE = re.compile(r"^(?P<base>.+?)_part(?P<n>\d+)$")
 # A --chapters run writes to <book>_chapters_<selection> (see
 # chapter_selection.selection_folder_suffix); its book is <book>.
-_SELECTION_RE = re.compile(r"_chapters_\d[\da-f_-]*$")
+_SELECTION_RE = SELECTION_SUFFIX_RE
 
 
 @dataclass
@@ -82,6 +85,7 @@ class AdoptPlan:
     note: str = ""
     cover: Optional[Path] = None
     removals: list[Path] = field(default_factory=list)
+    selection: Optional[str] = None  # chapters of a --chapters run
 
 
 def _sha256(path: Path) -> str:
@@ -337,6 +341,12 @@ def plan_adoption(
             "a --chapters run of a book that already has a Library item "
             f"({existing.relative_to(library_root)}); not replacing it"
         )
+    selection = folder_selection(output.name)
+    if existing is not None:
+        try:
+            check_selection(library_root, existing, selection)
+        except SelectionConflict as e:
+            raise ValueError(f"{e}; not replacing it") from e
     target = (
         existing.relative_to(library_root) if existing else item_relative_dir(metadata)
     )
@@ -363,6 +373,7 @@ def plan_adoption(
         note=note,
         cover=cover,
         removals=removals,
+        selection=selection,
     )
 
 
@@ -393,6 +404,7 @@ def apply_adoption(library_root: Path, plan: AdoptPlan) -> Path:
                 "provenance": dict(plan.metadata.provenance),
                 "adopted_from": [str(p) for p in plan.output.audio],
             },
+            selection=plan.selection,
         )
     finally:
         for path in staged:

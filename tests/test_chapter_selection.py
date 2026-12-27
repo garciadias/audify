@@ -102,6 +102,20 @@ class TestChaptersCliOption:
         kwargs = mock_get_creator.call_args.kwargs
         assert kwargs["chapter_selection"] == [7, 8, 9, 12]
 
+    @pytest.mark.parametrize(
+        ("flag", "expected"), [([], False), (["--replace-item"], True)]
+    )
+    @patch("audify.convert.get_creator")
+    @patch("audify.cli.get_file_extension", return_value=".epub")
+    def test_replace_item_reaches_the_creator(
+        self, mock_ext, mock_get_creator, flag, expected
+    ):
+        mock_get_creator.return_value.synthesize.return_value = "/path/to/output"
+        with tempfile.NamedTemporaryFile(suffix=".epub") as book:
+            result = CliRunner().invoke(cli, [*flag, "--confirm", book.name])
+        assert result.exit_code == 0, result.output
+        assert mock_get_creator.call_args.kwargs["replace_item"] is expected
+
     @patch("audify.convert.get_creator")
     def test_malformed_selection_is_a_usage_error(self, mock_get_creator):
         with tempfile.NamedTemporaryFile(suffix=".epub") as book:
@@ -245,3 +259,66 @@ class TestChaptersApiPdf:
         )
         assert response.status_code == 400
         assert "EPUB uploads only" in response.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    ("selection", "max_chapters", "label"),
+    [
+        (None, None, None),
+        ([2, 3, 4, 5], None, "2-5"),
+        ([3, 5, 9, 10, 11], None, "3,5,9-11"),
+        (None, 3, "1-3"),
+        (None, 1, "1"),
+        ([2, 3, 4, 5], 2, "2-3"),
+    ],
+)
+def test_selection_label(selection, max_chapters, label):
+    from audify.utils.chapter_selection import selection_label
+
+    assert selection_label(selection, max_chapters) == label
+
+
+@pytest.mark.parametrize(
+    ("name", "selection"),
+    [
+        ("novel", None),
+        ("novel_chapters_2-14", "2-14"),
+        ("novel_chapters_3_5_9-11", "3,5,9-11"),
+    ],
+)
+def test_folder_selection(name, selection):
+    from audify.utils.chapter_selection import folder_selection
+
+    assert folder_selection(name) == selection
+
+
+def test_a_long_selection_folder_matches_its_full_list():
+    """A long selection is a digest in the folder name; it still equals the
+    selection it was made from, and no other."""
+    from audify.utils.chapter_selection import (
+        folder_selection,
+        same_selection,
+        selection_folder_suffix,
+        selection_label,
+    )
+
+    numbers = list(range(1, 60, 2))
+    folder = "novel" + selection_folder_suffix(numbers)
+    recorded = folder_selection(folder)
+    assert recorded is not None
+    assert "_" in recorded  # the digest form, e.g. 1-59_d64cbb5ea2
+    assert same_selection(recorded, selection_label(numbers, None))
+    assert same_selection(selection_label(numbers, None), recorded)
+    assert not same_selection(recorded, selection_label(numbers[:-1], None))
+    assert not same_selection(recorded, None)
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "same"),
+    [(None, None, True), ("2-14", "2-14", True), ("2-14", "2-6", False),
+     (None, "1-3", False)],
+)
+def test_same_selection(a, b, same):
+    from audify.utils.chapter_selection import same_selection
+
+    assert same_selection(a, b) is same

@@ -20,6 +20,7 @@ from typing import Any, Callable, Optional, Sequence
 
 from audify.library.identity import ItemIdentity
 from audify.library.metadata import BookMetadata, normalize_language
+from audify.utils.chapter_selection import folder_selection, same_selection
 
 logger = logging.getLogger(__name__)
 
@@ -205,6 +206,14 @@ def _write(dest: Path, source: Path | bytes) -> None:
         tmp.unlink(missing_ok=True)
 
 
+class SelectionConflict(FileExistsError):
+    """The Library item was made from other chapters than this run."""
+
+
+def describe_selection(selection: Optional[str]) -> str:
+    return f"chapters {selection}" if selection else "the whole book"
+
+
 def read_manifest(item_dir: Path) -> Optional[dict[str, Any]]:
     """The Item manifest of *item_dir*, or None when it has none."""
     path = item_dir / MANIFEST
@@ -225,11 +234,14 @@ def _write_manifest(
     files: dict[str, str],
     ebook: Optional[str],
     extra: Optional[dict[str, Any]] = None,
+    selection: Optional[str] = None,
 ) -> None:
     manifest: dict[str, Any] = {
         "manifest_version": MANIFEST_VERSION,
         "identity": identity.to_json() if identity else None,
         "folder": folder,
+        # The chapters the item was made from (None: the whole book).
+        "selection": selection,
         "ebook": ebook,
         "files": dict(sorted(files.items())),
     }
@@ -288,6 +300,44 @@ def _find_item(
     return None
 
 
+def check_selection(
+    library_root: Path,
+    item_dir: Path,
+    selection: Optional[str],
+    replace: bool = False,
+) -> None:
+    """Refuse to Re-publish *item_dir* from other chapters than it was made of.
+
+    A ``--chapters 3-5`` run of a book has the book's Item identity, so
+    without this it would replace the full audiobook. An item published
+    before selections were recorded is updated, with a warning.
+
+    Raises:
+        SelectionConflict: When the recorded selection differs and *replace*
+            is not set.
+    """
+    manifest = read_manifest(item_dir) or {}
+    if "selection" in manifest:
+        recorded = manifest["selection"]
+    elif manifest.get("adopted_from"):
+        # Adopted before selections were recorded: the old work folder's
+        # name carries the selection (<book>_chapters_<sel>, or none).
+        recorded = folder_selection(Path(manifest["adopted_from"][0]).parent.name)
+    else:
+        logger.warning(
+            f"{item_dir}: the item records no chapter selection, so it cannot "
+            f"be checked; updating it with {describe_selection(selection)}. "
+            "Re-run it once with its original --chapters to record them."
+        )
+        return
+    if not same_selection(recorded, selection) and not replace:
+        raise SelectionConflict(
+            f"Library item {item_dir.relative_to(library_root)} holds "
+            f"{describe_selection(recorded)}; this run is "
+            f"{describe_selection(selection)}"
+        )
+
+
 def retained_ebook_name(item_dir: Path, planned_name: str) -> str:
     """The ebook file name a Re-publish of *item_dir* writes.
 
@@ -308,6 +358,7 @@ def _republish(
     identity: Optional[ItemIdentity],
     ebook: Optional[str],
     extra: Optional[dict[str, Any]],
+    selection: Optional[str] = None,
 ) -> Path:
     """Update an existing Library item in place, keeping its folder path.
 
@@ -351,7 +402,9 @@ def _republish(
             logger.info(f"Removed {name}: no longer part of this book.")
 
     folder = manifest.get("folder") or item_dir.relative_to(library_root).as_posix()
-    _write_manifest(item_dir, folder, identity, written, ebook or old_ebook, extra)
+    _write_manifest(
+        item_dir, folder, identity, written, ebook or old_ebook, extra, selection
+    )
     logger.info(f"Re-published Library item: {item_dir}")
     return item_dir
 
@@ -366,6 +419,8 @@ def publish_library_item(
     identity: Optional[ItemIdentity] = None,
     manifest_extra: Optional[dict[str, Any]] = None,
     folder_title: Optional[str] = None,
+    selection: Optional[str] = None,
+    replace: bool = False,
 ) -> Path:
     """Publish a Library item under *library_root*, or Re-publish an existing one.
 
@@ -381,6 +436,9 @@ def publish_library_item(
             exists, it is updated in place and keeps its folder path.
         manifest_extra: Extra keys for the Item manifest (provenance, ...).
         folder_title: Folder name used instead of the title (``Title [pt]``).
+        selection: The chapters this run narrated (``selection_label``), None
+            for the whole book. Recorded in the manifest.
+        replace: Re-publish over an item made from other chapters.
 
     Returns:
         The Library item folder.
@@ -388,6 +446,8 @@ def publish_library_item(
     Raises:
         FileExistsError: When the target folder exists but is not this book's
             Library item (no matching manifest).
+        SelectionConflict: When the existing item was made from other
+            chapters than *selection* and *replace* is not set.
         ValueError: When there is no audio to publish.
     """
     if not audio_files:
@@ -399,10 +459,17 @@ def publish_library_item(
     if identity is not None:
         existing = find_library_item(library_root, identity, metadata.language)
         if existing is not None:
+            check_selection(library_root, existing, selection, replace)
             # _republish writes *identity*, so a legacy manifest found
             # through the source language is corrected in place.
             return _republish(
-                library_root, existing, planned, identity, ebook, manifest_extra
+                library_root,
+                existing,
+                planned,
+                identity,
+                ebook,
+                manifest_extra,
+                selection,
             )
 
     final_dir = library_root / item_relative_dir(metadata, folder_title)
@@ -420,7 +487,9 @@ def publish_library_item(
         # The manifest goes in before the rename, so the item never appears
         # in the library without it.
         folder = final_dir.relative_to(library_root).as_posix()
-        _write_manifest(staging, folder, identity, written, ebook, manifest_extra)
+        _write_manifest(
+            staging, folder, identity, written, ebook, manifest_extra, selection
+        )
         final_dir.parent.mkdir(parents=True, exist_ok=True)
         os.rename(staging, final_dir)
     except BaseException:

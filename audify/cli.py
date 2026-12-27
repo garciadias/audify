@@ -358,6 +358,14 @@ def _contains_audio_artifacts(output_path: Path) -> bool:
     "ebook, cover.jpg and metadata.json). Must be separate from --output.",
 )
 @click.option(
+    "--replace-item",
+    is_flag=True,
+    default=False,
+    help="With --library-root: replace the book's Library item even when it "
+    "was made from other chapters (a full book and a --chapters run). Without "
+    "it, such a run is not published and its M4B stays in the work folder.",
+)
+@click.option(
     "--tts-provider",
     "-tp",
     type=click.Choice(AVAILABLE_TTS_PROVIDERS, case_sensitive=False),
@@ -485,6 +493,7 @@ def cli(
     confirm: bool,
     output: str | None,
     library_root: str | None,
+    replace_item: bool,
     tts_provider: str,
     task: str,
     prompt_file: str | None,
@@ -842,6 +851,7 @@ def cli(
                 fidelity_check=fidelity_check,
                 library_root=library_root,
                 chapter_selection=chapter_selection,
+                replace_item=replace_item,
             )
             if graph:
                 from audify.qa.graph import run_graph

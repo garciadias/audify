@@ -266,3 +266,113 @@ def test_a_real_translation_is_not_taken_for_the_book_itself(tmp_path):
     assert original.name == "The Book"
     pt = json.loads((translated / MANIFEST).read_text())
     assert pt["identity"]["language"] == "pt"
+
+
+def _publish(root, tmp_path, content, **kw):
+    work = tmp_path / f"w-{content.decode()}"
+    return publish_library_item(
+        root,
+        _meta(),
+        [_file(work / "book.m4b", content)],
+        identity=ItemIdentity("v1:sel", "book"),
+        **kw,
+    )
+
+
+def test_a_different_selection_does_not_replace_an_item(tmp_path):
+    from audify.library.publish import SelectionConflict
+
+    root = tmp_path / "library"
+    item = _publish(root, tmp_path, b"full")
+    assert json.loads((item / MANIFEST).read_text())["selection"] is None
+    with pytest.raises(SelectionConflict) as err:
+        _publish(root, tmp_path, b"part", selection="3-5")
+    assert "the whole book" in str(err.value)
+    assert "chapters 3-5" in str(err.value)
+    assert "Ann Author/The Book" in str(err.value)
+    assert (item / "The Book.m4b").read_bytes() == b"full"
+    assert json.loads((item / MANIFEST).read_text())["selection"] is None
+
+
+def test_the_same_selection_republishes_in_place(tmp_path):
+    root = tmp_path / "library"
+    item = _publish(root, tmp_path, b"one", selection="2-14")
+    again = _publish(root, tmp_path, b"two", selection="2-14")
+    assert again == item
+    assert (item / "The Book.m4b").read_bytes() == b"two"
+    assert json.loads((item / MANIFEST).read_text())["selection"] == "2-14"
+
+
+def test_replace_overrides_a_different_selection(tmp_path):
+    root = tmp_path / "library"
+    item = _publish(root, tmp_path, b"full")
+    again = _publish(root, tmp_path, b"part", selection="3-5", replace=True)
+    assert again == item
+    assert (item / "The Book.m4b").read_bytes() == b"part"
+    assert json.loads((item / MANIFEST).read_text())["selection"] == "3-5"
+
+
+def test_a_manifest_without_selection_republishes_and_records_it(
+    tmp_path, caplog
+):
+    root = tmp_path / "library"
+    item = _publish(root, tmp_path, b"old", selection="2-14")
+    manifest = json.loads((item / MANIFEST).read_text())
+    del manifest["selection"]  # published before selections were recorded
+    (item / MANIFEST).write_text(json.dumps(manifest))
+    with caplog.at_level("WARNING"):
+        again = _publish(root, tmp_path, b"new", selection="2-14")
+    assert again == item
+    assert (item / "The Book.m4b").read_bytes() == b"new"
+    assert json.loads((item / MANIFEST).read_text())["selection"] == "2-14"
+    assert any("selection" in r.getMessage() for r in caplog.records)
+
+
+def _legacy_adopted(root, tmp_path, source_folder):
+    """An item adopted before selections were recorded."""
+    item = _publish(root, tmp_path, b"old")
+    manifest = json.loads((item / MANIFEST).read_text())
+    del manifest["selection"]
+    manifest["adopted_from"] = [f"/data/output/{source_folder}/novel.m4b"]
+    (item / MANIFEST).write_text(json.dumps(manifest))
+    return item
+
+
+def test_a_legacy_adopted_full_book_refuses_a_selection(tmp_path):
+    from audify.library.publish import SelectionConflict
+
+    root = tmp_path / "library"
+    item = _legacy_adopted(root, tmp_path, "novel")
+    with pytest.raises(SelectionConflict, match="the whole book"):
+        _publish(root, tmp_path, b"part", selection="3-5")
+    assert (item / "The Book.m4b").read_bytes() == b"old"
+
+
+def test_a_legacy_adopted_selection_republishes_the_same_chapters(tmp_path):
+    root = tmp_path / "library"
+    item = _legacy_adopted(root, tmp_path, "novel_chapters_3-5")
+    assert _publish(root, tmp_path, b"new", selection="3-5") == item
+    assert (item / "The Book.m4b").read_bytes() == b"new"
+    assert json.loads((item / MANIFEST).read_text())["selection"] == "3-5"
+
+
+def test_an_adopted_long_selection_accepts_the_same_chapters(tmp_path):
+    """Adopt records a long selection as the folder's digest; a run of the
+    same --chapters records the full list and is the same selection."""
+    from audify.utils.chapter_selection import (
+        folder_selection,
+        selection_folder_suffix,
+        selection_label,
+    )
+
+    numbers = list(range(1, 60, 2))
+    root = tmp_path / "library"
+    item = _publish(
+        root,
+        tmp_path,
+        b"old",
+        selection=folder_selection("novel" + selection_folder_suffix(numbers)),
+    )
+    again = _publish(root, tmp_path, b"new", selection=selection_label(numbers, None))
+    assert again == item
+    assert (item / "The Book.m4b").read_bytes() == b"new"
