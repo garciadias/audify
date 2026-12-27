@@ -15,7 +15,7 @@ import os
 import shutil
 import warnings
 from pathlib import Path
-from typing import Optional
+from typing import NoReturn, Optional
 
 import click
 import requests
@@ -236,6 +236,100 @@ def _ensure_output_synced_to_host_data(
 
     logger.info(f"Copied output artifact to host-visible path: {target}")
     return target
+
+
+def _report_settings(
+    lines: list[str],
+    logger: logging.Logger,
+    terminal_width: int,
+    header: str | None = None,
+) -> None:
+    """Print the settings of a run and mirror them to the log.
+
+    The echoing pass and the logging pass stay separate passes so that a
+    verbose run, where the log reaches stdout as well, still prints the
+    whole settings block before its mirrored copy.
+    """
+    click.echo("=" * terminal_width)
+    if header:
+        click.echo(header.center(terminal_width))
+        click.echo("=" * terminal_width)
+    for line in lines:
+        click.echo(line)
+    click.echo("=" * terminal_width)
+
+    if header:
+        logger.info(header)
+    for line in lines:
+        logger.info(line)
+
+
+def _finish_run(
+    output_path: Path,
+    mode: str,
+    logger: logging.Logger,
+    terminal_width: int,
+    completion_message: str,
+) -> None:
+    """Sync, check and announce the artefacts a finished run produced.
+
+    Leaves with status 1 when a run that should have produced audio
+    produced none.
+    """
+    output_path = _ensure_output_synced_to_host_data(output_path, logger)
+
+    if mode != "process":
+        if output_path.exists() and not _contains_audio_artifacts(output_path):
+            message = (
+                "No audio artifacts were generated in the output "
+                "directory. Check TTS/LLM logs for errors and verify "
+                "provider settings."
+            )
+            logger.error(message)
+            click.echo(f"Error: {message}", err=True)
+            click.echo(f"Output directory: {output_path}", err=True)
+            raise SystemExit(1)
+
+    # Find the M4B file in the output directory
+    m4b_files = list(output_path.glob("*.m4b"))
+    m4b_path = m4b_files[0] if m4b_files else None
+
+    click.echo("\n" + "=" * terminal_width)
+    click.echo("✓ Audiobook creation complete!".center(terminal_width))
+    click.echo("=" * terminal_width)
+    if m4b_path:
+        click.echo(f"M4B file: {m4b_path}")
+    click.echo(f"Output directory: {output_path}")
+    click.echo("=" * terminal_width)
+
+    logger.info("\n" + "=" * terminal_width)
+    logger.info(completion_message)
+    logger.info(f"Output directory: {output_path}")
+    if m4b_path:
+        logger.info(f"M4B file: {m4b_path}")
+    logger.info("=" * terminal_width)
+
+
+def _handle_run_failure(
+    error: BaseException,
+    logger: logging.Logger,
+    llm_model: str,
+    cancelled_message: str,
+) -> NoReturn:
+    """Log a cancelled or failed run and leave with status 1.
+
+    Nothing is echoed: both arms report through the log only, as they
+    always have.
+    """
+    if isinstance(error, KeyboardInterrupt):
+        logger.info(cancelled_message)
+    else:
+        logger.error(f"Error: {error}")
+        logger.error("Please check your configuration and try again.")
+        if "Could not connect to LLM" in str(error):
+            logger.error("Tip: Make sure Ollama is running: ollama serve")
+            logger.error(f"  ollama pull {llm_model}")
+    raise SystemExit(1)
 
 
 def _contains_audio_artifacts(output_path: Path) -> bool:
@@ -689,39 +783,31 @@ def cli(
     path_obj = _stage_input_to_host_data(path_obj, logger)
     path_str = str(path_obj)
 
-    click.echo("=" * terminal_width)
+    settings_lines = [
+        f"Language: {language}",
+        f"LLM Model: {effective_llm_model}",
+        f"TTS Provider: {tts_provider}",
+        f"Task: {task}",
+        f"Mode: {mode}",
+    ]
+    if prompt_file:
+        settings_lines.append(f"Prompt file: {prompt_file}")
+    if translate:
+        settings_lines.append(f"Translation: {language} -> {translate}")
 
     if path_obj.is_dir():
-        click.echo("Directory Mode: Processing multiple files".center(terminal_width))
-        click.echo("=" * terminal_width)
-        click.echo(f"Source directory: {path_str}")
-        click.echo(f"Language: {language}")
-        click.echo(f"LLM Model: {effective_llm_model}")
-        click.echo(f"TTS Provider: {tts_provider}")
-        click.echo(f"Task: {task}")
-        click.echo(f"Mode: {mode}")
-        if prompt_file:
-            click.echo(f"Prompt file: {prompt_file}")
-        if translate:
-            click.echo(f"Translation: {language} -> {translate}")
+        directory_lines = [f"Source directory: {path_str}", *settings_lines]
         if chapter_selection:
-            click.echo(
+            directory_lines.append(
                 "Warning: --chapters applies to a single EPUB and is ignored "
                 "in directory mode."
             )
-
-        click.echo("=" * terminal_width)
-        logger.info("Directory Mode: Processing multiple files")
-        logger.info(f"Source directory: {path_str}")
-        logger.info(f"Language: {language}")
-        logger.info(f"LLM Model: {effective_llm_model}")
-        logger.info(f"TTS Provider: {tts_provider}")
-        logger.info(f"Task: {task}")
-        logger.info(f"Mode: {mode}")
-        if prompt_file:
-            logger.info(f"Prompt file: {prompt_file}")
-        if translate:
-            logger.info(f"Translation: {language} -> {translate}")
+        _report_settings(
+            directory_lines,
+            logger,
+            terminal_width,
+            header="Directory Mode: Processing multiple files",
+        )
 
         try:
             dir_creator = DirectoryAudiobookCreator(
@@ -741,93 +827,37 @@ def cli(
                 mode=mode,
                 warn_stop=warn_stop,
             )
-            output_path = dir_creator.synthesize()
-            output_path = _ensure_output_synced_to_host_data(
-                Path(output_path),
+            _finish_run(
+                Path(dir_creator.synthesize()),
+                mode,
                 logger,
+                terminal_width,
+                "Directory audiobook creation complete!",
             )
-
-            if mode != "process":
-                if output_path.exists() and not _contains_audio_artifacts(output_path):
-                    message = (
-                        "No audio artifacts were generated in the output "
-                        "directory. Check TTS/LLM logs for errors and verify "
-                        "provider settings."
-                    )
-                    logger.error(message)
-                    click.echo(f"Error: {message}", err=True)
-                    click.echo(f"Output directory: {output_path}", err=True)
-                    raise SystemExit(1)
-
-            # Find the M4B file in the output directory
-            m4b_files = list(output_path.glob("*.m4b"))
-            m4b_path = m4b_files[0] if m4b_files else None
-
-            click.echo("\n" + "=" * terminal_width)
-            click.echo("✓ Audiobook creation complete!".center(terminal_width))
-            click.echo("=" * terminal_width)
-            if m4b_path:
-                click.echo(f"M4B file: {m4b_path}")
-            click.echo(f"Output directory: {output_path}")
-            click.echo("=" * terminal_width)
-
-            logger.info("\n" + "=" * terminal_width)
-            logger.info("Directory audiobook creation complete!")
-            logger.info(f"Output directory: {output_path}")
-            if m4b_path:
-                logger.info(f"M4B file: {m4b_path}")
-            logger.info("=" * terminal_width)
-
-        except KeyboardInterrupt:
-            logger.info("Directory audiobook creation cancelled by user.")
-            raise SystemExit(1)
-        except Exception as e:
-            logger.error(f"Error: {e}")
-            logger.error("Please check your configuration and try again.")
-            if "Could not connect to LLM" in str(e):
-                logger.error("Tip: Make sure Ollama is running: ollama serve")
-                logger.error(f"  ollama pull {effective_llm_model}")
-            raise SystemExit(1)
+        except (KeyboardInterrupt, Exception) as e:
+            _handle_run_failure(
+                e,
+                logger,
+                effective_llm_model,
+                "Directory audiobook creation cancelled by user.",
+            )
 
     else:
         file_extension = get_file_extension(path_str)
 
-        click.echo(f"Source file: {path_str}")
-        click.echo(f"Language: {language}")
-        click.echo(f"LLM Model: {effective_llm_model}")
-        click.echo(f"TTS Provider: {tts_provider}")
-        click.echo(f"Task: {task}")
-        click.echo(f"Mode: {mode}")
-        if prompt_file:
-            click.echo(f"Prompt file: {prompt_file}")
-        if translate:
-            click.echo(f"Translation: {language} -> {translate}")
+        file_lines = [f"Source file: {path_str}", *settings_lines]
         if max_chapters:
-            click.echo(f"Max episodes: {max_chapters}")
+            file_lines.append(f"Max episodes: {max_chapters}")
         if chapter_selection:
             if file_extension == ".epub":
-                click.echo(
+                file_lines.append(
                     f"Chapters: {format_chapter_selection(chapter_selection)}"
                 )
             else:
-                click.echo("Warning: --chapters applies to EPUB only; ignored.")
-
-        click.echo("=" * terminal_width)
-
-        logger.info(f"Source file: {path_str}")
-        logger.info(f"Language: {language}")
-        logger.info(f"LLM Model: {effective_llm_model}")
-        logger.info(f"TTS Provider: {tts_provider}")
-        logger.info(f"Task: {task}")
-        logger.info(f"Mode: {mode}")
-        if prompt_file:
-            logger.info(f"Prompt file: {prompt_file}")
-        if translate:
-            logger.info(f"Translation: {language} -> {translate}")
-        if max_chapters:
-            logger.info(f"Max episodes: {max_chapters}")
-        if chapter_selection:
-            logger.info(f"Chapters: {format_chapter_selection(chapter_selection)}")
+                file_lines.append(
+                    "Warning: --chapters applies to EPUB only; ignored."
+                )
+        _report_settings(file_lines, logger, terminal_width)
 
         try:
             creator = convert_module.get_creator(
@@ -863,52 +893,20 @@ def cli(
                     creator.progress.stop()
             else:
                 output_path = creator.synthesize()
-            output_path = _ensure_output_synced_to_host_data(
+            _finish_run(
                 Path(output_path),
+                mode,
                 logger,
+                terminal_width,
+                "Audiobook creation complete!",
             )
-
-            if mode != "process":
-                if output_path.exists() and not _contains_audio_artifacts(output_path):
-                    message = (
-                        "No audio artifacts were generated in the output "
-                        "directory. Check TTS/LLM logs for errors and verify "
-                        "provider settings."
-                    )
-                    logger.error(message)
-                    click.echo(f"Error: {message}", err=True)
-                    click.echo(f"Output directory: {output_path}", err=True)
-                    raise SystemExit(1)
-
-            # Find the M4B file in the output directory
-            m4b_files = list(output_path.glob("*.m4b"))
-            m4b_path = m4b_files[0] if m4b_files else None
-
-            click.echo("\n" + "=" * terminal_width)
-            click.echo("✓ Audiobook creation complete!".center(terminal_width))
-            click.echo("=" * terminal_width)
-            if m4b_path:
-                click.echo(f"M4B file: {m4b_path}")
-            click.echo(f"Output directory: {output_path}")
-            click.echo("=" * terminal_width)
-
-            logger.info("\n" + "=" * terminal_width)
-            logger.info("Audiobook creation complete!")
-            logger.info(f"Output directory: {output_path}")
-            if m4b_path:
-                logger.info(f"M4B file: {m4b_path}")
-            logger.info("=" * terminal_width)
-
-        except KeyboardInterrupt:
-            logger.info("Audiobook creation cancelled by user.")
-            raise SystemExit(1)
-        except Exception as e:
-            logger.error(f"Error: {e}")
-            logger.error("Please check your configuration and try again.")
-            if "Could not connect to LLM" in str(e):
-                logger.error("Tip: Make sure Ollama is running: ollama serve")
-                logger.error(f"  ollama pull {effective_llm_model}")
-            raise SystemExit(1)
+        except (KeyboardInterrupt, Exception) as e:
+            _handle_run_failure(
+                e,
+                logger,
+                effective_llm_model,
+                "Audiobook creation cancelled by user.",
+            )
 
 
 @cli.command("list-tasks")
