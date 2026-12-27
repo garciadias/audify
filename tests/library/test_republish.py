@@ -266,3 +266,63 @@ def test_a_real_translation_is_not_taken_for_the_book_itself(tmp_path):
     assert original.name == "The Book"
     pt = json.loads((translated / MANIFEST).read_text())
     assert pt["identity"]["language"] == "pt"
+
+
+def _publish(root, tmp_path, content, **kw):
+    work = tmp_path / f"w-{content.decode()}"
+    return publish_library_item(
+        root,
+        _meta(),
+        [_file(work / "book.m4b", content)],
+        identity=ItemIdentity("v1:sel", "book"),
+        **kw,
+    )
+
+
+def test_a_different_selection_does_not_replace_an_item(tmp_path):
+    from audify.library.publish import SelectionConflict
+
+    root = tmp_path / "library"
+    item = _publish(root, tmp_path, b"full")
+    assert json.loads((item / MANIFEST).read_text())["selection"] is None
+    with pytest.raises(SelectionConflict) as err:
+        _publish(root, tmp_path, b"part", selection="3-5")
+    assert "the whole book" in str(err.value)
+    assert "chapters 3-5" in str(err.value)
+    assert "Ann Author/The Book" in str(err.value)
+    assert (item / "The Book.m4b").read_bytes() == b"full"
+    assert json.loads((item / MANIFEST).read_text())["selection"] is None
+
+
+def test_the_same_selection_republishes_in_place(tmp_path):
+    root = tmp_path / "library"
+    item = _publish(root, tmp_path, b"one", selection="2-14")
+    again = _publish(root, tmp_path, b"two", selection="2-14")
+    assert again == item
+    assert (item / "The Book.m4b").read_bytes() == b"two"
+    assert json.loads((item / MANIFEST).read_text())["selection"] == "2-14"
+
+
+def test_replace_overrides_a_different_selection(tmp_path):
+    root = tmp_path / "library"
+    item = _publish(root, tmp_path, b"full")
+    again = _publish(root, tmp_path, b"part", selection="3-5", replace=True)
+    assert again == item
+    assert (item / "The Book.m4b").read_bytes() == b"part"
+    assert json.loads((item / MANIFEST).read_text())["selection"] == "3-5"
+
+
+def test_a_manifest_without_selection_republishes_and_records_it(
+    tmp_path, caplog
+):
+    root = tmp_path / "library"
+    item = _publish(root, tmp_path, b"old", selection="2-14")
+    manifest = json.loads((item / MANIFEST).read_text())
+    del manifest["selection"]  # published before selections were recorded
+    (item / MANIFEST).write_text(json.dumps(manifest))
+    with caplog.at_level("WARNING"):
+        again = _publish(root, tmp_path, b"new", selection="2-14")
+    assert again == item
+    assert (item / "The Book.m4b").read_bytes() == b"new"
+    assert json.loads((item / MANIFEST).read_text())["selection"] == "2-14"
+    assert any("selection" in r.getMessage() for r in caplog.records)

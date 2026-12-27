@@ -160,6 +160,28 @@ def selection_folder_suffix(selection: list[int] | None) -> str:
     return f"_chapters_{compact}"
 
 
+def selection_label(
+    selection: list[int] | None, max_chapters: int | None
+) -> str | None:
+    """The chapters a run asked for, in canonical form; None for the whole book.
+
+    ``--chapters 2-14`` gives "2-14" and ``--max-chapters 3`` gives "1-3".
+    It is what the run requested, not a count of what the book has, so it is
+    the same in every mode (a synthesize-only run never reads the chapters).
+    Recorded in the Item manifest, it keeps a partial run from replacing
+    a Library item made from different chapters.
+    """
+    if selection:
+        numbers = sorted(set(selection))
+    elif max_chapters:
+        numbers = list(range(1, max_chapters + 1))
+    else:
+        return None
+    if max_chapters:
+        numbers = numbers[:max_chapters]
+    return format_chapter_selection(numbers)
+
+
 def format_chapter_selection(selection: list[int]) -> str:
     """Render a selection in compact form: [3, 7, 8, 9] -> "3,7-9"."""
     ranges: list[list[int]] = []

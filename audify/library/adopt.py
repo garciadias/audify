@@ -43,12 +43,18 @@ from audify.library.override import OVERRIDE_FILE, apply_override, load_override
 from audify.library.publish import (
     MANIFEST,
     ChapterMark,
+    SelectionConflict,
     audio_names,
+    check_selection,
     ebook_name,
     find_library_item,
     item_relative_dir,
     publish_library_item,
     retained_ebook_name,
+)
+from audify.utils.chapter_selection import (
+    format_chapter_selection,
+    parse_chapter_selection,
 )
 from audify.utils.m4b_builder import run_ffmpeg
 from audify.utils.text import get_file_name_title
@@ -82,6 +88,24 @@ class AdoptPlan:
     note: str = ""
     cover: Optional[Path] = None
     removals: list[Path] = field(default_factory=list)
+    selection: Optional[str] = None  # chapters of a --chapters run
+
+
+def output_selection(name: str) -> Optional[str]:
+    """The chapter selection a ``<book>_chapters_<sel>`` folder was made from.
+
+    The folder writes "3,5,9-11" as "3_5_9-11"; a long selection is
+    shortened to a digest there and is kept in that form.
+    """
+    match = _SELECTION_RE.search(name)
+    if match is None:
+        return None
+    spec = match.group(0)[len("_chapters_") :]
+    try:
+        numbers = parse_chapter_selection(spec.replace("_", ","))
+    except ValueError:
+        return spec
+    return format_chapter_selection(numbers) if numbers else spec
 
 
 def _sha256(path: Path) -> str:
@@ -337,6 +361,12 @@ def plan_adoption(
             "a --chapters run of a book that already has a Library item "
             f"({existing.relative_to(library_root)}); not replacing it"
         )
+    selection = output_selection(output.name)
+    if existing is not None:
+        try:
+            check_selection(library_root, existing, selection)
+        except SelectionConflict as e:
+            raise ValueError(f"{e}; not replacing it") from e
     target = (
         existing.relative_to(library_root) if existing else item_relative_dir(metadata)
     )
@@ -363,6 +393,7 @@ def plan_adoption(
         note=note,
         cover=cover,
         removals=removals,
+        selection=selection,
     )
 
 
@@ -393,6 +424,7 @@ def apply_adoption(library_root: Path, plan: AdoptPlan) -> Path:
                 "provenance": dict(plan.metadata.provenance),
                 "adopted_from": [str(p) for p in plan.output.audio],
             },
+            selection=plan.selection,
         )
     finally:
         for path in staged:

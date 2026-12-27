@@ -61,6 +61,7 @@ def get_creator(
     fidelity_check: bool = False,
     library_root: str | None = None,
     chapter_selection: list[int] | None = None,
+    replace_item: bool = False,
 ) -> AudiobookCreator:
     """Get the appropriate AudiobookCreator subclass based on file extension.
 
@@ -68,6 +69,8 @@ def get_creator(
         file_extension: The file extension (e.g., '.epub', '.pdf').
         chapter_selection: Chapters to narrate as 1-based numbers (from
             ``--chapters``), EPUB only; None narrates every chapter.
+        replace_item: Re-publish over a Library item made from other
+            chapters (``--replace-item``).
         task: Task name for prompt selection (e.g., 'audiobook', 'podcast').
         prompt_file: Path to a custom prompt file.
 
@@ -98,6 +101,7 @@ def get_creator(
             fidelity_check=fidelity_check,
             library_root=library_root,
             chapter_selection=chapter_selection,
+            replace_item=replace_item,
         )
     elif file_extension == ".pdf":
         # remove max_chapters for PDF
@@ -119,6 +123,7 @@ def get_creator(
             warn_stop=warn_stop,
             fidelity_check=fidelity_check,
             library_root=library_root,
+            replace_item=replace_item,
         )
     else:
         raise TypeError(f"Unsupported file format '{file_extension}'")

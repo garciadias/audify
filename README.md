@@ -535,6 +535,14 @@ is kept, even when the title or author changed. Files you replaced by hand (for
 example `cover.jpg`) are kept. Other tasks publish separate items:
 `Title (Podcast)` for derived works, and `Title [pt]` for `--translate pt`.
 
+The item records which chapters it was made from (`--chapters`,
+`--max-chapters`). A re-run with the same chapters updates it; a run of other
+chapters (say `--chapters 3-5` over the whole book) is not published, so it
+never replaces the full audiobook. The run's M4B stays in its work folder and
+`audify.log` names both selections. Pass `--replace-item` to replace the item
+anyway. Items published before this was recorded are updated as before, with
+a warning.
+
 ### Correcting a book's metadata
 
 Do not fix a book in the Audiobookshelf web UI: the next re-run rewrites

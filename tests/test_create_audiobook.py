@@ -59,6 +59,7 @@ class TestGetCreator:
                 fidelity_check=False,
                 library_root=None,
                 chapter_selection=None,
+                replace_item=False,
             )
 
     def test_get_creator_pdf(self):
@@ -100,6 +101,7 @@ class TestGetCreator:
                 warn_stop=False,
                 fidelity_check=False,
                 library_root=None,
+                replace_item=False,
                 # Note: max_chapters is not passed to PDF creator
             )
 
