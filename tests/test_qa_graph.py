@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from audify import qa as qa_package
 from audify.qa.graph import (
     _strip_mermaid_frontmatter,
     build_graph,
@@ -67,8 +69,8 @@ def _make_creator(tmp_path: Path, chapters: list[str] | None = None) -> MagicMoc
 
     creator.synthesize_episode.side_effect = _synth
 
-    creator._validate_chapters.return_value = None
-    creator._save_chapter_titles.return_value = None
+    creator.validate_chapters.return_value = None
+    creator.save_chapter_titles.return_value = None
     creator.create_m4b.return_value = None
     creator.progress = MagicMock()
 
@@ -223,13 +225,13 @@ class TestRunGraph:
 
 
 class TestPreflightGuard:
-    """`run_graph` invokes `_verify_tts_provider_available` before TTS modes."""
+    """`run_graph` invokes `verify_tts_provider_available` before TTS modes."""
 
     def test_full_mode_runs_preflight(self, tmp_path):
         creator = _make_creator(tmp_path)
         creator.mode = "full"
         run_graph(creator)
-        creator._verify_tts_provider_available.assert_called_once()
+        creator.verify_tts_provider_available.assert_called_once()
 
     def test_synthesize_mode_runs_preflight(self, tmp_path):
         scripts_path = tmp_path / "scripts"
@@ -238,20 +240,20 @@ class TestPreflightGuard:
         creator.mode = "synthesize"
         creator.scripts_path = scripts_path
         run_graph(creator)
-        creator._verify_tts_provider_available.assert_called_once()
+        creator.verify_tts_provider_available.assert_called_once()
 
     def test_process_mode_skips_preflight(self, tmp_path):
         """Process mode performs no TTS, so the preflight is unnecessary."""
         creator = _make_creator(tmp_path)
         creator.mode = "process"
         run_graph(creator)
-        creator._verify_tts_provider_available.assert_not_called()
+        creator.verify_tts_provider_available.assert_not_called()
 
     def test_preflight_failure_aborts_before_graph(self, tmp_path):
         """A failing preflight surfaces as an exception, never reaches read."""
         creator = _make_creator(tmp_path)
         creator.mode = "full"
-        creator._verify_tts_provider_available.side_effect = RuntimeError(
+        creator.verify_tts_provider_available.side_effect = RuntimeError(
             "TTS provider 'kokoro' is not available."
         )
         with pytest.raises(RuntimeError, match="not available"):
@@ -332,7 +334,7 @@ class TestRunGraphModeDispatch:
         creator = _make_creator(tmp_path)
         creator.mode = "synthesize"
         creator.scripts_path = scripts_path
-        creator._load_chapter_titles.return_value = ["Chapter 1", "Chapter 2"]
+        creator.load_chapter_titles.return_value = ["Chapter 1", "Chapter 2"]
 
         run_graph(creator)
 
@@ -519,7 +521,7 @@ class TestResynthesize:
         creator = MagicMock()
         creator.progress = MagicMock()
         creator.episodes_path = tmp_path
-        creator._get_tts_config.return_value.max_text_length = 4000
+        creator.get_tts_config.return_value.max_text_length = 4000
         return creator
 
     def test_skips_episode_without_script(self, tmp_path):
@@ -587,7 +589,7 @@ class TestResynthesize:
         from audify.qa.nodes.synthesize import _tts_base_length
 
         creator = MagicMock()
-        creator._get_tts_config.side_effect = RuntimeError("no config")
+        creator.get_tts_config.side_effect = RuntimeError("no config")
         assert _tts_base_length(creator) is None
 
 
@@ -1019,13 +1021,13 @@ class _FidelityCreator:
         self.synth_titles: list[str | None] = []
         self.m4b_calls = 0
 
-    def _verify_tts_provider_available(self):
+    def verify_tts_provider_available(self):
         return None
 
-    def _load_chapter_titles(self):
+    def load_chapter_titles(self):
         return list(self._titles)
 
-    def _get_tts_config(self):
+    def get_tts_config(self):
         cfg = MagicMock()
         cfg.max_text_length = 4000
         return cfg
@@ -1393,7 +1395,7 @@ class _ScriptValidityCreator:
         self._chapters = chapters
         self._titles = [f"Chapter {i + 1}" for i in range(len(chapters))]
 
-    def _verify_tts_provider_available(self):
+    def verify_tts_provider_available(self):
         return None
 
 
@@ -1772,7 +1774,7 @@ class TestScriptValidityCycle:
         creator.reader.cleaned_text = "\n\n".join(["Chapter one text. " * 200])
         creator.generate_audiobook_script.side_effect = _gen_script
         creator.progress = MagicMock()
-        creator._verify_tts_provider_available.return_value = None
+        creator.verify_tts_provider_available.return_value = None
 
         # Add an LLM client that returns reroute for short scripts
         def _judge(text, prompt, language, temperature):
@@ -1793,8 +1795,8 @@ class TestScriptValidityCycle:
             return p
 
         creator.synthesize_episode.side_effect = _synth
-        creator._validate_chapters.return_value = None
-        creator._save_chapter_titles.return_value = None
+        creator.validate_chapters.return_value = None
+        creator.save_chapter_titles.return_value = None
         creator.create_m4b.return_value = None
 
         with patch("audify.readers.ebook.EpubReader"):
@@ -1846,8 +1848,8 @@ class TestScriptValidityCycle:
         creator.generate_audiobook_script.side_effect = _gen_script
         creator.llm_client = llm
         creator.progress = MagicMock()
-        creator._validate_chapters.return_value = None
-        creator._save_chapter_titles.return_value = None
+        creator.validate_chapters.return_value = None
+        creator.save_chapter_titles.return_value = None
         creator.create_m4b.return_value = None
         creator.synthesize_episode = MagicMock()  # Not called in process mode
 
@@ -2071,9 +2073,9 @@ class TestTextQualityCycle:
         (tmp_path / "dummy.pdf").write_bytes(b"%PDF-1.4 dummy")
         creator.generate_audiobook_script.side_effect = lambda c, n: f"Script for {n}"
         creator.progress = MagicMock()
-        creator._verify_tts_provider_available.return_value = None
-        creator._validate_chapters.return_value = None
-        creator._save_chapter_titles.return_value = None
+        creator.verify_tts_provider_available.return_value = None
+        creator.validate_chapters.return_value = None
+        creator.save_chapter_titles.return_value = None
         creator.create_m4b.return_value = None
         creator.synthesize_episode = MagicMock()
 
@@ -2114,9 +2116,9 @@ class TestTextQualityCycle:
         (tmp_path / "dummy.pdf").write_bytes(b"%PDF-1.4")
         creator.generate_audiobook_script.side_effect = lambda c, n: f"Script for {n}"
         creator.progress = MagicMock()
-        creator._verify_tts_provider_available.return_value = None
-        creator._validate_chapters.return_value = None
-        creator._save_chapter_titles.return_value = None
+        creator.verify_tts_provider_available.return_value = None
+        creator.validate_chapters.return_value = None
+        creator.save_chapter_titles.return_value = None
         creator.create_m4b.return_value = None
         creator.synthesize_episode = MagicMock()
 
@@ -2798,3 +2800,39 @@ class TestTextQualityEscalationExtraction:
 
         monkeypatch.setattr(builtins, "isinstance", _broken_isinstance)
         assert not _is_epub_reader(creator)
+
+
+class TestCreatorInterfaceIsPublic:
+    """The graph drives the creator through public methods only (PIPE-16)."""
+
+    #: ``creator._thing`` and ``state["creator"]._thing``.
+    _PRIVATE_ACCESS = (
+        re.compile(r"\bcreator\s*\.\s*_"),
+        re.compile(r"\[\s*[\"']creator[\"']\s*\]\s*\.\s*_"),
+    )
+
+    def test_no_private_creator_access_in_qa_package(self):
+        """Fail if any module under ``audify/qa/`` reads a creator private.
+
+        Promoting a method on ``AudiobookCreator`` is the fix; reaching into
+        its privates pins the creator's internals in place and breaks the
+        graph silently on a rename.
+        """
+        qa_root = Path(qa_package.__file__).parent
+        modules = sorted(qa_root.rglob("*.py"))
+        # Guard against a vacuous pass if the package ever moves.
+        assert len(modules) > 5, f"no QA modules found under {qa_root}"
+
+        offenders: list[str] = []
+        for module in modules:
+            lines = module.read_text(encoding="utf-8").splitlines()
+            for lineno, line in enumerate(lines, 1):
+                if any(p.search(line) for p in self._PRIVATE_ACCESS):
+                    rel = module.relative_to(qa_root)
+                    offenders.append(f"{rel}:{lineno}: {line.strip()}")
+
+        assert not offenders, (
+            "QA modules must call the creator's public interface; "
+            "promote the method on AudiobookCreator instead of calling "
+            "a private:\n" + "\n".join(offenders)
+        )

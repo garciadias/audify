@@ -61,20 +61,20 @@ def _make_creator(base_path=None, **overrides):
 
 
 # ---------------------------------------------------------------------------
-# _verify_tts_provider_available
+# verify_tts_provider_available
 # ---------------------------------------------------------------------------
 class TestVerifyTTSProviderAvailable:
     def test_skip_when_env_flag_set(self, monkeypatch):
         monkeypatch.setenv("AUDIFY_SKIP_TTS_PREFLIGHT", "1")
         creator = _make_creator()
         # Should not raise even without _tts_config
-        creator._verify_tts_provider_available()
+        creator.verify_tts_provider_available()
 
     def test_skip_when_no_tts_config(self, monkeypatch):
         monkeypatch.delenv("AUDIFY_SKIP_TTS_PREFLIGHT", raising=False)
         creator = _make_creator()
         # No _tts_config attribute → skip silently
-        creator._verify_tts_provider_available()
+        creator.verify_tts_provider_available()
 
     def test_raises_when_unavailable_and_audiobook_task(self, monkeypatch):
         monkeypatch.delenv("AUDIFY_SKIP_TTS_PREFLIGHT", raising=False)
@@ -90,7 +90,7 @@ class TestVerifyTTSProviderAvailable:
         creator._get_tts_config = Mock(return_value=mock_config)
 
         with pytest.raises(RuntimeError, match="not available"):
-            creator._verify_tts_provider_available()
+            creator.verify_tts_provider_available()
 
     def test_warns_when_unavailable_and_non_audiobook_task(self, monkeypatch):
         monkeypatch.delenv("AUDIFY_SKIP_TTS_PREFLIGHT", raising=False)
@@ -106,7 +106,7 @@ class TestVerifyTTSProviderAvailable:
         creator._get_tts_config = Mock(return_value=mock_config)
 
         # Should not raise for non-audiobook task
-        creator._verify_tts_provider_available()
+        creator.verify_tts_provider_available()
 
     def test_raises_when_strict_preflight_env_set(self, monkeypatch):
         monkeypatch.delenv("AUDIFY_SKIP_TTS_PREFLIGHT", raising=False)
@@ -122,7 +122,7 @@ class TestVerifyTTSProviderAvailable:
         creator._get_tts_config = Mock(return_value=mock_config)
 
         with pytest.raises(RuntimeError, match="not available"):
-            creator._verify_tts_provider_available()
+            creator.verify_tts_provider_available()
 
     def test_passes_when_available(self, monkeypatch):
         monkeypatch.delenv("AUDIFY_SKIP_TTS_PREFLIGHT", raising=False)
@@ -135,7 +135,7 @@ class TestVerifyTTSProviderAvailable:
         creator._tts_config = mock_config
         creator._get_tts_config = Mock(return_value=mock_config)
 
-        creator._verify_tts_provider_available()
+        creator.verify_tts_provider_available()
 
     def test_kokoro_specific_guidance_in_error(self, monkeypatch):
         monkeypatch.delenv("AUDIFY_SKIP_TTS_PREFLIGHT", raising=False)
@@ -150,7 +150,7 @@ class TestVerifyTTSProviderAvailable:
         creator._get_tts_config = Mock(return_value=mock_config)
 
         with pytest.raises(RuntimeError, match="Kokoro"):
-            creator._verify_tts_provider_available()
+            creator.verify_tts_provider_available()
 
     def test_no_base_url_in_error(self, monkeypatch):
         """When tts_config has no base_url, error message skips API URL line."""
@@ -165,7 +165,7 @@ class TestVerifyTTSProviderAvailable:
         creator._get_tts_config = Mock(return_value=mock_config)
 
         with pytest.raises(RuntimeError) as exc_info:
-            creator._verify_tts_provider_available()
+            creator.verify_tts_provider_available()
         assert "Configured API URL" not in str(exc_info.value)
 
 
@@ -191,23 +191,23 @@ class TestSpeechProbePreflight:
     def test_failed_probe_stops_an_audiobook(self):
         creator, _ = self._creator("audiobook", "HTTP 400: voice 'Clarice' not found")
         with pytest.raises(RuntimeError, match="cannot synthesize.*Clarice"):
-            creator._verify_tts_provider_available()
+            creator.verify_tts_provider_available()
 
     def test_failed_probe_warns_for_other_tasks(self, caplog):
         creator, _ = self._creator("podcast", "HTTP 404: model not found")
         with caplog.at_level("WARNING"):
-            creator._verify_tts_provider_available()
+            creator.verify_tts_provider_available()
         assert "model not found" in caplog.text
 
     def test_passing_probe_is_silent(self):
         creator, config = self._creator("audiobook", None)
-        creator._verify_tts_provider_available()
+        creator.verify_tts_provider_available()
         config.probe_speech.assert_called_once()
 
     def test_unavailable_provider_is_not_probed(self):
         creator, config = self._creator("podcast", None)
         config.is_available.return_value = False
-        creator._verify_tts_provider_available()
+        creator.verify_tts_provider_available()
         config.probe_speech.assert_not_called()
 
     def test_other_providers_are_not_probed(self):
@@ -216,57 +216,57 @@ class TestSpeechProbePreflight:
         creator = _make_creator(task_name="audiobook", tts_provider="openai")
         creator._tts_config = config
         creator._get_tts_config = Mock(return_value=config)
-        creator._verify_tts_provider_available()
+        creator.verify_tts_provider_available()
         config.probe_speech.assert_not_called()
 
 
 # ---------------------------------------------------------------------------
-# _save_chapter_titles / _load_chapter_titles
+# save_chapter_titles / load_chapter_titles
 # ---------------------------------------------------------------------------
 class TestChapterTitlesPersistence:
     def test_save_and_load(self, tmp_path):
         creator = _make_creator(scripts_path=tmp_path)
         creator.chapter_titles = ["Intro", "Chapter 1", "Epilogue"]
-        creator._save_chapter_titles()
+        creator.save_chapter_titles()
 
-        loaded = creator._load_chapter_titles()
+        loaded = creator.load_chapter_titles()
         assert loaded == ["Intro", "Chapter 1", "Epilogue"]
 
     def test_load_missing_file(self, tmp_path):
         creator = _make_creator(scripts_path=tmp_path)
-        assert creator._load_chapter_titles() == []
+        assert creator.load_chapter_titles() == []
 
     def test_load_corrupt_json(self, tmp_path):
         (tmp_path / "chapter_titles.json").write_text("{bad json", encoding="utf-8")
         creator = _make_creator(scripts_path=tmp_path)
-        assert creator._load_chapter_titles() == []
+        assert creator.load_chapter_titles() == []
 
     def test_save_io_error(self, tmp_path):
         """IOError during save should warn, not crash."""
         creator = _make_creator(scripts_path=tmp_path / "nonexistent")
         creator.chapter_titles = ["A"]
         # scripts_path doesn't exist → IOError
-        creator._save_chapter_titles()  # should not raise
+        creator.save_chapter_titles()  # should not raise
 
 
 # ---------------------------------------------------------------------------
-# _validate_chapters
+# validate_chapters
 # ---------------------------------------------------------------------------
 class TestValidateChapters:
     def test_empty_list(self):
         creator = _make_creator()
-        assert creator._validate_chapters([]) == []
+        assert creator.validate_chapters([]) == []
 
     def test_all_sufficient(self):
         creator = _make_creator()
         counts = [("Ch1", 500), ("Ch2", 300)]
-        flagged = creator._validate_chapters(counts)
+        flagged = creator.validate_chapters(counts)
         assert flagged == []
 
     def test_short_chapters_flagged(self):
         creator = _make_creator()
         counts = [("Intro", 50), ("Ch1", 500), ("Outro", 10)]
-        flagged = creator._validate_chapters(counts)
+        flagged = creator.validate_chapters(counts)
         assert len(flagged) == 2
         assert flagged[0][0] == "Intro"
         assert flagged[1][0] == "Outro"
@@ -276,7 +276,7 @@ class TestValidateChapters:
         creator = _make_creator()
         long_title = "A" * 60
         counts = [(long_title, 500)]
-        flagged = creator._validate_chapters(counts)
+        flagged = creator.validate_chapters(counts)
         assert flagged == []
 
 
