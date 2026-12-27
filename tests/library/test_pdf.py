@@ -8,8 +8,9 @@ from reportlab.pdfgen import canvas
 from audify.audiobook_creator import AudiobookCreator
 from audify.library.identity import ItemIdentity
 from audify.library.metadata import book_metadata_from_pdf, title_from_filename
-from audify.library.publish import find_library_item, publish_library_item
+from audify.library.publish import find_library_item, publish_item
 from tests.fixtures.creators import make_creator
+from tests.fixtures.publishing import make_request
 
 
 def _pdf(
@@ -150,8 +151,14 @@ def test_rerunning_the_same_pdf_finds_the_same_item(tmp_path):
     key = _creator(tmp_path, pdf)._book_key()
     assert key is not None
     identity = ItemIdentity(key, task="book")
-    item = publish_library_item(
-        root, book_metadata_from_pdf(pdf), [audio], source_ebook=pdf, identity=identity
+    item = publish_item(
+        make_request(
+            root,
+            book_metadata_from_pdf(pdf),
+            [audio],
+            source_ebook=pdf,
+            book_key=identity.book_key,
+        )
     )
     assert (item / "A Book.pdf").exists()
 

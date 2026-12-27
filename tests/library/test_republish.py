@@ -14,8 +14,9 @@ from audify.library.identity import (
     book_key_from_text,
 )
 from audify.library.metadata import BookMetadata
-from audify.library.publish import MANIFEST, find_library_item, publish_library_item
+from audify.library.publish import MANIFEST, find_library_item, publish_item
 from tests.fixtures.books import Chapter, make_epub
+from tests.fixtures.publishing import make_request
 
 
 def _write_epub(path: Path, title: str, author: str, text: str) -> Path:
@@ -73,8 +74,15 @@ def first_publish(tmp_path):
     cover = _file(tmp_path / "work" / "cover.jpg", b"cover-1")
     audio = _file(tmp_path / "work" / "book.m4b", b"audio-1")
     identity = ItemIdentity(book_key="v1:abc", task="book")
-    item = publish_library_item(
-        root, _meta(), [audio], source_ebook=ebook, cover=cover, identity=identity
+    item = publish_item(
+        make_request(
+            root,
+            _meta(),
+            [audio],
+            source_ebook=ebook,
+            cover=cover,
+            book_key=identity.book_key,
+        )
     )
     return root, item, identity, tmp_path
 
@@ -98,12 +106,14 @@ def test_manifest_records_identity_folder_and_hashes(first_publish):
 def test_republish_keeps_the_folder_when_title_and_author_change(first_publish):
     root, item, identity, tmp_path = first_publish
     audio = _file(tmp_path / "work2" / "book.m4b", b"audio-2")
-    again = publish_library_item(
-        root,
-        _meta(title="Renamed", authors=["Clara E. Mattei"]),
-        [audio],
-        source_ebook=tmp_path / "work" / "book.epub",
-        identity=identity,
+    again = publish_item(
+        make_request(
+            root,
+            _meta(title="Renamed", authors=["Clara E. Mattei"]),
+            [audio],
+            source_ebook=tmp_path / "work" / "book.epub",
+            book_key=identity.book_key,
+        )
     )
     assert again == item
     data = json.loads((item / "metadata.json").read_text())
@@ -122,13 +132,15 @@ def test_hand_replaced_cover_survives_republish(first_publish, caplog):
     (item / "cover.jpg").write_bytes(b"my-own-cover")
     new_cover = _file(tmp_path / "work2" / "cover.jpg", b"cover-2")
     with caplog.at_level(logging.WARNING):
-        publish_library_item(
-            root,
-            _meta(),
-            [_file(tmp_path / "work2" / "book.m4b", b"audio-2")],
-            source_ebook=tmp_path / "work" / "book.epub",
-            cover=new_cover,
-            identity=identity,
+        publish_item(
+            make_request(
+                root,
+                _meta(),
+                [_file(tmp_path / "work2" / "book.m4b", b"audio-2")],
+                source_ebook=tmp_path / "work" / "book.epub",
+                cover=new_cover,
+                book_key=identity.book_key,
+            )
         )
     assert (item / "cover.jpg").read_bytes() == b"my-own-cover"
     assert "cover.jpg" in caplog.text
@@ -139,13 +151,15 @@ def test_hand_replaced_cover_survives_republish(first_publish, caplog):
 
 def test_unmodified_files_are_replaced(first_publish):
     root, item, identity, tmp_path = first_publish
-    publish_library_item(
-        root,
-        _meta(),
-        [_file(tmp_path / "work2" / "book.m4b", b"audio-2")],
-        source_ebook=tmp_path / "work" / "book.epub",
-        cover=_file(tmp_path / "work2" / "cover.jpg", b"cover-2"),
-        identity=identity,
+    publish_item(
+        make_request(
+            root,
+            _meta(),
+            [_file(tmp_path / "work2" / "book.m4b", b"audio-2")],
+            source_ebook=tmp_path / "work" / "book.epub",
+            cover=_file(tmp_path / "work2" / "cover.jpg", b"cover-2"),
+            book_key=identity.book_key,
+        )
     )
     assert (item / "The Book.m4b").read_bytes() == b"audio-2"
     assert (item / "cover.jpg").read_bytes() == b"cover-2"
@@ -153,12 +167,14 @@ def test_unmodified_files_are_replaced(first_publish):
 
 def test_republish_never_deletes_the_source_ebook(first_publish):
     root, item, identity, tmp_path = first_publish
-    publish_library_item(
-        root,
-        _meta(),
-        [_file(tmp_path / "work2" / "book.m4b", b"audio-2")],
-        source_ebook=None,
-        identity=identity,
+    publish_item(
+        make_request(
+            root,
+            _meta(),
+            [_file(tmp_path / "work2" / "book.m4b", b"audio-2")],
+            source_ebook=None,
+            book_key=identity.book_key,
+        )
     )
     assert (item / "The Book.epub").read_bytes() == b"ebook"
 
@@ -166,11 +182,13 @@ def test_republish_never_deletes_the_source_ebook(first_publish):
 def test_files_audify_did_not_write_are_untouched(first_publish):
     root, item, identity, tmp_path = first_publish
     (item / "notes.txt").write_text("mine")
-    publish_library_item(
-        root,
-        _meta(),
-        [_file(tmp_path / "work2" / "book.m4b", b"audio-2")],
-        identity=identity,
+    publish_item(
+        make_request(
+            root,
+            _meta(),
+            [_file(tmp_path / "work2" / "book.m4b", b"audio-2")],
+            book_key=identity.book_key,
+        )
     )
     assert (item / "notes.txt").read_text() == "mine"
 
@@ -178,11 +196,14 @@ def test_files_audify_did_not_write_are_untouched(first_publish):
 def test_other_rendition_is_a_separate_item(first_publish):
     root, item, identity, tmp_path = first_publish
     podcast = ItemIdentity(book_key=identity.book_key, task="podcast")
-    other = publish_library_item(
-        root,
-        _meta(title="The Book (Podcast)"),
-        [_file(tmp_path / "work3" / "p.m4b", b"pod")],
-        identity=podcast,
+    other = publish_item(
+        make_request(
+            root,
+            _meta(title="The Book (Podcast)"),
+            [_file(tmp_path / "work3" / "p.m4b", b"pod")],
+            book_key=podcast.book_key,
+            task="podcast",
+        )
     )
     assert other != item
     assert find_library_item(root, podcast) == other
@@ -193,11 +214,13 @@ def test_folder_without_manifest_is_never_overwritten(tmp_path):
     root = tmp_path / "library"
     (root / "Ann Author" / "The Book").mkdir(parents=True)
     with pytest.raises(FileExistsError):
-        publish_library_item(
-            root,
-            _meta(),
-            [_file(tmp_path / "work" / "a.m4b", b"a")],
-            identity=ItemIdentity(book_key="v1:new", task="book"),
+        publish_item(
+            make_request(
+                root,
+                _meta(),
+                [_file(tmp_path / "work" / "a.m4b", b"a")],
+                book_key="v1:new",
+            )
         )
 
 
@@ -211,12 +234,14 @@ def test_republish_keeps_the_ebook_name_an_item_already_has(first_publish):
     manifest["files"]["book.epub"] = manifest["files"].pop("The Book.epub")
     (item / MANIFEST).write_text(json.dumps(manifest))
 
-    publish_library_item(
-        root,
-        _meta(),
-        [_file(tmp_path / "work2" / "book.m4b", b"audio-2")],
-        source_ebook=tmp_path / "work" / "book.epub",
-        identity=identity,
+    publish_item(
+        make_request(
+            root,
+            _meta(),
+            [_file(tmp_path / "work2" / "book.m4b", b"audio-2")],
+            source_ebook=tmp_path / "work" / "book.epub",
+            book_key=identity.book_key,
+        )
     )
     assert sorted(p.name for p in item.glob("*.epub")) == ["book.epub"]
     assert json.loads((item / MANIFEST).read_text())["ebook"] == "book.epub"
@@ -226,19 +251,23 @@ def test_a_legacy_same_language_item_is_found_and_its_identity_fixed(tmp_path):
     """Before translation_target, --translate en on an en book recorded
     language "en" in the identity; a run now records None."""
     root = tmp_path / "library"
-    legacy = ItemIdentity("v1:abc", "book", "en")
-    item = publish_library_item(
-        root,
-        _meta(language="en"),
-        [_file(tmp_path / "w1" / "book.m4b", b"audio-1")],
-        identity=legacy,
+    item = publish_item(
+        make_request(
+            root,
+            _meta(language="en"),
+            [_file(tmp_path / "w1" / "book.m4b", b"audio-1")],
+            book_key="v1:abc",
+            translate_to="en",
+        )
     )
     canonical = ItemIdentity("v1:abc", "book", None)
-    again = publish_library_item(
-        root,
-        _meta(language="en"),
-        [_file(tmp_path / "w2" / "book.m4b", b"audio-2")],
-        identity=canonical,
+    again = publish_item(
+        make_request(
+            root,
+            _meta(language="en"),
+            [_file(tmp_path / "w2" / "book.m4b", b"audio-2")],
+            book_key="v1:abc",
+        )
     )
     assert again == item
     manifest = json.loads((item / MANIFEST).read_text())
@@ -248,18 +277,23 @@ def test_a_legacy_same_language_item_is_found_and_its_identity_fixed(tmp_path):
 
 def test_a_real_translation_is_not_taken_for_the_book_itself(tmp_path):
     root = tmp_path / "library"
-    translated = publish_library_item(
-        root,
-        _meta(language="pt"),
-        [_file(tmp_path / "w1" / "book.m4b", b"audio-pt")],
-        identity=ItemIdentity("v1:abc", "book", "pt"),
-        folder_title="The Book [pt]",
+    translated = publish_item(
+        make_request(
+            root,
+            _meta(language="pt"),
+            [_file(tmp_path / "w1" / "book.m4b", b"audio-pt")],
+            book_key="v1:abc",
+            translate_to="pt",
+            folder_title="The Book [pt]",
+        )
     )
-    original = publish_library_item(
-        root,
-        _meta(language="en"),
-        [_file(tmp_path / "w2" / "book.m4b", b"audio-en")],
-        identity=ItemIdentity("v1:abc", "book", None),
+    original = publish_item(
+        make_request(
+            root,
+            _meta(language="en"),
+            [_file(tmp_path / "w2" / "book.m4b", b"audio-en")],
+            book_key="v1:abc",
+        )
     )
     assert original != translated
     assert original.name == "The Book"
@@ -269,12 +303,10 @@ def test_a_real_translation_is_not_taken_for_the_book_itself(tmp_path):
 
 def _publish(root, tmp_path, content, **kw):
     work = tmp_path / f"w-{content.decode()}"
-    return publish_library_item(
-        root,
-        _meta(),
-        [_file(work / "book.m4b", content)],
-        identity=ItemIdentity("v1:sel", "book"),
-        **kw,
+    return publish_item(
+        make_request(
+            root, _meta(), [_file(work / "book.m4b", content)], book_key="v1:sel", **kw
+        )
     )
 
 
@@ -305,7 +337,7 @@ def test_the_same_selection_republishes_in_place(tmp_path):
 def test_replace_overrides_a_different_selection(tmp_path):
     root = tmp_path / "library"
     item = _publish(root, tmp_path, b"full")
-    again = _publish(root, tmp_path, b"part", selection="3-5", replace=True)
+    again = _publish(root, tmp_path, b"part", selection="3-5", replace_item=True)
     assert again == item
     assert (item / "The Book.m4b").read_bytes() == b"part"
     assert json.loads((item / MANIFEST).read_text())["selection"] == "3-5"

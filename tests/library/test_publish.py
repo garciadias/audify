@@ -13,7 +13,6 @@ from audify.library.publish import (
     ChapterMark,
     KeepReason,
     PublishAction,
-    PublishRequest,
     SelectionConflict,
     abs_metadata,
     apply_publish,
@@ -21,12 +20,12 @@ from audify.library.publish import (
     check_separate,
     item_relative_dir,
     plan_publish,
-    publish_library_item,
+    publish_item,
     resolve_library_root,
     safe_name,
 )
-from audify.library.rendition import Rendition
 from tests.fixtures.creators import make_creator, tiny_epub
+from tests.fixtures.publishing import make_request
 
 ABS_KEYS = {
     "tags",
@@ -121,7 +120,9 @@ def test_publish_creates_complete_item(tmp_path):
     ebook = _files(tmp_path, "book.epub")[0]
     cover = _files(tmp_path, "cover.png")[0]
 
-    item = publish_library_item(root, _meta(), audio, source_ebook=ebook, cover=cover)
+    item = publish_item(
+        make_request(root, _meta(), audio, source_ebook=ebook, cover=cover)
+    )
 
     assert item == root / "Clara E. Mattei" / "A Ordem do Capital"
     assert sorted(p.name for p in item.iterdir()) == [
@@ -146,20 +147,20 @@ def test_failed_publish_leaves_nothing_in_the_root(tmp_path, monkeypatch):
 
     monkeypatch.setattr(os, "rename", boom)
     with pytest.raises(OSError, match="disk full"):
-        publish_library_item(root, _meta(), _files(tmp_path, "a.m4b"))
+        publish_item(make_request(root, _meta(), _files(tmp_path, "a.m4b")))
     assert list(root.iterdir()) == []
 
 
 def test_existing_item_is_not_overwritten(tmp_path):
     root = tmp_path / "library"
-    publish_library_item(root, _meta(), _files(tmp_path, "a.m4b"))
+    publish_item(make_request(root, _meta(), _files(tmp_path, "a.m4b")))
     with pytest.raises(FileExistsError):
-        publish_library_item(root, _meta(), _files(tmp_path, "a.m4b"))
+        publish_item(make_request(root, _meta(), _files(tmp_path, "a.m4b")))
 
 
 def test_publish_requires_audio(tmp_path):
     with pytest.raises(ValueError, match="No audio"):
-        publish_library_item(tmp_path / "library", _meta(), [])
+        publish_item(make_request(tmp_path / "library", _meta(), []))
 
 
 def test_library_root_must_be_separate_from_work_dir(tmp_path):
@@ -213,7 +214,7 @@ def test_a_downloaded_ebook_is_named_after_the_book(tmp_path):
     audio = _files(tmp_path, "slug.m4b")
     download = "Ordem{Mattei, Clara}(2023, Boitempo){123} libgen.li.EPUB"
     ebook = _files(tmp_path, download)[0]
-    item = publish_library_item(root, _meta(), audio, source_ebook=ebook)
+    item = publish_item(make_request(root, _meta(), audio, source_ebook=ebook))
     assert (item / "A Ordem do Capital.epub").exists()
     assert json.loads((item / ".audify.json").read_text())["ebook"] == (
         "A Ordem do Capital.epub"
@@ -273,20 +274,11 @@ def _file_with(path, content):
 # --- the plan ------------------------------------------------------------
 
 
-def _request(tmp_path: Path, audio: list[Path], **kw: Any) -> PublishRequest:
+def _request(tmp_path: Path, audio: list[Path], **kw: Any):
+    """A request against ``tmp_path/library``, for a book already keyed."""
     metadata = kw.pop("metadata", None) or _meta()
-    return PublishRequest(
-        library_root=tmp_path / "library",
-        rendition=Rendition(
-            metadata=metadata,
-            folder_title=kw.pop("folder_title", None) or metadata.title,
-            include_ebook=kw.pop("include_ebook", True),
-            task=kw.pop("task", "audiobook"),
-        ),
-        audio=audio,
-        book_key=kw.pop("book_key", "v1:plan"),
-        **kw,
-    )
+    kw.setdefault("book_key", "v1:plan")
+    return make_request(tmp_path / "library", metadata, audio, **kw)
 
 
 def _contents(item: Path) -> set[str]:

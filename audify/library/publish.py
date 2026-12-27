@@ -302,23 +302,6 @@ def _find_item(
     return None
 
 
-def check_selection(
-    library_root: Path,
-    item_dir: Path,
-    selection: Optional[str],
-    replace: bool = False,
-) -> None:
-    """Refuse to Re-publish *item_dir* from other chapters than it was made of.
-
-    Raises:
-        SelectionConflict: When the recorded selection differs and *replace*
-            is not set.
-    """
-    refusal = selection_refusal(library_root, item_dir, selection, replace)
-    if refusal is not None:
-        raise SelectionConflict(refusal)
-
-
 def selection_refusal(
     library_root: Path,
     item_dir: Path,
@@ -709,65 +692,16 @@ def _apply_create(plan: PublishPlan, extra: Optional[dict[str, Any]]) -> Path:
     return final_dir
 
 
-def publish_library_item(
-    library_root: Path,
-    metadata: BookMetadata,
-    audio_files: Sequence[Path],
-    source_ebook: Optional[Path] = None,
-    cover: Optional[Path] = None,
-    chapters: Optional[Sequence[ChapterMark]] = None,
-    identity: Optional[ItemIdentity] = None,
-    manifest_extra: Optional[dict[str, Any]] = None,
-    folder_title: Optional[str] = None,
-    selection: Optional[str] = None,
-    replace: bool = False,
-) -> Path:
-    """Publish a Library item under *library_root*, or Re-publish an existing one.
+def publish_item(request: PublishRequest) -> Path:
+    """Publish *request* and return the Library item folder.
 
-    Args:
-        library_root: The folder the audiobook server scans.
-        metadata: Book metadata; it names the folder and fills metadata.json.
-        audio_files: The M4B, or every Part in order.
-        source_ebook: The EPUB or PDF the run was made from, copied in as the
-            server's ebook. None for a Derived work.
-        cover: Cover image, copied as ``cover.jpg``.
-        chapters: The whole-book chapter list for metadata.json.
-        identity: The Item identity. When an item with this identity already
-            exists, it is updated in place and keeps its folder path.
-        manifest_extra: Extra keys for the Item manifest (provenance, ...).
-        folder_title: Folder name used instead of the title (``Title [pt]``).
-        selection: The chapters this run narrated (``selection_label``), None
-            for the whole book. Recorded in the manifest.
-        replace: Re-publish over an item made from other chapters.
-
-    Returns:
-        The Library item folder.
+    Planning and applying in one call, for a caller that does not show the
+    plan first.
 
     Raises:
         FileExistsError: When the target folder exists but is not this book's
-            Library item (no matching manifest).
-        SelectionConflict: When the existing item was made from other
-            chapters than *selection* and *replace* is not set.
+            Library item (`SelectionConflict` when it is the item and this run
+            narrated other chapters).
         ValueError: When there is no audio to publish.
     """
-    request = PublishRequest(
-        library_root=library_root,
-        rendition=Rendition(
-            metadata=metadata,
-            folder_title=folder_title or metadata.title,
-            include_ebook=source_ebook is not None,
-            # The caller brings a finished identity, so the rendition carries
-            # its kind: rendition_kind leaves a kind unchanged.
-            task=identity.task if identity is not None else "audiobook",
-            translation_target=identity.language if identity is not None else None,
-        ),
-        audio=audio_files,
-        book_key=identity.book_key if identity is not None else None,
-        chapters=chapters or (),
-        source_ebook=source_ebook,
-        cover=cover,
-        selection=selection,
-        replace_item=replace,
-        manifest_extra=manifest_extra or {},
-    )
     return apply_publish(plan_publish(request))

@@ -7,7 +7,7 @@ import pytest
 
 from audify.library.identity import ItemIdentity, item_identity
 from audify.library.metadata import BookMetadata
-from audify.library.publish import publish_library_item
+from audify.library.publish import PublishRequest, publish_item
 from audify.library.rendition import LLM_SCRIPT_TAG, apply_rendition, rendition_kind
 from tests.fixtures.creators import make_creator
 
@@ -77,14 +77,16 @@ def _audio(tmp_path: Path, name: str) -> Path:
 
 
 def _publish(root, tmp_path, ebook, task, llm, lang):
+    """Publish one rendition of one book, as a run would."""
     r = apply_rendition(_meta(), task=task, requires_llm=llm, translate_to=lang)
-    return publish_library_item(
-        root,
-        r.metadata,
-        [_audio(tmp_path, f"{task}-{lang}.m4b")],
-        source_ebook=ebook if r.include_ebook else None,
-        identity=ItemIdentity("v1:same-book", task=rendition_kind(task), language=lang),
-        folder_title=r.folder_title,
+    return publish_item(
+        PublishRequest(
+            library_root=root,
+            rendition=r,
+            audio=[_audio(tmp_path, f"{task}-{lang}.m4b")],
+            book_key="v1:same-book",
+            source_ebook=ebook,
+        )
     )
 
 

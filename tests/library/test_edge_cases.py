@@ -28,11 +28,12 @@ from audify.library.override import apply_override, load_override
 from audify.library.publish import (
     MANIFEST,
     find_library_item,
-    publish_library_item,
+    publish_item,
     read_manifest,
 )
 from audify.readers.pdf import PdfReader
 from tests.fixtures.creators import make_creator, tiny_epub
+from tests.fixtures.publishing import make_request
 
 
 def _file(path: Path, content: bytes = b"x") -> Path:
@@ -52,7 +53,7 @@ def _meta(**kw: Any) -> BookMetadata:
 
 def test_no_audio_is_an_error(tmp_path):
     with pytest.raises(ValueError, match="No audio"):
-        publish_library_item(tmp_path, _meta(), [])
+        publish_item(make_request(tmp_path, _meta(), []))
 
 
 def test_read_manifest_missing_broken_or_not_an_object(tmp_path):
@@ -75,17 +76,21 @@ def test_find_skips_hidden_folders_and_manifests_without_identity(tmp_path):
 def test_republish_keeps_files_audify_did_not_write(tmp_path):
     root = tmp_path / "lib"
     identity = ItemIdentity("v1:k", task="book")
-    item = publish_library_item(
-        root, _meta(), [_file(tmp_path / "a.m4b", b"1")], identity=identity
+    item = publish_item(
+        make_request(
+            root, _meta(), [_file(tmp_path / "a.m4b", b"1")], book_key=identity.book_key
+        )
     )
     # The user drops their own cover in; Audify now also has one to publish.
     (item / "cover.jpg").write_bytes(b"mine")
-    publish_library_item(
-        root,
-        _meta(),
-        [_file(tmp_path / "b.m4b", b"2")],
-        cover=_file(tmp_path / "c.jpg", b"audify"),
-        identity=identity,
+    publish_item(
+        make_request(
+            root,
+            _meta(),
+            [_file(tmp_path / "b.m4b", b"2")],
+            cover=_file(tmp_path / "c.jpg", b"audify"),
+            book_key=identity.book_key,
+        )
     )
     assert (item / "cover.jpg").read_bytes() == b"mine"
 
@@ -97,7 +102,7 @@ def test_failed_publish_tolerates_a_parent_that_cannot_be_removed(tmp_path):
         patch.object(Path, "rmdir", side_effect=OSError("busy")),
         pytest.raises(OSError, match="boom"),
     ):
-        publish_library_item(root, _meta(), [_file(tmp_path / "a.m4b")])
+        publish_item(make_request(root, _meta(), [_file(tmp_path / "a.m4b")]))
     assert not list(root.glob(".audify-publishing-*"))
 
 
