@@ -370,9 +370,8 @@ def test_adoption_resolves_the_ebook_and_the_override(tmp_path):
 
     assert plan.metadata.title == "A Ordem do Capital"
     assert plan.metadata.publisher == "Boitempo"
-    # A defect: adoption never normalises, so the region survives into the
-    # library while every other caller writes "pt".
-    assert plan.metadata.language == "pt-BR"
+    # One ISO 639-1 code, like every other caller: the override wrote pt-BR.
+    assert plan.metadata.language == "pt"
 
 
 def test_adoption_takes_the_cover_from_the_ebook(tmp_path):
