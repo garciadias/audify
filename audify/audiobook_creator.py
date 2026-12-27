@@ -31,9 +31,7 @@ from audify.library.publish import (
     PublishAction,
     PublishRequest,
     apply_publish,
-    check_separate,
     plan_publish,
-    resolve_library_root,
 )
 from audify.library.rendition import (
     Rendition,
@@ -47,6 +45,7 @@ from audify.library.resolve import (
 )
 from audify.readers.ebook import EpubReader
 from audify.readers.pdf import PdfReader
+from audify.run_settings import CLI_DEFAULT_VOICE, PublishTo, RunSettings
 from audify.text_to_speech import BaseSynthesizer, TTSSynthesisError
 from audify.translate import translate_sentence
 from audify.utils.api_config import (
@@ -70,7 +69,6 @@ from audify.utils.constants import (
     MAX_PART_HOURS,
     OLLAMA_API_BASE_URL,
     OLLAMA_DEFAULT_MODEL,
-    OUTPUT_BASE_DIR,
     TTS_MODEL,
 )
 from audify.utils.logging_utils import setup_logging
@@ -399,9 +397,9 @@ class AudiobookCreator(BaseSynthesizer):
 
     def __init__(
         self,
-        path: str | Path,
+        path: Optional[str | Path] = None,
         language: Optional[str] = None,
-        voice: str = "af_bella",
+        voice: str = CLI_DEFAULT_VOICE,
         model_name: str = TTS_MODEL,
         translate: Optional[str] = None,
         save_text: bool = True,  # Default to True for audiobook scripts
@@ -420,8 +418,34 @@ class AudiobookCreator(BaseSynthesizer):
         library_root: Optional[str | Path] = None,
         chapter_selection: Optional[list[int]] = None,
         replace_item: bool = False,
+        *,
+        settings: Optional[RunSettings] = None,
     ):
+        """Build a creator from one settings value, or from the keywords.
+
+        Args:
+            settings: everything this run was asked to do
+                (:class:`~audify.run_settings.RunSettings`), built once at the
+                entry point. It names the source, so *path* is not needed.
+            llm_config: a ready-made LLM configuration, used instead of
+                building one from the Script's model name. It is a
+                collaborator rather than a setting, so it is not part of
+                *settings*.
+
+        Every other keyword is the older way of saying one setting; they are
+        gathered into a settings value when none is given, and ignored when
+        one is. Each is described on
+        :meth:`~audify.run_settings.RunSettings.from_creator_keywords`.
+        """
         self.reader: Union[EpubReader, PdfReader]
+        if settings is not None:
+            path = settings.source
+            # The reader is built with the Script's LLM, before the rest of
+            # the settings are read.
+            llm_base_url = settings.scripting.llm_base_url
+            llm_model = settings.scripting.llm_model
+        if path is None:
+            raise ValueError("A source file is required, as a path or in the settings.")
         file_path = Path(path)
         if llm_config is None and llm_model:
             if llm_model.startswith("api:"):
@@ -439,33 +463,62 @@ class AudiobookCreator(BaseSynthesizer):
         else:
             raise ValueError(f"Unsupported file format: {file_path.suffix}")
 
-        if mode not in ("full", "process", "synthesize"):
-            raise ValueError(
-                f"Invalid mode '{mode}': expected 'full', 'process', or 'synthesize'"
+        if settings is None:
+            settings = RunSettings.from_creator_keywords(
+                file_path,
+                work_dir=output_dir,
+                language=language,
+                voice=voice,
+                voice_model=model_name,
+                tts_provider=tts_provider,
+                translate=translate,
+                task=task,
+                prompt_file=prompt_file,
+                llm_base_url=llm_base_url,
+                llm_model=llm_model,
+                save_text=save_text,
+                mode=mode,
+                chapter_selection=chapter_selection,
+                max_chapters=max_chapters,
+                confirm=confirm,
+                warn_stop=warn_stop,
+                fidelity_check=fidelity_check,
+                library_root=library_root,
+                replace_item=replace_item,
             )
-        self.mode = mode
+        # From here on the run reads its settings from the value, so a run
+        # behaves the same however it was built.
+        self.settings = settings
+        self.mode = settings.mode
 
-        self.language = language if language else detected_language
+        self.language = settings.narration.language or detected_language
         self.resolved_language = self.language
         if not self.language:
             raise ValueError(
                 "Language must be provided or detectable from the file metadata."
             )
 
-        self.output_base_dir = Path(output_dir or OUTPUT_BASE_DIR).resolve()
+        self.output_base_dir = settings.work_dir
         if not self.output_base_dir.exists():
             self.output_base_dir.mkdir(parents=True, exist_ok=True)
-        self.library_root = resolve_library_root(library_root)
-        if self.library_root is not None:
-            check_separate(self.library_root, self.output_base_dir)
+        delivery = settings.delivery
+        self.library_root = (
+            delivery.library_root if isinstance(delivery, PublishTo) else None
+        )
         # Re-publish over a Library item made from other chapters.
-        self.replace_item = replace_item
+        self.replace_item = (
+            delivery.replace_item if isinstance(delivery, PublishTo) else False
+        )
 
         self.audiobook_title = f"Audiobook - {self.title}"
         self.file_name = Path(get_file_name_title(file_path.stem))
         # 1-based chapter numbers to narrate (from --chapters); None means all.
         # Set before the paths: a selection gets its own output folder.
-        self.chapter_selection = chapter_selection
+        self.chapter_selection = (
+            list(settings.scope.chapter_selection)
+            if settings.scope.chapter_selection
+            else None
+        )
         # The book's chapter number of each episode, set when chapters are
         # filtered; used to label the table of contents.
         self.source_chapter_numbers: Optional[List[int]] = None
@@ -474,23 +527,24 @@ class AudiobookCreator(BaseSynthesizer):
         self.llm_client = LLMClient(llm_base_url, llm_model)
         self.llm_model = llm_model
         self.llm_base_url = llm_base_url
-        self.max_chapters = max_chapters
-        self.confirm = confirm
-        self.warn_stop = warn_stop
+        self.max_chapters = settings.scope.max_chapters
+        self.confirm = settings.checks.confirm
+        self.warn_stop = settings.checks.warn_stop
         # Cycle-3 boundary-sampling fidelity check (issue #38). Opt-in: requires
         # the docker-compose STT service. ``stt_client`` may be injected for
         # tests; when None the fidelity node builds a WhisperSTTClient from env.
-        self.fidelity_check = fidelity_check
+        self.fidelity_check = settings.checks.fidelity_check
         self.stt_client: Optional[object] = None
         self.progress = ProgressIndicator()
 
         # Resolve task prompt and LLM parameters
-        self.task_name = task or "audiobook"
-        self._prompt_file = prompt_file
+        self.task_name = settings.scripting.task
+        self._prompt_file = settings.scripting.prompt_file
         self._requires_llm = True
         self._resolve_task_prompt()
 
         # For audiobook task, always save scripts to enable resumability
+        save_text = settings.scripting.save_text
         if self.task_name == "audiobook" and not save_text:
             logger.info(
                 "Overriding save_text to True for audiobook task "
@@ -501,11 +555,11 @@ class AudiobookCreator(BaseSynthesizer):
         super().__init__(
             path=path,
             language=self.language,
-            voice=voice,
-            model_name=model_name,
-            translate=translate,
+            voice=settings.narration.voice,
+            model_name=settings.narration.voice_model,
+            translate=settings.narration.translate,
             save_text=save_text,
-            tts_provider=tts_provider,
+            tts_provider=settings.narration.tts_provider,
             llm_model=llm_model,
             llm_base_url=llm_base_url,
         )
@@ -1621,9 +1675,9 @@ class DirectoryAudiobookCreator:
 
     def __init__(
         self,
-        directory_path: str | Path,
+        directory_path: Optional[str | Path] = None,
         language: str = "en",
-        voice: str = "af_bella",
+        voice: str = CLI_DEFAULT_VOICE,
         model_name: str = TTS_MODEL,
         translate: Optional[str] = None,
         save_text: bool = True,
@@ -1636,33 +1690,68 @@ class DirectoryAudiobookCreator:
         prompt_file: Optional[str | Path] = None,
         mode: str = "full",
         warn_stop: bool = False,
+        *,
+        settings: Optional[RunSettings] = None,
     ):
+        """Build a directory run from one settings value, or from the keywords.
+
+        Args:
+            settings: everything this run was asked to do
+                (:class:`~audify.run_settings.RunSettings`). Its source is the
+                directory, so *directory_path* is not needed, and each file's
+                run is derived from it, so the whole directory is narrated by
+                one voice with one task.
+
+        Every other keyword is the older way of saying one setting; they are
+        gathered into a settings value when none is given.
+        """
+        if settings is not None:
+            directory_path = settings.source
+        if directory_path is None:
+            raise ValueError(
+                "A source directory is required, as a path or in the settings."
+            )
         self.directory_path = Path(directory_path)
         if not self.directory_path.is_dir():
             raise ValueError(f"Path is not a directory: {directory_path}")
 
-        if mode not in ("full", "process", "synthesize"):
-            raise ValueError(
-                f"Invalid mode '{mode}': expected 'full', 'process', or 'synthesize'"
+        if settings is None:
+            settings = RunSettings.from_creator_keywords(
+                self.directory_path,
+                work_dir=output_dir,
+                language=language,
+                voice=voice,
+                voice_model=model_name,
+                tts_provider=tts_provider,
+                translate=translate,
+                task=task,
+                prompt_file=prompt_file,
+                llm_base_url=llm_base_url,
+                llm_model=llm_model,
+                save_text=save_text,
+                mode=mode,
+                confirm=confirm,
+                warn_stop=warn_stop,
             )
-        self.mode = mode
+        self.settings = settings
+        self.mode = settings.mode
 
-        self.language = language
-        self.voice = voice
-        self.model_name = model_name
-        self.translate = translate
-        self.save_text = save_text
-        self.llm_base_url = llm_base_url
-        self.llm_model = llm_model
-        self.confirm = confirm
-        self.warn_stop = warn_stop
-        self.tts_provider = tts_provider or DEFAULT_TTS_PROVIDER
-        self.task = task
-        self.prompt_file = prompt_file
+        self.language = settings.narration.language or language
+        self.voice = settings.narration.voice
+        self.model_name = settings.narration.voice_model
+        self.translate = settings.narration.translate
+        self.save_text = settings.scripting.save_text
+        self.llm_base_url = settings.scripting.llm_base_url
+        self.llm_model = settings.scripting.llm_model
+        self.confirm = settings.checks.confirm
+        self.warn_stop = settings.checks.warn_stop
+        self.tts_provider = settings.narration.tts_provider
+        self.task = settings.scripting.task
+        self.prompt_file = settings.scripting.prompt_file
         self.progress = ProgressIndicator()
 
         # Setup output paths
-        self.output_base_dir = Path(output_dir or OUTPUT_BASE_DIR).resolve()
+        self.output_base_dir = settings.work_dir
         if not self.output_base_dir.exists():
             self.output_base_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1753,47 +1842,23 @@ class DirectoryAudiobookCreator:
             file_extension = file_path.suffix.lower()
             creator: Union[AudiobookEpubCreator, AudiobookPdfCreator]
 
-            if file_extension == ".epub":
-                creator = AudiobookEpubCreator(
-                    path=str(file_path),
-                    language=self.language,
-                    voice=self.voice,
-                    model_name=self.model_name,
-                    translate=self.translate,
-                    save_text=self.save_text,
-                    llm_base_url=self.llm_base_url,
-                    llm_model=self.llm_model,
-                    max_chapters=None,
-                    confirm=False,
-                    output_dir=self.audiobook_path / f"temp_{episode_number:03d}",
-                    tts_provider=self.tts_provider,
-                    task=self.task,
-                    prompt_file=self.prompt_file,
-                    mode=self.mode,
-                )
-            elif file_extension == ".pdf":
-                creator = AudiobookPdfCreator(
-                    path=str(file_path),
-                    language=self.language,
-                    voice=self.voice,
-                    model_name=self.model_name,
-                    translate=self.translate,
-                    save_text=self.save_text,
-                    llm_base_url=self.llm_base_url,
-                    llm_model=self.llm_model,
-                    confirm=False,
-                    output_dir=self.audiobook_path / f"temp_{episode_number:03d}",
-                    tts_provider=self.tts_provider,
-                    task=self.task,
-                    prompt_file=self.prompt_file,
-                    mode=self.mode,
-                )
-            elif file_extension in [".txt", ".md"]:
+            if file_extension in [".txt", ".md"]:
                 # For text files, create a simple episode
                 return self._process_text_file(file_path, episode_number, article_title)
-            else:
+            if file_extension not in (".epub", ".pdf"):
                 logger.warning(f"Unsupported file format: {file_extension}")
                 return None
+
+            # One file of this run: the directory's narration and task, this
+            # file's own source and working folder.
+            inner_run = self.settings.inner_run(
+                source=file_path,
+                work_dir=self.audiobook_path / f"temp_{episode_number:03d}",
+            )
+            if file_extension == ".epub":
+                creator = AudiobookEpubCreator(settings=inner_run)
+            else:
+                creator = AudiobookPdfCreator(settings=inner_run)
 
             # Generate audiobook for this file
             creator.create_audiobook_series()

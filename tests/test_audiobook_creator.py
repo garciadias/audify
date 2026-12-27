@@ -11,7 +11,9 @@ import pytest
 
 from audify.audiobook_creator import AudiobookCreator, LLMClient
 from audify.readers.ebook import EpubReader
+from audify.run_settings import RunSettings
 from audify.utils.prompts import AUDIOBOOK_PROMPT
+from tests.fixtures.creators import make_creator, tiny_epub
 
 
 def create_mock_text_file():
@@ -1744,3 +1746,80 @@ class TestM4bBuilderCoverage:
                         assemble_m4b(in_m4b, meta, out_m4b)
 
         mock_log.warning.assert_called()
+
+
+class TestConstructionFromRunSettings:
+    """A creator built from one settings value instead of twenty keywords."""
+
+    def test_every_setting_is_read_from_the_value(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("AUDIFY_METADATA_LOOKUP", "0")
+        source = tiny_epub(tmp_path)
+        settings = RunSettings.for_book(
+            source,
+            work_dir=tmp_path / "work",
+            language="es",
+            voice="pf_dora",
+            translate="pt",
+            task="podcast",
+            mode="process",
+            max_chapters=2,
+            chapter_selection=[1],
+            skip_confirmation=True,
+            warn_stop=True,
+            library_root=tmp_path / "library",
+            replace_item=True,
+        )
+
+        creator = make_creator(tmp_path, settings=settings)
+
+        assert creator.path == source.resolve()
+        assert creator.resolved_language == "es"
+        assert creator.speaker == "pf_dora"
+        assert creator.translate == "pt"
+        assert creator.task_name == "podcast"
+        assert creator.mode == "process"
+        assert creator.output_base_dir == (tmp_path / "work").resolve()
+        assert creator.max_chapters == 2
+        assert creator.chapter_selection == [1]
+        assert creator.confirm is False
+        assert creator.warn_stop is True
+        assert creator.library_root == (tmp_path / "library").resolve()
+        assert creator.replace_item is True
+
+    def test_a_run_that_publishes_nothing_has_no_library_root(self, tmp_path):
+        settings = RunSettings.for_book(
+            tiny_epub(tmp_path), work_dir=tmp_path / "work"
+        )
+
+        creator = make_creator(tmp_path, settings=settings)
+
+        assert creator.library_root is None
+        assert creator.replace_item is False
+
+    def test_the_two_construction_paths_describe_the_same_run(self, tmp_path):
+        source = tiny_epub(tmp_path)
+
+        from_keywords = make_creator(
+            tmp_path,
+            source=source,
+            output_dir=tmp_path / "work",
+            voice="pf_dora",
+            max_chapters=2,
+            confirm=False,
+        )
+        from_settings = make_creator(
+            tmp_path,
+            settings=RunSettings.from_creator_keywords(
+                source,
+                work_dir=tmp_path / "work",
+                voice="pf_dora",
+                max_chapters=2,
+                confirm=False,
+            ),
+        )
+
+        assert from_keywords.settings == from_settings.settings
+
+    def test_a_source_file_is_required(self, tmp_path):
+        with pytest.raises(ValueError, match="source file is required"):
+            AudiobookCreator()
