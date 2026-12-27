@@ -5,7 +5,6 @@ from unittest.mock import MagicMock, Mock, mock_open, patch
 
 import pytest
 import requests
-from pydub.exceptions import CouldntDecodeError
 
 from audify.library.adopt import read_chapters
 from audify.text_to_speech import (
@@ -788,146 +787,6 @@ class TestEpubSynthesizer:
             # Should return path even for empty content
             assert "chapter_001.mp3" in str(result)
 
-    @patch("audify.text_to_speech.EpubReader")
-    @patch("audify.text_to_speech.tempfile.TemporaryDirectory")
-    @patch("audify.text_to_speech.AudioSegment.from_mp3")
-    @patch("audify.text_to_speech.AudioSegment.empty")
-    @patch("audify.text_to_speech.track")
-    def test_create_temp_m4b_for_chunk(
-        self, mock_tqdm, mock_empty, mock_from_mp3, mock_temp_dir, mock_epub_reader
-    ):
-        """Test creating temporary M4B for chunk."""
-        mock_temp_dir.return_value.name = "/tmp/test_dir"
-        mock_epub_reader_instance = MagicMock()
-        mock_epub_reader.return_value = mock_epub_reader_instance
-        mock_epub_reader_instance.get_language.return_value = "en"
-        mock_epub_reader_instance.title = "Test Book"
-        mock_epub_reader_instance.get_cover_image.return_value = None
-
-        mock_combined = MagicMock()
-        mock_empty.return_value = mock_combined
-        mock_segment = MagicMock()
-        mock_from_mp3.return_value = mock_segment
-        mock_tqdm.side_effect = lambda x, **kwargs: x
-
-        mock_file = mock_open()
-        with (
-            patch("pathlib.Path.exists", return_value=True),
-            patch("pathlib.Path.mkdir"),
-            patch("builtins.open", mock_file),
-        ):
-            synthesizer = EpubSynthesizer(path="test.epub")
-
-            chunk_files = [Path("/tmp/chapter_001.mp3"), Path("/tmp/chapter_002.mp3")]
-            result = synthesizer._create_temp_m4b_for_chunk(chunk_files, 0)
-
-            assert "part1.tmp.m4b" in str(result)
-            # Check if export was called (may be skipped if file exists)
-            assert mock_combined is not None
-
-    @patch("audify.text_to_speech.EpubReader")
-    @patch("audify.text_to_speech.tempfile.TemporaryDirectory")
-    @patch("audify.text_to_speech.AudioSegment.from_mp3")
-    def test_create_temp_m4b_decode_error(
-        self, mock_from_mp3, mock_temp_dir, mock_epub_reader
-    ):
-        """Test M4B creation with decode error."""
-        mock_temp_dir.return_value.name = "/tmp/test_dir"
-        mock_epub_reader_instance = MagicMock()
-        mock_epub_reader.return_value = mock_epub_reader_instance
-        mock_epub_reader_instance.get_language.return_value = "en"
-        mock_epub_reader_instance.title = "Test Book"
-        mock_epub_reader_instance.get_cover_image.return_value = None
-
-        mock_from_mp3.side_effect = CouldntDecodeError("Cannot decode")
-
-        mock_file = mock_open()
-        with (
-            patch("pathlib.Path.exists", return_value=True),
-            patch("pathlib.Path.mkdir"),
-            patch("builtins.open", mock_file),
-            patch("audify.text_to_speech.AudioSegment.empty") as mock_empty,
-            patch("audify.text_to_speech.track", side_effect=lambda x, **kwargs: x),
-        ):
-            mock_combined = MagicMock()
-            mock_empty.return_value = mock_combined
-
-            synthesizer = EpubSynthesizer(path="test.epub")
-            chunk_files = [Path("/tmp/chapter_001.mp3")]
-
-            # Should handle decode error gracefully
-            synthesizer._create_temp_m4b_for_chunk(chunk_files, 0)
-
-    @patch("audify.text_to_speech.EpubReader")
-    @patch("audify.text_to_speech.tempfile.TemporaryDirectory")
-    @patch("audify.text_to_speech.AudioProcessor.get_duration")
-    def test_calculate_total_duration(
-        self, mock_get_duration, mock_temp_dir, mock_epub_reader
-    ):
-        """Test total duration calculation."""
-        mock_temp_dir.return_value.name = "/tmp/test_dir"
-        mock_epub_reader_instance = MagicMock()
-        mock_epub_reader.return_value = mock_epub_reader_instance
-        mock_epub_reader_instance.get_language.return_value = "en"
-        mock_epub_reader_instance.title = "Test Book"
-        mock_epub_reader_instance.get_cover_image.return_value = None
-
-        mock_get_duration.side_effect = [120.0, 180.0, 90.0]  # seconds
-
-        mock_file = mock_open()
-        with (
-            patch("pathlib.Path.exists", return_value=True),
-            patch("pathlib.Path.mkdir"),
-            patch("builtins.open", mock_file),
-        ):
-            synthesizer = EpubSynthesizer(path="test.epub")
-
-            mp3_files = [
-                Path("/tmp/chapter_001.mp3"),
-                Path("/tmp/chapter_002.mp3"),
-                Path("/tmp/chapter_003.mp3"),
-            ]
-
-            total = synthesizer._calculate_total_duration(mp3_files)
-            assert total == 390.0  # 120 + 180 + 90
-
-    @patch("audify.text_to_speech.EpubReader")
-    @patch("audify.text_to_speech.tempfile.TemporaryDirectory")
-    @patch("audify.text_to_speech.AudioProcessor.split_audio_by_duration")
-    def test_split_chapters_by_duration(
-        self, mock_split, mock_temp_dir, mock_epub_reader
-    ):
-        """Test splitting chapters by duration."""
-        mock_temp_dir.return_value.name = "/tmp/test_dir"
-        mock_epub_reader_instance = MagicMock()
-        mock_epub_reader.return_value = mock_epub_reader_instance
-        mock_epub_reader_instance.get_language.return_value = "en"
-        mock_epub_reader_instance.title = "Test Book"
-        mock_epub_reader_instance.get_cover_image.return_value = None
-
-        mock_split.return_value = [
-            [Path("/tmp/chapter_001.mp3"), Path("/tmp/chapter_002.mp3")],
-            [Path("/tmp/chapter_003.mp3")],
-        ]
-
-        mock_file = mock_open()
-        with (
-            patch("pathlib.Path.exists", return_value=True),
-            patch("pathlib.Path.mkdir"),
-            patch("builtins.open", mock_file),
-        ):
-            synthesizer = EpubSynthesizer(path="test.epub")
-
-            mp3_files = [
-                Path("/tmp/chapter_001.mp3"),
-                Path("/tmp/chapter_002.mp3"),
-                Path("/tmp/chapter_003.mp3"),
-            ]
-
-            chunks = synthesizer._split_chapters_by_duration(mp3_files, 10.0)
-            assert len(chunks) == 2
-            mock_split.assert_called_once_with(mp3_files, 10.0)
-
 
 class TestPdfSynthesizer:
     """Tests for PdfSynthesizer class."""
@@ -1625,129 +1484,6 @@ class TestEpubSynthesizerAdvancedCoverage:
 
     @patch("audify.text_to_speech.EpubReader")
     @patch("audify.text_to_speech.tempfile.TemporaryDirectory")
-    @patch("audify.text_to_speech.AudioProcessor.get_duration")
-    def test_epub_create_metadata_for_chunk_error_handling(
-        self, mock_get_duration, mock_temp_dir, mock_epub_reader
-    ):
-        """Test metadata creation with file processing errors."""
-        mock_temp_dir.return_value.name = "/tmp/test_dir"
-        mock_epub_reader_instance = MagicMock()
-        mock_epub_reader.return_value = mock_epub_reader_instance
-        mock_epub_reader_instance.get_language.return_value = "en"
-        mock_epub_reader_instance.title = "Test Book"
-        mock_epub_reader_instance.get_cover_image.return_value = None
-
-        mock_get_duration.side_effect = Exception("Duration failed")
-
-        mock_file = mock_open()
-        with (
-            patch("pathlib.Path.exists", return_value=True),
-            patch("pathlib.Path.mkdir"),
-            patch("builtins.open", mock_file),
-        ):
-            synthesizer = EpubSynthesizer(path="test.epub")
-
-            chunk_files = [Path("/tmp/chapter_001.mp3")]
-            result = synthesizer._create_metadata_for_chunk(chunk_files, 0)
-
-            # Should handle errors gracefully
-            assert "chapters_part1.txt" in str(result)
-
-    @patch("audify.text_to_speech.EpubReader")
-    @patch("audify.text_to_speech.tempfile.TemporaryDirectory")
-    def test_epub_create_metadata_for_chunk_io_error(
-        self, mock_temp_dir, mock_epub_reader
-    ):
-        """Test metadata creation with IO error during chunk metadata creation."""
-        mock_temp_dir.return_value.name = "/tmp/test_dir"
-        mock_epub_reader_instance = MagicMock()
-        mock_epub_reader.return_value = mock_epub_reader_instance
-        mock_epub_reader_instance.get_language.return_value = "en"
-        mock_epub_reader_instance.title = "Test Book"
-        mock_epub_reader_instance.get_cover_image.return_value = None
-
-        mock_file = mock_open()
-        with (
-            patch("pathlib.Path.exists", return_value=True),
-            patch("pathlib.Path.mkdir"),
-            patch("builtins.open", mock_file),
-        ):
-            synthesizer = EpubSynthesizer(path="test.epub")
-
-            # Now test the metadata creation with IO error
-            with patch("builtins.open", side_effect=IOError("Write failed")):
-                chunk_files = [Path("/tmp/chapter_001.mp3")]
-                with pytest.raises(IOError, match="Write failed"):
-                    synthesizer._create_metadata_for_chunk(chunk_files, 0)
-
-    @patch("audify.text_to_speech.EpubReader")
-    @patch("audify.text_to_speech.tempfile.TemporaryDirectory")
-    def test_epub_create_temp_m4b_empty_audio_error(
-        self, mock_temp_dir, mock_epub_reader
-    ):
-        """Test M4B chunk creation delegates to AudioProcessor.combine_audio_files."""
-        mock_temp_dir.return_value.name = "/tmp/test_dir"
-        mock_epub_reader_instance = MagicMock()
-        mock_epub_reader.return_value = mock_epub_reader_instance
-        mock_epub_reader_instance.get_language.return_value = "en"
-        mock_epub_reader_instance.title = "Test Book"
-        mock_epub_reader_instance.get_cover_image.return_value = None
-
-        mock_file = mock_open()
-        with (
-            patch("pathlib.Path.exists", return_value=False),  # Temp M4B doesn't exist
-            patch("pathlib.Path.mkdir"),
-            patch("builtins.open", mock_file),
-            patch("audify.text_to_speech.AudioProcessor.combine_audio_files"),
-        ):
-            synthesizer = EpubSynthesizer(path="test.epub")
-
-            chunk_files = [Path("/tmp/chapter_001.mp3")]
-            result = synthesizer._create_temp_m4b_for_chunk(chunk_files, 0)
-
-            # Should return the expected chunk temp path
-            assert "part1.tmp.m4b" in str(result)
-
-    @patch("audify.text_to_speech.EpubReader")
-    @patch("audify.text_to_speech.tempfile.TemporaryDirectory")
-    @patch("audify.text_to_speech.AudioSegment.from_mp3")
-    @patch("audify.text_to_speech.AudioSegment.empty")
-    @patch("audify.text_to_speech.track")
-    def test_epub_create_temp_m4b_export_error(
-        self, mock_tqdm, mock_empty, mock_from_mp3, mock_temp_dir, mock_epub_reader
-    ):
-        """Test M4B creation with export error."""
-        mock_temp_dir.return_value.name = "/tmp/test_dir"
-        mock_epub_reader_instance = MagicMock()
-        mock_epub_reader.return_value = mock_epub_reader_instance
-        mock_epub_reader_instance.get_language.return_value = "en"
-        mock_epub_reader_instance.title = "Test Book"
-        mock_epub_reader_instance.get_cover_image.return_value = None
-
-        mock_combined = MagicMock()
-        mock_combined.__len__ = lambda self: 1000  # Non-empty audio
-        mock_combined.__iadd__ = MagicMock(return_value=mock_combined)
-        mock_combined.export.side_effect = Exception("Export failed")
-        mock_empty.return_value = mock_combined
-        mock_segment = MagicMock()
-        mock_from_mp3.return_value = mock_segment
-        mock_tqdm.side_effect = lambda x, **kwargs: x
-
-        mock_file = mock_open()
-        with (
-            patch("pathlib.Path.exists", return_value=False),
-            patch("pathlib.Path.mkdir"),
-            patch("builtins.open", mock_file),
-            patch("pathlib.Path.unlink"),
-        ):
-            synthesizer = EpubSynthesizer(path="test.epub")
-
-            chunk_files = [Path("/tmp/chapter_001.mp3")]
-            with pytest.raises(Exception, match="Export failed"):
-                synthesizer._create_temp_m4b_for_chunk(chunk_files, 0)
-
-    @patch("audify.text_to_speech.EpubReader")
-    @patch("audify.text_to_speech.tempfile.TemporaryDirectory")
     def test_epub_create_m4b_no_chapter_files(self, mock_temp_dir, mock_epub_reader):
         """Test M4B creation when no chapter files exist."""
         mock_temp_dir.return_value.name = "/tmp/test_dir"
@@ -1768,82 +1504,6 @@ class TestEpubSynthesizerAdvancedCoverage:
 
             # Should return without error
             synthesizer.create_m4b()
-
-    @patch("audify.text_to_speech.EpubReader")
-    @patch("audify.text_to_speech.tempfile.TemporaryDirectory")
-    @patch("audify.text_to_speech.AudioProcessor.get_duration")
-    def test_epub_create_m4b_split_scenario(
-        self, mock_get_duration, mock_temp_dir, mock_epub_reader
-    ):
-        """Test M4B creation with splitting scenario."""
-        mock_temp_dir.return_value.name = "/tmp/test_dir"
-        mock_epub_reader_instance = MagicMock()
-        mock_epub_reader.return_value = mock_epub_reader_instance
-        mock_epub_reader_instance.get_language.return_value = "en"
-        mock_epub_reader_instance.title = "Test Book"
-        mock_epub_reader_instance.get_cover_image.return_value = None
-
-        # Mock long duration that requires splitting (over 14 hours)
-        mock_get_duration.return_value = 60000.0  # 16.7 hours per file
-
-        mock_file = mock_open()
-        with (
-            patch("pathlib.Path.exists", return_value=True),
-            patch("pathlib.Path.mkdir"),
-            patch("builtins.open", mock_file),
-            patch(
-                "pathlib.Path.glob",
-                return_value=[
-                    Path("/tmp/chapter_001.mp3"),
-                    Path("/tmp/chapter_002.mp3"),
-                ],
-            ),
-            patch.object(
-                EpubSynthesizer, "_create_multiple_m4bs"
-            ) as mock_create_multiple,
-        ):
-            synthesizer = EpubSynthesizer(path="test.epub")
-            synthesizer.create_m4b()
-
-            # Should call multiple M4B creation
-            mock_create_multiple.assert_called_once()
-
-    @patch("audify.text_to_speech.EpubReader")
-    @patch("audify.text_to_speech.tempfile.TemporaryDirectory")
-    @patch("audify.text_to_speech.AudioProcessor.get_duration")
-    def test_epub_create_m4b_single_scenario(
-        self, mock_get_duration, mock_temp_dir, mock_epub_reader
-    ):
-        """Test M4B creation with single file scenario."""
-        mock_temp_dir.return_value.name = "/tmp/test_dir"
-        mock_epub_reader_instance = MagicMock()
-        mock_epub_reader.return_value = mock_epub_reader_instance
-        mock_epub_reader_instance.get_language.return_value = "en"
-        mock_epub_reader_instance.title = "Test Book"
-        mock_epub_reader_instance.get_cover_image.return_value = None
-
-        # Mock short duration (under 14 hours)
-        mock_get_duration.return_value = 7200.0  # 2 hours per file
-
-        mock_file = mock_open()
-        with (
-            patch("pathlib.Path.exists", return_value=True),
-            patch("pathlib.Path.mkdir"),
-            patch("builtins.open", mock_file),
-            patch(
-                "pathlib.Path.glob",
-                return_value=[
-                    Path("/tmp/chapter_001.mp3"),
-                    Path("/tmp/chapter_002.mp3"),
-                ],
-            ),
-            patch.object(EpubSynthesizer, "_create_single_m4b") as mock_create_single,
-        ):
-            synthesizer = EpubSynthesizer(path="test.epub")
-            synthesizer.create_m4b()
-
-            # Should call single M4B creation
-            mock_create_single.assert_called_once()
 
 
 class TestComprehensiveCoverage:
@@ -1908,46 +1568,6 @@ class TestComprehensiveCoverage:
                 ["Hello world"], Path("/tmp/output.wav")
             )
 
-    @patch("audify.text_to_speech.EpubReader")
-    @patch("audify.text_to_speech.tempfile.TemporaryDirectory")
-    def test_epub_synthesizer_full_workflow(self, mock_temp_dir, mock_epub_reader):
-        """Test complete EpubSynthesizer workflow covering all major methods."""
-        mock_temp_dir.return_value.name = "/tmp/test_dir"
-        mock_epub_reader_instance = MagicMock()
-        mock_epub_reader.return_value = mock_epub_reader_instance
-        mock_epub_reader_instance.get_language.return_value = "en"
-        mock_epub_reader_instance.title = "Test Book"
-        mock_epub_reader_instance.get_cover_image.return_value = None
-        mock_epub_reader_instance.chapters = ["Chapter 1", "Chapter 2"]
-
-        mock_file = mock_open()
-        with (
-            patch("pathlib.Path.exists", return_value=True),
-            patch("pathlib.Path.mkdir"),
-            patch("builtins.open", mock_file),
-            patch(
-                "pathlib.Path.glob",
-                return_value=[
-                    Path("/tmp/chapter_001.mp3"),
-                    Path("/tmp/chapter_002.mp3"),
-                ],
-            ),
-            patch.object(
-                EpubSynthesizer,
-                "synthesize_chapter",
-                return_value=Path("/tmp/chapter_001.mp3"),
-            ),
-            patch.object(EpubSynthesizer, "_create_single_m4b"),
-            patch(
-                "audify.text_to_speech.AudioProcessor.get_duration", return_value=3600.0
-            ),  # 1 hour each
-        ):
-            synthesizer = EpubSynthesizer(path="test.epub")
-
-            # Test main synthesize method
-            result = synthesizer.synthesize()
-            assert result is not None
-
     def test_epub_synthesizer_build_ffmpeg_command_no_cover(self):
         """Test FFmpeg command building without cover image (via m4b_builder)."""
         from audify.utils.m4b_builder import build_ffmpeg_command
@@ -1962,115 +1582,6 @@ class TestComprehensiveCoverage:
 
             assert "ffmpeg" in command
             assert cover_file is None
-
-    @patch("audify.text_to_speech.EpubReader")
-    @patch("audify.text_to_speech.tempfile.TemporaryDirectory")
-    def test_epub_synthesizer_create_single_m4b_success(
-        self, mock_temp_dir, mock_epub_reader
-    ):
-        """Test successful single M4B creation."""
-        mock_temp_dir.return_value.name = "/tmp/test_dir"
-        mock_epub_reader_instance = MagicMock()
-        mock_epub_reader.return_value = mock_epub_reader_instance
-        mock_epub_reader_instance.get_language.return_value = "en"
-        mock_epub_reader_instance.title = "Test Book"
-        mock_epub_reader_instance.get_cover_image.return_value = None
-
-        mock_file = mock_open()
-        with (
-            patch("pathlib.Path.exists", return_value=True),
-            patch("pathlib.Path.mkdir"),
-            patch("builtins.open", mock_file),
-            patch("pathlib.Path.unlink"),
-            patch("audify.text_to_speech.AudioProcessor.combine_audio_files"),
-            patch("audify.text_to_speech.assemble_m4b") as mock_assemble,
-        ):
-            synthesizer = EpubSynthesizer(path="test.epub")
-            chapter_files = [Path("/tmp/chapter_001.mp3")]
-
-            synthesizer._create_single_m4b(chapter_files)
-
-            # Should have called assemble_m4b for FFmpeg step
-            mock_assemble.assert_called()
-
-    @patch("audify.text_to_speech.EpubReader")
-    @patch("audify.text_to_speech.tempfile.TemporaryDirectory")
-    def test_epub_synthesizer_create_single_m4b_failure(
-        self, mock_temp_dir, mock_epub_reader
-    ):
-        """Test M4B creation failure handling (assemble_m4b raises)."""
-        import subprocess
-
-        mock_temp_dir.return_value.name = "/tmp/test_dir"
-        mock_epub_reader_instance = MagicMock()
-        mock_epub_reader.return_value = mock_epub_reader_instance
-        mock_epub_reader_instance.get_language.return_value = "en"
-        mock_epub_reader_instance.title = "Test Book"
-        mock_epub_reader_instance.get_cover_image.return_value = None
-
-        mock_file = mock_open()
-        with (
-            patch("pathlib.Path.exists", return_value=True),
-            patch("pathlib.Path.mkdir"),
-            patch("builtins.open", mock_file),
-            patch("audify.text_to_speech.AudioProcessor.combine_audio_files"),
-            patch(
-                "audify.text_to_speech.assemble_m4b",
-                side_effect=subprocess.CalledProcessError(1, "ffmpeg"),
-            ),
-        ):
-            synthesizer = EpubSynthesizer(path="test.epub")
-            chapter_files = [Path("/tmp/chapter_001.mp3")]
-            with pytest.raises(subprocess.CalledProcessError):
-                synthesizer._create_single_m4b(chapter_files)
-
-    @patch("audify.text_to_speech.EpubReader")
-    @patch("audify.text_to_speech.tempfile.TemporaryDirectory")
-    @patch("audify.text_to_speech.AudioProcessor.split_audio_by_duration")
-    def test_epub_synthesizer_create_multiple_m4bs(
-        self, mock_split, mock_temp_dir, mock_epub_reader
-    ):
-        """Test creation of multiple M4B files."""
-        mock_temp_dir.return_value.name = "/tmp/test_dir"
-        mock_epub_reader_instance = MagicMock()
-        mock_epub_reader.return_value = mock_epub_reader_instance
-        mock_epub_reader_instance.get_language.return_value = "en"
-        mock_epub_reader_instance.title = "Test Book"
-        mock_epub_reader_instance.get_cover_image.return_value = None
-
-        mock_split.return_value = [
-            [Path("/tmp/chapter_001.mp3"), Path("/tmp/chapter_002.mp3")],
-            [Path("/tmp/chapter_003.mp3")],
-        ]
-
-        mock_file = mock_open()
-        with (
-            patch("pathlib.Path.exists", return_value=True),
-            patch("pathlib.Path.mkdir"),
-            patch("builtins.open", mock_file),
-            patch.object(
-                EpubSynthesizer,
-                "_create_temp_m4b_for_chunk",
-                return_value=Path("/tmp/part1.m4b"),
-            ),
-            patch.object(
-                EpubSynthesizer,
-                "_create_metadata_for_chunk",
-                return_value=Path("/tmp/metadata1.txt"),
-            ),
-            patch("audify.text_to_speech.assemble_m4b"),
-        ):
-            synthesizer = EpubSynthesizer(path="test.epub")
-            chapter_files = [
-                Path("/tmp/chapter_001.mp3"),
-                Path("/tmp/chapter_002.mp3"),
-                Path("/tmp/chapter_003.mp3"),
-            ]
-
-            synthesizer._create_multiple_m4bs(chapter_files)
-
-            # Should have split files and created multiple M4Bs
-            mock_split.assert_called_once()
 
     def test_epub_synthesizer_build_ffmpeg_command_coverage(self):
         """Test FFmpeg command building coverage via m4b_builder."""
@@ -2260,124 +1771,6 @@ class TestEpubSynthesizerCoverage:
             result = synthesizer.synthesize_chapter("content", 1)
             assert result == synthesizer.audiobook_path / "chapter_001.mp3"
 
-    def test_create_temp_m4b_for_chunk_decode_error(self, synthesizer):
-        """Test _create_temp_m4b_for_chunk delegates to AudioProcessor."""
-        chunk_files = [Path("file1.mp3")]
-        with (
-            patch("audify.text_to_speech.AudioProcessor.combine_audio_files"),
-            patch("pathlib.Path.exists", return_value=False),
-        ):
-            result = synthesizer._create_temp_m4b_for_chunk(chunk_files, 0)
-            # Should return expected chunk temp path
-            assert "part1.tmp.m4b" in str(result)
-
-    def test_create_temp_m4b_for_chunk_empty_audio(self, synthesizer):
-        """Test _create_temp_m4b_for_chunk when combine_audio_files raises."""
-        chunk_files = [Path("file1.mp3")]
-        with (
-            patch(
-                "audify.text_to_speech.AudioProcessor.combine_audio_files",
-                side_effect=Exception("Error"),
-            ),
-            patch("pathlib.Path.exists", return_value=False),
-            pytest.raises(Exception, match="Error"),
-        ):
-            synthesizer._create_temp_m4b_for_chunk(chunk_files, 0)
-
-    def test_create_metadata_for_chunk_exception(self, synthesizer):
-        """Test _create_metadata_for_chunk with exception during file processing."""
-        chunk_files = [Path("chapter_1.mp3")]
-        with patch("builtins.open", mock_open=Mock()):
-            with patch(
-                "audify.text_to_speech.AudioProcessor.get_duration",
-                side_effect=Exception("Error"),
-            ):
-                with patch("audify.text_to_speech.logger") as mock_logger:
-                    synthesizer._create_metadata_for_chunk(chunk_files, 0)
-                    mock_logger.warning.assert_called()
-
-    def test_create_multiple_m4bs(self, synthesizer):
-        """Test _create_multiple_m4bs flow."""
-        files = [Path("1.mp3"), Path("2.mp3")]
-        mock_path = MagicMock(spec=Path)
-        mock_path.exists.return_value = True
-
-        with patch.object(
-            synthesizer, "_split_chapters_by_duration", return_value=[files]
-        ):
-            with patch.object(
-                synthesizer, "_calculate_total_duration", return_value=3600
-            ):
-                with patch.object(
-                    synthesizer,
-                    "_create_temp_m4b_for_chunk",
-                    return_value=mock_path,
-                ):
-                    with patch.object(
-                        synthesizer,
-                        "_create_metadata_for_chunk",
-                        return_value=Path("meta.txt"),
-                    ):
-                        with patch("audify.text_to_speech.assemble_m4b"):
-                            synthesizer._create_multiple_m4bs(files)
-
-    def test_create_multiple_m4bs_ffmpeg_error(self, synthesizer):
-        """Test _create_multiple_m4bs with ffmpeg error."""
-        files = [Path("1.mp3")]
-        mock_path = MagicMock(spec=Path)
-        mock_path.exists.return_value = True
-        import subprocess
-
-        with patch.object(
-            synthesizer, "_split_chapters_by_duration", return_value=[files]
-        ):
-            with patch.object(
-                synthesizer, "_calculate_total_duration", return_value=3600
-            ):
-                with patch.object(
-                    synthesizer, "_create_temp_m4b_for_chunk", return_value=mock_path
-                ):
-                    with patch.object(
-                        synthesizer,
-                        "_create_metadata_for_chunk",
-                        return_value=Path("meta.txt"),
-                    ):
-                        with patch(
-                            "audify.text_to_speech.assemble_m4b",
-                            side_effect=subprocess.CalledProcessError(1, "cmd"),
-                        ):
-                            with patch("audify.text_to_speech.logger") as mock_logger:
-                                synthesizer._create_multiple_m4bs(files)
-                                mock_logger.error.assert_called()
-
-    def test_create_multiple_m4bs_ffmpeg_not_found(self, synthesizer):
-        """Test _create_multiple_m4bs with ffmpeg not found."""
-        files = [Path("1.mp3")]
-        mock_path = MagicMock(spec=Path)
-        mock_path.exists.return_value = True
-
-        with patch.object(
-            synthesizer, "_split_chapters_by_duration", return_value=[files]
-        ):
-            with patch.object(
-                synthesizer, "_calculate_total_duration", return_value=3600
-            ):
-                with patch.object(
-                    synthesizer, "_create_temp_m4b_for_chunk", return_value=mock_path
-                ):
-                    with patch.object(
-                        synthesizer,
-                        "_create_metadata_for_chunk",
-                        return_value=Path("meta.txt"),
-                    ):
-                        with patch(
-                            "audify.text_to_speech.assemble_m4b",
-                            side_effect=FileNotFoundError,
-                        ):
-                            with patch("audify.text_to_speech.logger") as mock_logger:
-                                synthesizer._create_multiple_m4bs(files)
-                                mock_logger.error.assert_called()
-
     def test_build_ffmpeg_command_for_chunk_with_cover(self, synthesizer):
         """Test build_ffmpeg_command (m4b_builder) with cover image."""
         from audify.utils.m4b_builder import build_ffmpeg_command
@@ -2428,29 +1821,6 @@ class TestEpubSynthesizerCoverage:
                 side_effect=Exception,
             ):
                 synthesizer._process_single_chapter(1, "content" * 20, 0)
-
-    def test_create_multiple_m4bs_chunk_failed(self, synthesizer):
-        """Test _create_multiple_m4bs when chunk creation fails."""
-        files = [Path("1.mp3")]
-        mock_path = MagicMock(spec=Path)
-        mock_path.exists.return_value = False
-
-        with patch.object(
-            synthesizer, "_split_chapters_by_duration", return_value=[files]
-        ):
-            with patch.object(
-                synthesizer, "_calculate_total_duration", return_value=3600
-            ):
-                with patch.object(
-                    synthesizer,
-                    "_create_temp_m4b_for_chunk",
-                    return_value=mock_path,
-                ):
-                    with patch("audify.text_to_speech.logger") as mock_logger:
-                        synthesizer._create_multiple_m4bs(files)
-                        mock_logger.error.assert_any_call(
-                            "Failed to create temporary M4B for chunk 1"
-                        )
 
     def test_process_single_chapter_success(self, synthesizer):
         """Test _process_single_chapter success path."""
@@ -2518,157 +1888,6 @@ class TestEpubSynthesizerCoverage:
             synthesizer, "_process_single_chapter", side_effect=Exception
         ):
             synthesizer.process_chapters()
-
-    def test_create_metadata_for_chunk_ioerror(self, synthesizer):
-        """Test _create_metadata_for_chunk with IOError."""
-        chunk_files = [Path("chapter_1.mp3")]
-        with patch("builtins.open", side_effect=IOError("Disk full")):
-            with pytest.raises(IOError, match="Disk full"):
-                synthesizer._create_metadata_for_chunk(chunk_files, 0)
-
-    def test_create_metadata_for_chunk_appends_entry(self, synthesizer, tmp_path):
-        """_create_metadata_for_chunk calls append_chapter_metadata (duration > 0)."""
-        chunk_files = [tmp_path / "chapter_1.mp3"]
-        chunk_files[0].write_bytes(b"data")
-
-        with patch(
-            "audify.text_to_speech.AudioProcessor.get_duration", return_value=10.0
-        ):
-            with patch(
-                "audify.text_to_speech.append_chapter_metadata",
-                return_value=10000,
-            ) as mock_append:
-                with patch("audify.text_to_speech.write_metadata_header"):
-                    synthesizer._create_metadata_for_chunk(chunk_files, 0)
-
-        mock_append.assert_called_once()
-
-    def test_create_single_m4b_decode_error(self, synthesizer):
-        """Test _create_single_m4b when AudioProcessor.combine_audio_files raises."""
-        files = [Path("1.mp3")]
-        mock_path = MagicMock(spec=Path)
-        mock_path.exists.return_value = False
-        synthesizer.temp_m4b_path = mock_path
-
-        with (
-            patch(
-                "audify.text_to_speech.AudioProcessor.combine_audio_files",
-                side_effect=Exception("decode error"),
-            ),
-            pytest.raises(Exception, match="decode error"),
-        ):
-            synthesizer._create_single_m4b(files)
-
-    def test_create_single_m4b_general_exception(self, synthesizer):
-        """Test _create_single_m4b with general Exception from combine_audio_files."""
-        files = [Path("1.mp3")]
-        mock_path = MagicMock(spec=Path)
-        mock_path.exists.return_value = False
-        synthesizer.temp_m4b_path = mock_path
-
-        with (
-            patch(
-                "audify.text_to_speech.AudioProcessor.combine_audio_files",
-                side_effect=Exception("Error"),
-            ),
-            pytest.raises(Exception, match="Error"),
-        ):
-            synthesizer._create_single_m4b(files)
-
-    def test_create_single_m4b_empty_audio(self, synthesizer):
-        """Test _create_single_m4b when combine_audio_files raises (propagates)."""
-        files = [Path("1.mp3")]
-        mock_path = MagicMock(spec=Path)
-        mock_path.exists.return_value = False
-        synthesizer.temp_m4b_path = mock_path
-
-        with patch(
-            "audify.text_to_speech.AudioProcessor.combine_audio_files",
-            side_effect=ValueError("empty"),
-        ):
-            with pytest.raises(ValueError, match="empty"):
-                synthesizer._create_single_m4b(files)
-
-    def test_create_single_m4b_export_error(self, synthesizer):
-        """Test _create_single_m4b when assemble_m4b raises."""
-        files = [Path("1.mp3")]
-        mock_path = MagicMock(spec=Path)
-        mock_path.exists.return_value = False
-        synthesizer.temp_m4b_path = mock_path
-
-        with (
-            patch("audify.text_to_speech.AudioProcessor.combine_audio_files"),
-            patch(
-                "audify.text_to_speech.assemble_m4b",
-                side_effect=Exception("Export failed"),
-            ),
-            pytest.raises(Exception, match="Export failed"),
-        ):
-            synthesizer._create_single_m4b(files)
-
-    def test_create_single_m4b_exists(self, synthesizer):
-        """Test _create_single_m4b when temp file already exists (skips combine)."""
-        files = [Path("1.mp3")]
-        mock_path = MagicMock(spec=Path)
-        mock_path.exists.return_value = True
-        synthesizer.temp_m4b_path = mock_path
-
-        with (
-            patch("audify.text_to_speech.logger") as mock_logger,
-            patch("audify.text_to_speech.assemble_m4b"),
-        ):
-            synthesizer._create_single_m4b(files)
-            mock_logger.info.assert_any_call(
-                f"Temporary M4B already exists: {synthesizer.temp_m4b_path}. Skipping."
-            )
-
-    def test_create_single_m4b_ffmpeg_error(self, synthesizer):
-        """Test _create_single_m4b with ffmpeg error from assemble_m4b."""
-        files = [Path("1.mp3")]
-        import subprocess
-
-        mock_path = MagicMock(spec=Path)
-        mock_path.exists.return_value = True
-        synthesizer.temp_m4b_path = mock_path
-
-        with (
-            patch(
-                "audify.text_to_speech.assemble_m4b",
-                side_effect=subprocess.CalledProcessError(1, "cmd"),
-            ),
-            pytest.raises(subprocess.CalledProcessError),
-        ):
-            synthesizer._create_single_m4b(files)
-
-    def test_create_single_m4b_ffmpeg_not_found(self, synthesizer):
-        """Test _create_single_m4b with ffmpeg not found from assemble_m4b."""
-        files = [Path("1.mp3")]
-        mock_path = MagicMock(spec=Path)
-        mock_path.exists.return_value = True
-        synthesizer.temp_m4b_path = mock_path
-
-        with (
-            patch(
-                "audify.text_to_speech.assemble_m4b",
-                side_effect=FileNotFoundError,
-            ),
-            pytest.raises(FileNotFoundError),
-        ):
-            synthesizer._create_single_m4b(files)
-
-    def test_create_single_m4b_cleanup_error(self, synthesizer):
-        """Test _create_single_m4b completes when assemble_m4b succeeds."""
-        files = [Path("1.mp3")]
-        mock_path = MagicMock(spec=Path)
-        mock_path.exists.return_value = True
-        synthesizer.temp_m4b_path = mock_path
-
-        with (
-            patch("audify.text_to_speech.assemble_m4b"),
-            patch("audify.text_to_speech.logger") as mock_logger,
-        ):
-            synthesizer._create_single_m4b(files)
-            mock_logger.info.assert_called()
 
 
 class TestPdfSynthesizerCoverage:
@@ -2756,3 +1975,28 @@ class TestEpubSynthesizerAssembly:
         ]
         assert [m4b_tags(part)["track"] for part in parts] == ["1/2", "2/2"]
         assert all(m4b_tags(part)["title"] == "Test Book" for part in parts)
+
+    @needs_ffmpeg
+    def test_a_short_book_is_one_m4b_with_its_chapters(self, tmp_path):
+        synthesizer = _synthesized_book(tmp_path, "Opening", "Ending")
+
+        result = synthesizer.synthesize()
+
+        assert result == synthesizer.final_m4b_path
+        assert result.exists()
+        assert not list(synthesizer.audiobook_path.glob("*_part*.m4b"))
+        assert [mark.title for mark in read_chapters(result)] == [
+            "Chapter 1: Opening",
+            "Chapter 2: Ending",
+        ]
+        assert m4b_tags(result)["title"] == "Test Book"
+        assert "track" not in m4b_tags(result)
+        assert (synthesizer.audiobook_path / "chapters.txt").exists()
+        assert not list(synthesizer.audiobook_path.glob("*.tmp.m4b"))
+
+    def test_no_chapters_means_no_m4b(self, tmp_path):
+        synthesizer = _synthesized_book(tmp_path)
+
+        synthesizer.create_m4b()
+
+        assert not list(synthesizer.audiobook_path.glob("*.m4b"))
