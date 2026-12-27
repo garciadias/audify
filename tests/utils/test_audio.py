@@ -136,7 +136,7 @@ class TestAudioProcessor:
             mock_empty.return_value = mock_combined
 
             result = AudioProcessor.combine_audio_files(
-                file_paths, output_path, show_progress=False
+                file_paths, output_path, description=None
             )
 
             assert result == mock_combined
@@ -164,7 +164,7 @@ class TestAudioProcessor:
             mock_tqdm.return_value = file_paths
 
             AudioProcessor.combine_audio_files(
-                file_paths, output_path, show_progress=True, description="Testing"
+                file_paths, output_path, description="Testing"
             )
 
             mock_tqdm.assert_called_once_with(file_paths, desc="Testing", unit="file")
@@ -189,7 +189,7 @@ class TestAudioProcessor:
 
             with pytest.raises(ValueError, match="Combined audio is empty"):
                 AudioProcessor.combine_audio_files(
-                    file_paths, output_path, show_progress=False
+                    file_paths, output_path, description=None
                 )
 
     def test_combine_audio_files_no_valid_files(self, tmp_path):
@@ -208,7 +208,7 @@ class TestAudioProcessor:
                 ValueError, match="No valid audio files found to combine"
             ):
                 AudioProcessor.combine_audio_files(
-                    file_paths, output_path, show_progress=False
+                    file_paths, output_path, description=None
                 )
 
     def test_combine_audio_files_mp3_output(self, tmp_path):
@@ -230,7 +230,7 @@ class TestAudioProcessor:
             mock_empty.return_value = mock_combined
 
             AudioProcessor.combine_audio_files(
-                file_paths, output_path, output_format="mp3", show_progress=False
+                file_paths, output_path, output_format="mp3", description=None
             )
 
             mock_combined.export.assert_called_once_with(
@@ -256,7 +256,7 @@ class TestAudioProcessor:
             mock_empty.return_value = mock_combined
 
             AudioProcessor.combine_audio_files(
-                file_paths, output_path, output_format="mp4", show_progress=False
+                file_paths, output_path, output_format="mp4", description=None
             )
 
             mock_combined.export.assert_called_once_with(
@@ -287,7 +287,7 @@ class TestAudioProcessor:
             mock_empty.return_value = mock_combined
 
             result = AudioProcessor.combine_audio_files(
-                file_paths, output_path, show_progress=False
+                file_paths, output_path, description=None
             )
 
             assert result == mock_combined
@@ -455,7 +455,7 @@ class TestAudioProcessor:
             mock_empty.return_value = mock_combined
 
             AudioProcessor.combine_audio_files(
-                file_paths, output_path, show_progress=False
+                file_paths, output_path, description=None
             )
 
             # Verify different format handlers were called
@@ -488,7 +488,7 @@ class TestAudioProcessor:
             mock_empty.return_value = mock_combined
 
             result = AudioProcessor.combine_audio_files(
-                file_paths, output_path, show_progress=False
+                file_paths, output_path, description=None
             )
 
             assert result == mock_combined

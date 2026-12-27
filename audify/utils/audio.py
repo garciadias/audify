@@ -88,8 +88,7 @@ class AudioProcessor:
         file_paths: List[Path],
         output_path: Path,
         output_format: str = "wav",
-        show_progress: bool = True,
-        description: str = "Combining Audio",
+        description: Optional[str] = "Combining Audio",
         bitrate: Optional[str] = None,
     ) -> AudioSegment:
         """
@@ -99,8 +98,7 @@ class AudioProcessor:
             file_paths: List of paths to audio files to combine
             output_path: Path for the output combined file
             output_format: Output format ("wav", "mp3", "mp4")
-            show_progress: Whether to show progress bar
-            description: Description for progress bar
+            description: Label of the progress bar; None shows none
             bitrate: Encoding bitrate for the compressed formats; the
                 format's own default when None. The caller that decides how
                 long a file may be also decides how dense it is.
@@ -116,7 +114,7 @@ class AudioProcessor:
 
         file_iterator = (
             tqdm.tqdm(file_paths, desc=description, unit="file")
-            if show_progress
+            if description
             else file_paths
         )
 
