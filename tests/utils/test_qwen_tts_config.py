@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from audify.utils.api_config import QwenTTSConfig
+from audify.utils.api_config import _DEFAULT_MAX_RETRIES, QwenTTSConfig
 
 
 def _free_port() -> int:
@@ -65,8 +65,9 @@ class TestQwenTTSConfig:
         config = QwenTTSConfig()
         assert config.is_available() is True
 
+    @patch("time.sleep")
     @patch("audify.utils.api_config.requests.get")
-    def test_is_available_false_on_non_healthy(self, mock_get):
+    def test_is_available_false_on_non_healthy(self, mock_get, mock_sleep):
         """Test is_available returns False when status not healthy."""
         mock_response = Mock()
         mock_response.status_code = 200
@@ -77,8 +78,9 @@ class TestQwenTTSConfig:
         assert config.is_available() is False
         assert mock_get.call_count == config.health_retries
 
+    @patch("time.sleep")
     @patch("audify.utils.api_config.requests.get")
-    def test_is_available_retries_until_healthy(self, mock_get):
+    def test_is_available_retries_until_healthy(self, mock_get, mock_sleep):
         """Test is_available retries unhealthy responses until healthy."""
         unhealthy = Mock()
         unhealthy.status_code = 200
@@ -94,8 +96,9 @@ class TestQwenTTSConfig:
         assert config.is_available() is True
         assert mock_get.call_count == 2
 
+    @patch("time.sleep")
     @patch("audify.utils.api_config.requests.get")
-    def test_is_available_false_on_invalid_json(self, mock_get):
+    def test_is_available_false_on_invalid_json(self, mock_get, mock_sleep):
         """Test is_available returns False when health endpoint returns invalid JSON."""
         mock_response = Mock()
         mock_response.status_code = 200
@@ -106,8 +109,9 @@ class TestQwenTTSConfig:
         assert config.is_available() is False
         assert mock_get.call_count == config.health_retries
 
+    @patch("time.sleep")
     @patch("audify.utils.api_config.requests.get")
-    def test_is_available_false_on_error(self, mock_get):
+    def test_is_available_false_on_error(self, mock_get, mock_sleep):
         """Test is_available returns False on request exception."""
         import requests
 
@@ -115,9 +119,11 @@ class TestQwenTTSConfig:
 
         config = QwenTTSConfig()
         assert config.is_available() is False
+        assert mock_get.call_count == config.health_retries
 
+    @patch("time.sleep")
     @patch("audify.utils.api_config.requests.get")
-    def test_is_available_false_on_non_200(self, mock_get):
+    def test_is_available_false_on_non_200(self, mock_get, mock_sleep):
         """Test is_available returns False on non-200 status."""
         mock_response = Mock()
         mock_response.status_code = 500
@@ -125,6 +131,20 @@ class TestQwenTTSConfig:
 
         config = QwenTTSConfig()
         assert config.is_available() is False
+        assert mock_get.call_count == config.health_retries
+
+    @patch("time.sleep")
+    @patch("audify.utils.api_config.requests.get")
+    def test_is_available_does_not_retry_programming_errors(
+        self, mock_get, mock_sleep
+    ):
+        """A bug inside the probe escapes instead of being retried."""
+        mock_get.side_effect = TypeError("bad argument")
+
+        config = QwenTTSConfig()
+        with pytest.raises(TypeError):
+            config.is_available()
+        assert mock_get.call_count == 1
 
     def test_get_available_voices(self):
         """Test get_available_voices returns default voice list."""
@@ -175,6 +195,23 @@ class TestQwenTTSConfig:
         result = config.synthesize("Hello world", output_path)
 
         assert result is False
+
+    @patch("time.sleep")
+    @patch("audify.utils.api_config.requests.post")
+    def test_synthesize_retries_truncated_audio(self, mock_post, mock_sleep, tmp_path):
+        """A body too short to be a WAV is retried, then reported as failure."""
+        mock_response = Mock()
+        mock_response.status_code = 200
+        mock_response.content = b"short"
+        mock_response.raise_for_status = Mock()
+        mock_post.return_value = mock_response
+
+        config = QwenTTSConfig()
+
+        result = config.synthesize("Hello world", tmp_path / "output.wav")
+
+        assert result is False
+        assert mock_post.call_count == _DEFAULT_MAX_RETRIES
 
     @patch("time.sleep")
     @patch("audify.utils.api_config.requests.post")
