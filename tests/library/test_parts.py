@@ -1,9 +1,9 @@
-"""Tests for long books: ordered Parts and one continuous chapter list."""
+"""Tests for what a run's Episodes come out as: one M4B, or ordered Parts."""
 
 import pytest
 
 from audify.library.adopt import read_chapters
-from tests.fixtures.audio import m4b_tags, silent_mp3
+from tests.fixtures.audio import aac_track, m4b_tags, silent_mp3
 from tests.fixtures.capabilities import needs_ffmpeg
 from tests.fixtures.creators import make_creator
 
@@ -110,3 +110,45 @@ def test_no_episodes_means_no_m4b_at_all(tmp_path):
 
     assert not list(creator.audiobook_path.glob("*.m4b"))
     assert creator.m4b_outputs == []
+
+
+@needs_ffmpeg
+def test_a_missing_episode_does_not_shift_the_chapter_titles(tmp_path):
+    """Episode 2 failed: chapter three keeps its own title, in both lists.
+
+    The embedded chapters and the chapter list that goes into metadata.json
+    have to name the same chapters, and the Episode number in the file name
+    is what says which chapter an Episode narrates.
+    """
+    episodes = tmp_path / "episodes"
+    episodes.mkdir()
+    silent_mp3(episodes / "episode_001.mp3", 2)
+    silent_mp3(episodes / "episode_003.mp3", 2)
+    creator = make_creator(
+        tmp_path,
+        episodes_path=episodes,
+        chapter_titles=["Prologue", "Middle", "Epilogue"],
+    )
+
+    creator.create_m4b()
+
+    m4b = creator.audiobook_path / f"{creator.file_name}.m4b"
+    embedded = [mark.title for mark in read_chapters(m4b)]
+    assert embedded == ["Prologue", "Epilogue"]
+    assert embedded == [mark.title for mark in creator._whole_book_chapters()]
+
+
+@needs_ffmpeg
+def test_reusing_a_temporary_m4b_keeps_the_chapter_marks(tmp_path):
+    """A resumed run still gets its chapters, not a single unmarked track."""
+    creator = make_creator(
+        tmp_path,
+        episodes_path=_episodes(tmp_path, 2, 2),
+        chapter_titles=["Opening", "Ending"],
+    )
+    aac_track(creator.audiobook_path / f"{creator.file_name}.tmp.m4b", seconds=4)
+
+    creator.create_m4b()
+
+    m4b = creator.audiobook_path / f"{creator.file_name}.m4b"
+    assert [mark.title for mark in read_chapters(m4b)] == ["Opening", "Ending"]

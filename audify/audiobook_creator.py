@@ -1662,28 +1662,50 @@ class AudiobookCreator(BaseSynthesizer):
         self.published_item = item
         return item
 
+    def _log_whole_book_metadata(self, episode_mp3_files: List[Path]) -> None:
+        """Append one chapter per Episode, titled by the Episode's number.
+
+        The number in the file name says which chapter an Episode narrates,
+        so a run whose Episode 2 failed still names chapter three correctly;
+        the position in the list would name it after chapter two. This is the
+        same rule as the per Part metadata and the whole book chapter list.
+        """
+        start_time_ms = 0
+        for mp3_file in episode_mp3_files:
+            try:
+                number = int(mp3_file.stem.split("_")[1])
+            except (IndexError, ValueError):
+                logger.warning(f"Skipping {mp3_file.name}: no Episode number in it")
+                continue
+            duration_s = AudioProcessor.get_duration(str(mp3_file))
+            if duration_s <= 0:
+                logger.warning(f"Skipping {mp3_file.name}: no readable duration")
+                continue
+            titles = self.chapter_titles
+            start_time_ms = self._log_episode_metadata(
+                number,
+                start_time_ms,
+                duration_s,
+                chapter_title=(
+                    titles[number - 1] if 0 < number <= len(titles) else None
+                ),
+            )
+
     def _create_single_m4b(self, episode_mp3_files: List[Path]) -> None:
         """Create a single M4B file from all audiobook episodes."""
+        # Written before combining, so a run that reuses an earlier temporary
+        # M4B still ships its chapter marks.
+        self._log_whole_book_metadata(episode_mp3_files)
+
         if not self.temp_m4b_path.exists():
             logger.info(f"Combining {len(episode_mp3_files)} episode MP3s...")
             combined_audio = AudioSegment.empty()
-            current_start_time_ms = 0
 
-            for i, mp3_file in enumerate(
-                track(episode_mp3_files, description="Combining Episodes")
+            for mp3_file in track(
+                episode_mp3_files, description="Combining Episodes"
             ):
                 try:
-                    audio = AudioSegment.from_mp3(mp3_file)
-                    combined_audio += audio
-                    duration_s = len(audio) / 1000.0
-                    current_start_time_ms = self._log_episode_metadata(
-                        i + 1,
-                        current_start_time_ms,
-                        duration_s,
-                        chapter_title=self.chapter_titles[i]
-                        if i < len(self.chapter_titles)
-                        else None,
-                    )
+                    combined_audio += AudioSegment.from_mp3(mp3_file)
                 except CouldntDecodeError:
                     logger.error(
                         f"Could not decode episode file: {mp3_file}, skipping."
