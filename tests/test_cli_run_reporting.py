@@ -1,0 +1,448 @@
+"""Characterisation tests for what a run prints and exits with.
+
+The two branches of ``cli()`` (a directory run and a single file run) each
+print a settings block, a completion banner and a set of error messages.
+These tests pin the exact stdout, stderr and exit code of both branches,
+with the pipeline mocked at the creator boundary, so that de-duplicating
+the branches can be shown not to change what a user sees.
+"""
+
+import os
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+import pytest
+from click.testing import CliRunner, Result
+
+from audify.cli import cli
+from audify.utils import progress
+from audify.utils.constants import DEFAULT_TTS_PROVIDER, OLLAMA_DEFAULT_MODEL
+
+WIDTH = 80
+RULE = "=" * WIDTH
+DIRECTORY_BANNER = "Directory Mode: Processing multiple files".center(WIDTH)
+COMPLETION_BANNER = "✓ Audiobook creation complete!".center(WIDTH)
+NO_ARTIFACTS_MESSAGE = (
+    "No audio artifacts were generated in the output "
+    "directory. Check TTS/LLM logs for errors and verify "
+    "provider settings."
+)
+
+
+@pytest.fixture(autouse=True)
+def pinned_runtime(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Pin the terminal width and keep audify.log out of the repository."""
+    monkeypatch.setattr(
+        os, "get_terminal_size", lambda *args: os.terminal_size((WIDTH, 24))
+    )
+    monkeypatch.chdir(tmp_path)
+
+
+@pytest.fixture(autouse=True)
+def no_leaked_spinner() -> None:
+    """Silence spinner threads that an earlier test left running.
+
+    A ProgressIndicator writes its frames to whatever sys.stderr is
+    current, so a spinner leaked by another module (today:
+    tests/test_audiobook_creator.py::TestAudiobookCreatorCreateSeries,
+    which leaves five of them running) prints into the stderr CliRunner
+    captures here and makes a byte for byte comparison fail depending on
+    which tests ran before.
+    """
+    progress._stop_all()
+
+
+def _book(tmp_path: Path) -> Path:
+    book = tmp_path / "book.epub"
+    book.write_text("epub bytes")
+    return book
+
+
+def _book_directory(tmp_path: Path) -> Path:
+    directory = tmp_path / "books"
+    directory.mkdir()
+    (directory / "book.epub").write_text("epub bytes")
+    return directory
+
+
+def _output_with_m4b(tmp_path: Path) -> Path:
+    output = tmp_path / "output"
+    output.mkdir()
+    (output / "book.m4b").write_text("m4b bytes")
+    return output
+
+
+def _empty_output(tmp_path: Path) -> Path:
+    output = tmp_path / "output"
+    output.mkdir()
+    return output
+
+
+def _run_file(args: list[str], creator: Mock) -> Result:
+    with patch("audify.convert.get_creator", return_value=creator):
+        return CliRunner().invoke(cli, args)
+
+
+def _run_directory(args: list[str], creator: Mock) -> Result:
+    with patch("audify.cli.DirectoryAudiobookCreator", return_value=creator):
+        return CliRunner().invoke(cli, args)
+
+
+def _settings_block(first_line: str, extra: list[str]) -> list[str]:
+    return [
+        first_line,
+        "Language: en",
+        f"LLM Model: {OLLAMA_DEFAULT_MODEL}",
+        f"TTS Provider: {DEFAULT_TTS_PROVIDER}",
+        "Task: audiobook",
+        "Mode: full",
+        *extra,
+        RULE,
+    ]
+
+
+def _completion_block(output: Path, m4b: Path | None) -> list[str]:
+    lines = ["", RULE, COMPLETION_BANNER, RULE]
+    if m4b is not None:
+        lines.append(f"M4B file: {m4b}")
+    lines.append(f"Output directory: {output}")
+    lines.append(RULE)
+    return lines
+
+
+def _expected(lines: list[str]) -> str:
+    return "\n".join(lines) + "\n"
+
+
+def test_single_file_run_prints_settings_and_completion(tmp_path: Path) -> None:
+    """A successful single file run prints a settings block and a banner."""
+    book = _book(tmp_path)
+    output = _output_with_m4b(tmp_path)
+    creator = Mock()
+    creator.synthesize.return_value = str(output)
+
+    result = _run_file([str(book)], creator)
+
+    assert result.exit_code == 0
+    assert result.stdout == _expected(
+        [
+            RULE,
+            *_settings_block(f"Source file: {book}", []),
+            *_completion_block(output, output / "book.m4b"),
+        ]
+    )
+    assert result.stderr == ""
+
+
+def test_single_file_run_prints_every_optional_settings_line(tmp_path: Path) -> None:
+    """Optional settings lines appear in their documented order."""
+    book = _book(tmp_path)
+    output = _output_with_m4b(tmp_path)
+    prompt_file = tmp_path / "custom.prompt"
+    prompt_file.write_text("prompt")
+    creator = Mock()
+    creator.synthesize.return_value = str(output)
+
+    result = _run_file(
+        [
+            str(book),
+            "--prompt-file",
+            str(prompt_file),
+            "--translate",
+            "es",
+            "--max-chapters",
+            "3",
+            "--chapters",
+            "1-2",
+        ],
+        creator,
+    )
+
+    assert result.exit_code == 0
+    assert result.stdout == _expected(
+        [
+            RULE,
+            *_settings_block(
+                f"Source file: {book}",
+                [
+                    f"Prompt file: {prompt_file}",
+                    "Translation: en -> es",
+                    "Max episodes: 3",
+                    "Chapters: 1-2",
+                ],
+            ),
+            *_completion_block(output, output / "book.m4b"),
+        ]
+    )
+
+
+def test_single_file_run_warns_when_chapters_cannot_apply(tmp_path: Path) -> None:
+    """--chapters on a non EPUB input prints a warning instead of the list."""
+    book = tmp_path / "book.pdf"
+    book.write_text("pdf bytes")
+    output = _output_with_m4b(tmp_path)
+    creator = Mock()
+    creator.synthesize.return_value = str(output)
+
+    result = _run_file([str(book), "--chapters", "1-2"], creator)
+
+    assert result.exit_code == 0
+    assert result.stdout == _expected(
+        [
+            RULE,
+            *_settings_block(
+                f"Source file: {book}",
+                ["Warning: --chapters applies to EPUB only; ignored."],
+            ),
+            *_completion_block(output, output / "book.m4b"),
+        ]
+    )
+
+
+def test_single_file_run_without_m4b_omits_the_m4b_line(tmp_path: Path) -> None:
+    """With audio but no M4B the completion banner has no M4B line."""
+    book = _book(tmp_path)
+    output = _empty_output(tmp_path)
+    (output / "episode_001.mp3").write_text("mp3 bytes")
+    creator = Mock()
+    creator.synthesize.return_value = str(output)
+
+    result = _run_file([str(book)], creator)
+
+    assert result.exit_code == 0
+    assert result.stdout == _expected(
+        [
+            RULE,
+            *_settings_block(f"Source file: {book}", []),
+            *_completion_block(output, None),
+        ]
+    )
+
+
+def test_single_file_run_without_audio_artifacts_fails(tmp_path: Path) -> None:
+    """An output directory with no audio is reported on stderr and exits 1."""
+    book = _book(tmp_path)
+    output = _empty_output(tmp_path)
+    creator = Mock()
+    creator.synthesize.return_value = str(output)
+
+    result = _run_file([str(book)], creator)
+
+    assert result.exit_code == 1
+    assert result.stdout == _expected(
+        [RULE, *_settings_block(f"Source file: {book}", [])]
+    )
+    assert result.stderr == _expected(
+        [f"Error: {NO_ARTIFACTS_MESSAGE}", f"Output directory: {output}"]
+    )
+
+
+def test_single_file_run_in_process_mode_skips_the_artifact_check(
+    tmp_path: Path,
+) -> None:
+    """--process-only produces no audio, so the artifact check is not applied."""
+    book = _book(tmp_path)
+    output = _empty_output(tmp_path)
+    creator = Mock()
+    creator.synthesize.return_value = str(output)
+
+    result = _run_file([str(book), "--process-only"], creator)
+
+    assert result.exit_code == 0
+    assert "Mode: process" in result.stdout
+    assert NO_ARTIFACTS_MESSAGE not in result.output
+
+
+def test_single_file_run_failure_exits_one(tmp_path: Path) -> None:
+    """A creator failure prints nothing more on stdout and exits 1."""
+    book = _book(tmp_path)
+    creator = Mock()
+    creator.synthesize.side_effect = RuntimeError("Could not connect to LLM")
+
+    result = _run_file([str(book)], creator)
+
+    assert result.exit_code == 1
+    assert result.stdout == _expected(
+        [RULE, *_settings_block(f"Source file: {book}", [])]
+    )
+    assert result.stderr == ""
+
+
+def test_single_file_run_cancelled_exits_one(tmp_path: Path) -> None:
+    """A keyboard interrupt during a single file run exits 1 quietly."""
+    book = _book(tmp_path)
+    creator = Mock()
+    creator.synthesize.side_effect = KeyboardInterrupt()
+
+    result = _run_file([str(book)], creator)
+
+    assert result.exit_code == 1
+    assert result.stdout == _expected(
+        [RULE, *_settings_block(f"Source file: {book}", [])]
+    )
+
+
+def test_single_file_graph_run_uses_the_graph_and_the_progress_indicator(
+    tmp_path: Path,
+) -> None:
+    """--graph runs the graph between progress start and stop."""
+    book = _book(tmp_path)
+    output = _output_with_m4b(tmp_path)
+    creator = Mock()
+
+    with patch("audify.qa.graph.run_graph", return_value=output) as run_graph:
+        result = _run_file([str(book), "--graph"], creator)
+
+    assert result.exit_code == 0
+    run_graph.assert_called_once_with(creator)
+    creator.synthesize.assert_not_called()
+    creator.progress.start.assert_called_once()
+    creator.progress.stop.assert_called_once()
+    assert result.stdout == _expected(
+        [
+            RULE,
+            *_settings_block(f"Source file: {book}", []),
+            *_completion_block(output, output / "book.m4b"),
+        ]
+    )
+
+
+def test_directory_run_prints_settings_and_completion(tmp_path: Path) -> None:
+    """A successful directory run prints its own banner and the same block."""
+    directory = _book_directory(tmp_path)
+    output = _output_with_m4b(tmp_path)
+    creator = Mock()
+    creator.synthesize.return_value = str(output)
+
+    result = _run_directory([str(directory)], creator)
+
+    assert result.exit_code == 0
+    assert result.stdout == _expected(
+        [
+            RULE,
+            DIRECTORY_BANNER,
+            RULE,
+            *_settings_block(f"Source directory: {directory}", []),
+            *_completion_block(output, output / "book.m4b"),
+        ]
+    )
+    assert result.stderr == ""
+
+
+def test_directory_run_prints_every_optional_settings_line(tmp_path: Path) -> None:
+    """The directory branch echoes a --chapters warning instead of the list."""
+    directory = _book_directory(tmp_path)
+    output = _output_with_m4b(tmp_path)
+    prompt_file = tmp_path / "custom.prompt"
+    prompt_file.write_text("prompt")
+    creator = Mock()
+    creator.synthesize.return_value = str(output)
+
+    result = _run_directory(
+        [
+            str(directory),
+            "--prompt-file",
+            str(prompt_file),
+            "--translate",
+            "es",
+            "--chapters",
+            "1-2",
+        ],
+        creator,
+    )
+
+    assert result.exit_code == 0
+    assert result.stdout == _expected(
+        [
+            RULE,
+            DIRECTORY_BANNER,
+            RULE,
+            *_settings_block(
+                f"Source directory: {directory}",
+                [
+                    f"Prompt file: {prompt_file}",
+                    "Translation: en -> es",
+                    "Warning: --chapters applies to a single EPUB and is ignored "
+                    "in directory mode.",
+                ],
+            ),
+            *_completion_block(output, output / "book.m4b"),
+        ]
+    )
+
+
+def test_directory_run_without_audio_artifacts_fails(tmp_path: Path) -> None:
+    """The directory branch reports a silent run the same way and exits 1."""
+    directory = _book_directory(tmp_path)
+    output = _empty_output(tmp_path)
+    creator = Mock()
+    creator.synthesize.return_value = str(output)
+
+    result = _run_directory([str(directory)], creator)
+
+    assert result.exit_code == 1
+    assert result.stdout == _expected(
+        [
+            RULE,
+            DIRECTORY_BANNER,
+            RULE,
+            *_settings_block(f"Source directory: {directory}", []),
+        ]
+    )
+    assert result.stderr == _expected(
+        [f"Error: {NO_ARTIFACTS_MESSAGE}", f"Output directory: {output}"]
+    )
+
+
+def test_directory_run_failure_exits_one(tmp_path: Path) -> None:
+    """A creator failure in directory mode prints nothing more and exits 1."""
+    directory = _book_directory(tmp_path)
+    creator = Mock()
+    creator.synthesize.side_effect = RuntimeError("Could not connect to LLM")
+
+    result = _run_directory([str(directory)], creator)
+
+    assert result.exit_code == 1
+    assert result.stdout == _expected(
+        [
+            RULE,
+            DIRECTORY_BANNER,
+            RULE,
+            *_settings_block(f"Source directory: {directory}", []),
+        ]
+    )
+    assert result.stderr == ""
+
+
+def test_directory_run_cancelled_exits_one(tmp_path: Path) -> None:
+    """A keyboard interrupt during a directory run exits 1 quietly."""
+    directory = _book_directory(tmp_path)
+    creator = Mock()
+    creator.synthesize.side_effect = KeyboardInterrupt()
+
+    result = _run_directory([str(directory)], creator)
+
+    assert result.exit_code == 1
+    assert result.stdout == _expected(
+        [
+            RULE,
+            DIRECTORY_BANNER,
+            RULE,
+            *_settings_block(f"Source directory: {directory}", []),
+        ]
+    )
+
+
+def test_directory_run_ignores_graph(tmp_path: Path) -> None:
+    """--graph has no directory implementation, so the legacy path still runs."""
+    directory = _book_directory(tmp_path)
+    output = _output_with_m4b(tmp_path)
+    creator = Mock()
+    creator.synthesize.return_value = str(output)
+
+    with patch("audify.qa.graph.run_graph") as run_graph:
+        result = _run_directory([str(directory), "--graph"], creator)
+
+    assert result.exit_code == 0
+    run_graph.assert_not_called()
+    creator.synthesize.assert_called_once()
