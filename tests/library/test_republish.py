@@ -221,3 +221,48 @@ def test_republish_keeps_the_ebook_name_an_item_already_has(first_publish):
     )
     assert sorted(p.name for p in item.glob("*.epub")) == ["book.epub"]
     assert json.loads((item / MANIFEST).read_text())["ebook"] == "book.epub"
+
+
+def test_a_legacy_same_language_item_is_found_and_its_identity_fixed(tmp_path):
+    """Before translation_target, --translate en on an en book recorded
+    language "en" in the identity; a run now records None."""
+    root = tmp_path / "library"
+    legacy = ItemIdentity("v1:abc", "book", "en")
+    item = publish_library_item(
+        root,
+        _meta(language="en"),
+        [_file(tmp_path / "w1" / "book.m4b", b"audio-1")],
+        identity=legacy,
+    )
+    canonical = ItemIdentity("v1:abc", "book", None)
+    again = publish_library_item(
+        root,
+        _meta(language="en"),
+        [_file(tmp_path / "w2" / "book.m4b", b"audio-2")],
+        identity=canonical,
+    )
+    assert again == item
+    manifest = json.loads((item / MANIFEST).read_text())
+    assert manifest["identity"]["language"] is None
+    assert find_library_item(root, canonical) == item
+
+
+def test_a_real_translation_is_not_taken_for_the_book_itself(tmp_path):
+    root = tmp_path / "library"
+    translated = publish_library_item(
+        root,
+        _meta(language="pt"),
+        [_file(tmp_path / "w1" / "book.m4b", b"audio-pt")],
+        identity=ItemIdentity("v1:abc", "book", "pt"),
+        folder_title="The Book [pt]",
+    )
+    original = publish_library_item(
+        root,
+        _meta(language="en"),
+        [_file(tmp_path / "w2" / "book.m4b", b"audio-en")],
+        identity=ItemIdentity("v1:abc", "book", None),
+    )
+    assert original != translated
+    assert original.name == "The Book"
+    pt = json.loads((translated / MANIFEST).read_text())
+    assert pt["identity"]["language"] == "pt"

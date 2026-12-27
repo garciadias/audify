@@ -31,7 +31,7 @@ _RELATOR_CODES = (
 _RELATOR_RE = re.compile(
     rf"\s*\((?:{_RELATOR_CODES}|eds?\.?|orgs?\.?)\)\s*", re.IGNORECASE
 )
-_INITIAL_RE = re.compile(r"(?:^|\s)\w\.")
+_INITIAL_RE = re.compile(r"\w\.")
 # A role written into the name: "organização Breno Altman", "edited by ...".
 _ROLE_PREFIX_RE = re.compile(
     r"^(?:organiza(?:ção|do|da|dores|doras)(?:\s+(?:de|por))?|orgs?\.|"
@@ -227,14 +227,17 @@ OPF_NS = "http://www.idpf.org/2007/opf"
 def _is_sort_form(surname: str, given: str) -> bool:
     """Whether "A, B" is one person's ``Surname, Given`` rather than two names.
 
-    A one-word surname or a one-word given name ("García Márquez, Gabriel"),
-    or initials among the given names ("Smith, J. R."), read as a sort form;
-    two full names ("Ann One, Bob Two") read as a list.
+    A one-word surname or a one-word given name ("García Márquez, Gabriel")
+    reads as a sort form, and so do given names that are initials plus at
+    most one full word ("Smith, J. R.", "Smith, John R."). Two full names
+    ("Ann One, Bob Two", "Isaac Asimov, Arthur C. Clarke") read as a list.
     """
+    words = given.split()
+    full_words = [w for w in words if not _INITIAL_RE.fullmatch(w)]
     return (
         len(surname.split()) == 1
-        or len(given.split()) == 1
-        or bool(_INITIAL_RE.search(given))
+        or len(words) == 1
+        or (len(full_words) < len(words) and len(full_words) <= 1)
     )
 
 
@@ -247,8 +250,13 @@ def _split_names(value: str) -> list[str]:
     """
     text = _RELATOR_RE.sub(" ", _clean(value)).strip()
     text = _ROLE_PREFIX_RE.sub("", text)
+    # "and"/"&" join people, so split on them before reading commas, which
+    # are either a list or one person's "Surname, Given".
+    chunks = [
+        c for part in text.split(";") for c in _NAME_LIST_RE.split(part)
+    ]
     names: list[str] = []
-    for chunk in text.split(";"):
+    for chunk in chunks:
         chunk = chunk.strip(" ,;")
         if not chunk:
             continue
@@ -264,8 +272,7 @@ def _split_names(value: str) -> list[str]:
             pieces = [f"{name}, {suffix}" if suffix else name]
         else:
             pieces = parts + ([suffix] if suffix else [])
-        for piece in pieces:
-            names += [n.strip() for n in _NAME_LIST_RE.split(piece) if n.strip()]
+        names += pieces
     return names
 
 

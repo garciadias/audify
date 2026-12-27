@@ -412,3 +412,28 @@ def test_sort_forms_and_suffixes_stay_one_author(raw, expected):
     book = epub.EpubBook()
     book.add_author(raw)
     assert _authors(book) == expected
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("Isaac Asimov, Arthur C. Clarke", ["Isaac Asimov", "Arthur C. Clarke"]),
+        (
+            "Douglas R. Hofstadter, Daniel C. Dennett",
+            ["Douglas R. Hofstadter", "Daniel C. Dennett"],
+        ),
+        ("Pratchett, Terry & Gaiman, Neil", ["Terry Pratchett", "Neil Gaiman"]),
+        ("Gaiman, Neil and Pratchett, Terry", ["Neil Gaiman", "Terry Pratchett"]),
+        ("Smith, John R.", ["John R. Smith"]),
+        ("Tolkien, J. R. R.", ["J. R. R. Tolkien"]),
+        ("Van Gogh, Vincent", ["Vincent Van Gogh"]),
+        (
+            "Martin Luther King, Jr. and Coretta Scott King",
+            ["Martin Luther King, Jr.", "Coretta Scott King"],
+        ),
+    ],
+)
+def test_multi_author_creators_split_before_sort_forms(raw, expected):
+    from audify.library.metadata import _split_names
+
+    assert _split_names(raw) == expected

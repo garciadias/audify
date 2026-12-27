@@ -14,12 +14,12 @@ import os
 import re
 import shutil
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Optional, Sequence
+from typing import Any, Callable, Optional, Sequence
 
 from audify.library.identity import ItemIdentity
-from audify.library.metadata import BookMetadata
+from audify.library.metadata import BookMetadata, normalize_language
 
 logger = logging.getLogger(__name__)
 
@@ -241,8 +241,36 @@ def _write_manifest(
     )
 
 
-def find_library_item(library_root: Path, identity: ItemIdentity) -> Optional[Path]:
-    """The existing Library item with *identity*, found through its manifest."""
+def find_library_item(
+    library_root: Path,
+    identity: ItemIdentity,
+    source_language: Optional[str] = None,
+) -> Optional[Path]:
+    """The existing Library item with *identity*, found through its manifest.
+
+    With *source_language*, an untranslated identity also matches a legacy
+    manifest of the same book whose identity language is that same language:
+    runs made with ``--translate en`` on an ``en`` book once recorded "en"
+    there. A real translation ("pt" for an ``en`` book) never matches.
+    """
+    found = _find_item(library_root, identity)
+    if found is None and identity.language is None and source_language:
+        wanted = normalize_language(source_language)
+        found = _find_item(
+            library_root,
+            identity,
+            lambda other: other.language is not None
+            and normalize_language(other.language) == wanted
+            and replace(other, language=None) == identity,
+        )
+    return found
+
+
+def _find_item(
+    library_root: Path,
+    identity: ItemIdentity,
+    matches: Optional[Callable[[ItemIdentity], bool]] = None,
+) -> Optional[Path]:
     if not library_root.is_dir():
         return None
     for manifest_path in library_root.rglob(MANIFEST):
@@ -254,7 +282,8 @@ def find_library_item(library_root: Path, identity: ItemIdentity) -> Optional[Pa
         manifest = read_manifest(item_dir)
         if not manifest or not manifest.get("identity"):
             continue
-        if ItemIdentity.from_json(manifest["identity"]) == identity:
+        recorded = ItemIdentity.from_json(manifest["identity"])
+        if (matches or identity.__eq__)(recorded):
             return item_dir
     return None
 
@@ -368,8 +397,10 @@ def publish_library_item(
     ebook = ebook_name(metadata, source_ebook) if source_ebook is not None else None
 
     if identity is not None:
-        existing = find_library_item(library_root, identity)
+        existing = find_library_item(library_root, identity, metadata.language)
         if existing is not None:
+            # _republish writes *identity*, so a legacy manifest found
+            # through the source language is corrected in place.
             return _republish(
                 library_root, existing, planned, identity, ebook, manifest_extra
             )

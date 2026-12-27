@@ -338,3 +338,36 @@ def test_plan_lists_the_ebook_name_a_republish_keeps(tmp_path):
     plans = adopt(out, lib, [books], apply=False, echo=lambda s: None)
     assert "novel-download.epub" in plans[0].files
     assert "Novel.epub" not in plans[0].files
+
+
+@needs_ffmpeg
+def test_a_selection_never_replaces_an_adopted_book(tmp_path):
+    """Second adopt run: the --chapters folder skipped the first time must
+    not re-publish over the full book."""
+    books = tmp_path / "books"
+    _epub(books / "Novel.epub", "Novel", "Ann Author")
+    out = tmp_path / "out"
+    lib = tmp_path / "lib"
+    _m4b(out / "novel" / "novel.m4b", [("One", 1), ("Two", 1), ("Three", 1)])
+    _m4b(out / "novel_chapters_2" / "novel.m4b", [("Two", 1)])
+    adopt(out, lib, [books], apply=True, echo=lambda s: None)
+    item_m4b = lib / "Ann Author" / "Novel" / "Novel.m4b"
+    full = item_m4b.read_bytes()
+
+    lines: list[str] = []
+    adopt(out, lib, [books], apply=True, echo=lines.append)
+    assert item_m4b.read_bytes() == full
+    assert any(line.startswith("SKIP novel_chapters_2") for line in lines)
+    # the selection's own M4B is kept, since it was not adopted
+    assert (out / "novel_chapters_2" / "novel.m4b").exists()
+
+
+@needs_ffmpeg
+def test_a_selection_is_adopted_when_the_book_has_no_item(tmp_path):
+    books = tmp_path / "books"
+    _epub(books / "Novel.epub", "Novel", "Ann Author")
+    out = tmp_path / "out"
+    _m4b(out / "novel_chapters_2" / "novel.m4b", [("Two", 1)])
+    plans = adopt(out, tmp_path / "lib", [books], apply=True, echo=lambda s: None)
+    assert len(plans) == 1
+    assert (tmp_path / "lib" / "Ann Author" / "Novel" / "Novel.m4b").exists()

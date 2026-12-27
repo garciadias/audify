@@ -329,6 +329,14 @@ def plan_adoption(
             metadata.provenance["cover"] = records[0].source
 
     existing = find_library_item(library_root, identity)
+    if existing is not None and _SELECTION_RE.search(output.name):
+        # A --chapters run is part of the book: published over the item, it
+        # would replace the whole audiobook, and adopting removes the old
+        # M4B, so the full book would be gone from both places.
+        raise ValueError(
+            "a --chapters run of a book that already has a Library item "
+            f"({existing.relative_to(library_root)}); not replacing it"
+        )
     target = (
         existing.relative_to(library_root) if existing else item_relative_dir(metadata)
     )

@@ -15,6 +15,7 @@ from audify.library.metadata import (
     BookMetadata,
     book_metadata_from_epub,
     narrator_label,
+    normalize_language,
 )
 from audify.readers.ebook import EpubReader
 from audify.readers.pdf import PdfReader
@@ -589,14 +590,18 @@ class EpubSynthesizer(BaseSynthesizer):
             self.reader.book,
             narrators=[
                 narrator_label(
-                    getattr(self, "tts_provider", ""), getattr(self, "speaker", None)
+                    getattr(self, "tts_provider", ""),
+                    getattr(self, "speaker", None),
+                    model=getattr(self, "model_name", None),
                 )
             ],
         )
         if not self.book_metadata.title:
             self.book_metadata.title = str(self.reader.title)
-        if not self.book_metadata.language:
-            self.book_metadata.language = language
+        # Same rules as AudiobookCreator: one ISO 639-1 code, no region.
+        self.book_metadata.language = normalize_language(
+            self.book_metadata.language or language or ""
+        )
         self._initialize_metadata_file()
 
     def _book_tags(
