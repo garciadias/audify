@@ -84,7 +84,7 @@ from audify.verification_integration import (
     verify_complete_audiobook,
 )
 
-_DEFAULT_LLM_PARAMS = {
+_DEFAULT_LLM_PARAMS: dict[str, Any] = {
     "num_ctx": 8 * 4096,
     "temperature": 0.8,
     "top_p": 0.9,
@@ -547,12 +547,10 @@ class AudiobookCreator(BaseSynthesizer):
             metadata = book_metadata_from_pdf(self.reader.path, narrators=narrators)
         else:
             metadata = BookMetadata(narrators=narrators)
-        audiobook_path = getattr(self, "audiobook_path", None)
-        if audiobook_path is not None:
-            override = load_override(Path(audiobook_path) / OVERRIDE_FILE)
-            if override:
-                apply_override(metadata, override)
-                logger.info(f"Applied metadata override: {', '.join(override)}")
+        override = load_override(Path(self.audiobook_path) / OVERRIDE_FILE)
+        if override:
+            apply_override(metadata, override)
+            logger.info(f"Applied metadata override: {', '.join(override)}")
         if not metadata.title:
             metadata.title = str(self.title)
             metadata.mark("filename", ["title"])
@@ -568,8 +566,8 @@ class AudiobookCreator(BaseSynthesizer):
         )
         rendition = apply_rendition(
             metadata,
-            task=getattr(self, "task_name", "audiobook"),
-            requires_llm=getattr(self, "_requires_llm", True),
+            task=self.task_name,
+            requires_llm=self._requires_llm,
             translate_to=self.translation_target,
         )
         self.item_folder_title = rendition.folder_title
@@ -582,12 +580,13 @@ class AudiobookCreator(BaseSynthesizer):
         Fills empty fields from public catalogues and, when the ebook has no
         cover, fetches one. Never fails the run.
         """
-        if getattr(self, "library_root", None) is None or not lookup_enabled():
+        if self.library_root is None or not lookup_enabled():
             return
         records = enrich_from_catalogues(metadata)
-        audiobook_path = getattr(self, "audiobook_path", None)
-        if getattr(self, "cover_image_path", None) is None and audiobook_path:
-            cover = fetch_cover(records, Path(audiobook_path) / "cover.catalogue.jpg")
+        if self.cover_image_path is None:
+            cover = fetch_cover(
+                records, Path(self.audiobook_path) / "cover.catalogue.jpg"
+            )
             if cover is not None:
                 self.cover_image_path = cover
                 metadata.provenance["cover"] = records[0].source
@@ -598,12 +597,8 @@ class AudiobookCreator(BaseSynthesizer):
         Runs after the catalogues, for runs that publish to a library, and
         never fails the run.
         """
-        llm_client = getattr(self, "llm_client", None)
-        if (
-            getattr(self, "library_root", None) is None
-            or not lookup_enabled()
-            or llm_client is None
-        ):
+        llm_client = self.llm_client
+        if self.library_root is None or not lookup_enabled() or llm_client is None:
             return
         try:
             if isinstance(self.reader, PdfReader):
@@ -792,9 +787,9 @@ class AudiobookCreator(BaseSynthesizer):
         )
 
         if getattr(self, "_requires_llm", True) is False:
-            task_name = getattr(self, "task_name", "unknown")
             logger.info(
-                f"Skipping LLM for task '{task_name}', using cleaned text directly"
+                f"Skipping LLM for task '{self.task_name}', "
+                "using cleaned text directly"
             )
             audiobook_script = cleaned_text
         elif len(cleaned_text.split()) < _MIN_CHAPTER_WORDS:
@@ -804,7 +799,7 @@ class AudiobookCreator(BaseSynthesizer):
             )
             audiobook_script = cleaned_text
         else:
-            source_lang = language or getattr(self, "language", "en")
+            source_lang = language or self.language
             logger.debug(f"Using language: {source_lang}")
             logger.debug(f"Sample of chapter text:\n{cleaned_text[:500]}...")
 
@@ -892,9 +887,7 @@ class AudiobookCreator(BaseSynthesizer):
         # If translation is enabled, translate each sentence before synthesis
         if getattr(self, "translate", None):
             translated_sentences = []
-            src_lang = getattr(self, "language", None) or getattr(
-                self, "resolved_language", None
-            )
+            src_lang = self.language or self.resolved_language
             for s in sentences:
                 try:
                     translated_sentences.append(
@@ -1562,7 +1555,7 @@ class AudiobookCreator(BaseSynthesizer):
                         chunk_temp_path,
                         chunk_metadata_path,
                         chunk_final_path,
-                        getattr(self, "cover_image_path", None),
+                        self.cover_image_path,
                     )
                     chunk_metadata_path.unlink(missing_ok=True)
                     parts.append(chunk_final_path)
@@ -1584,7 +1577,7 @@ class AudiobookCreator(BaseSynthesizer):
         cumulative episode durations are also the offsets within the whole
         book, whichever Part an episode ended up in.
         """
-        episodes_path = getattr(self, "episodes_path", None)
+        episodes_path = self.episodes_path
         if episodes_path is None:
             return []
         marks: List[ChapterMark] = []
@@ -1598,7 +1591,7 @@ class AudiobookCreator(BaseSynthesizer):
                 continue
             if duration <= 0:
                 continue
-            titles = getattr(self, "chapter_titles", [])
+            titles = self.chapter_titles
             title = (titles[number - 1] if 0 < number <= len(titles) else None) or (
                 f"Episode {number}"
             )
@@ -1618,12 +1611,9 @@ class AudiobookCreator(BaseSynthesizer):
             return None
         return ItemIdentity(
             book_key=key,
-            task=rendition_kind(getattr(self, "task_name", "audiobook")),
+            task=rendition_kind(self.task_name),
             # Same rule as the folder suffix (see translation_target).
-            language=getattr(
-                self, "translation_target", getattr(self, "translate", None)
-            )
-            or None,
+            language=self.translation_target or None,
         )
 
     def _publish_library_item(self) -> Optional[Path]:
@@ -1632,30 +1622,30 @@ class AudiobookCreator(BaseSynthesizer):
         The M4B stays in the Work directory either way, so a publishing
         failure is logged rather than raised: the run's output is not lost.
         """
-        library_root = getattr(self, "library_root", None)
-        outputs = getattr(self, "m4b_outputs", [])
+        library_root = self.library_root
+        outputs = self.m4b_outputs
         if library_root is None:
             return None
         if not outputs:
             logger.error("No complete M4B output; nothing published to the library.")
             return None
-        ebook = self.path if getattr(self, "include_ebook", True) else None
+        ebook = self.path if self.include_ebook else None
         try:
             item = publish_library_item(
                 library_root,
                 self.book_metadata,
                 outputs,
                 source_ebook=ebook,
-                cover=getattr(self, "cover_image_path", None),
+                cover=self.cover_image_path,
                 chapters=self._whole_book_chapters(),
                 identity=self._item_identity(),
-                folder_title=getattr(self, "item_folder_title", None),
+                folder_title=self.item_folder_title,
                 manifest_extra={"provenance": dict(self.book_metadata.provenance)},
                 selection=selection_label(
-                    getattr(self, "chapter_selection", None),
-                    getattr(self, "max_chapters", None),
+                    self.chapter_selection,
+                    self.max_chapters,
                 ),
-                replace=getattr(self, "replace_item", False),
+                replace=self.replace_item,
             )
         except SelectionConflict as e:
             logger.error(
