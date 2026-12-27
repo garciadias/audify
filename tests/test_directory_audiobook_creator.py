@@ -243,6 +243,36 @@ class TestDirectoryAudiobookCreatorProcessSingleFile:
             assert "test book" in creator.chapter_titles
 
     @patch("audify.audiobook_creator.BaseSynthesizer")
+    @patch("audify.audiobook_creator.AudiobookEpubCreator")
+    def test_each_file_inherits_the_directory_run(
+        self, mock_epub_creator, mock_base_synth, tmp_path
+    ):
+        """One file's run is derived from the directory's, not re-specified."""
+        creator = DirectoryAudiobookCreator(
+            directory_path=tmp_path,
+            output_dir=tmp_path / "work",
+            voice="pf_dora",
+            task="podcast",
+            translate="pt",
+            mode="process",
+        )
+        article = tmp_path / "an_article.epub"
+        article.touch()
+        mock_epub_creator.return_value.episodes_path = tmp_path / "episodes"
+        (tmp_path / "episodes").mkdir(parents=True, exist_ok=True)
+
+        creator._process_single_file(article, 7)
+
+        inner = mock_epub_creator.call_args.kwargs["settings"]
+        assert inner.source == article
+        assert inner.work_dir == creator.audiobook_path / "temp_007"
+        assert inner.narration == creator.settings.narration
+        assert inner.scripting == creator.settings.scripting
+        assert inner.mode == "process"
+        assert inner.checks.confirm is False
+        assert inner.scope.max_chapters is None
+
+    @patch("audify.audiobook_creator.BaseSynthesizer")
     @patch("audify.audiobook_creator.AudiobookPdfCreator")
     def test_process_single_file_pdf(self, mock_pdf_creator, mock_base_synth):
         """Test processing a PDF file."""

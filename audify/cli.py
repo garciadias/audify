@@ -666,23 +666,27 @@ def cli(
         )
 
         try:
-            dir_creator = DirectoryAudiobookCreator(
-                directory_path=path_str,
+            dir_settings = RunSettings.for_book(
+                path_str,
+                work_dir=output,
                 language=language,
                 voice=voice,
-                model_name=voice_model,
+                voice_model=voice_model,
                 translate=translate,
                 save_text=save_text,
                 llm_base_url=llm_base_url,
                 llm_model=effective_llm_model,
-                confirm=not confirm,
-                output_dir=output,
                 tts_provider=tts_provider,
                 task=task,
                 prompt_file=prompt_file,
                 mode=mode,
+                skip_confirmation=confirm,
                 warn_stop=warn_stop,
+                # --library-root names where one book is published; a
+                # directory run publishes one item per file, into the
+                # configured root, as it always has.
             )
+            dir_creator = DirectoryAudiobookCreator(settings=dir_settings)
             _finish_run(
                 Path(dir_creator.synthesize()),
                 mode,

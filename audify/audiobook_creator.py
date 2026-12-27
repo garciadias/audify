@@ -66,7 +66,6 @@ from audify.utils.constants import (
     MAX_PART_HOURS,
     OLLAMA_API_BASE_URL,
     OLLAMA_DEFAULT_MODEL,
-    OUTPUT_BASE_DIR,
     TTS_MODEL,
 )
 from audify.utils.logging_utils import setup_logging
@@ -1916,9 +1915,9 @@ class DirectoryAudiobookCreator:
 
     def __init__(
         self,
-        directory_path: str | Path,
+        directory_path: Optional[str | Path] = None,
         language: str = "en",
-        voice: str = "af_bella",
+        voice: str = CLI_DEFAULT_VOICE,
         model_name: str = TTS_MODEL,
         translate: Optional[str] = None,
         save_text: bool = True,
@@ -1931,33 +1930,68 @@ class DirectoryAudiobookCreator:
         prompt_file: Optional[str | Path] = None,
         mode: str = "full",
         warn_stop: bool = False,
+        *,
+        settings: Optional[RunSettings] = None,
     ):
+        """Build a directory run from one settings value, or from the keywords.
+
+        Args:
+            settings: everything this run was asked to do
+                (:class:`~audify.run_settings.RunSettings`). Its source is the
+                directory, so *directory_path* is not needed, and each file's
+                run is derived from it, so the whole directory is narrated by
+                one voice with one task.
+
+        Every other keyword is the older way of saying one setting; they are
+        gathered into a settings value when none is given.
+        """
+        if settings is not None:
+            directory_path = settings.source
+        if directory_path is None:
+            raise ValueError(
+                "A source directory is required, as a path or in the settings."
+            )
         self.directory_path = Path(directory_path)
         if not self.directory_path.is_dir():
             raise ValueError(f"Path is not a directory: {directory_path}")
 
-        if mode not in ("full", "process", "synthesize"):
-            raise ValueError(
-                f"Invalid mode '{mode}': expected 'full', 'process', or 'synthesize'"
+        if settings is None:
+            settings = RunSettings.from_creator_keywords(
+                self.directory_path,
+                work_dir=output_dir,
+                language=language,
+                voice=voice,
+                voice_model=model_name,
+                tts_provider=tts_provider,
+                translate=translate,
+                task=task,
+                prompt_file=prompt_file,
+                llm_base_url=llm_base_url,
+                llm_model=llm_model,
+                save_text=save_text,
+                mode=mode,
+                confirm=confirm,
+                warn_stop=warn_stop,
             )
-        self.mode = mode
+        self.settings = settings
+        self.mode = settings.mode
 
-        self.language = language
-        self.voice = voice
-        self.model_name = model_name
-        self.translate = translate
-        self.save_text = save_text
-        self.llm_base_url = llm_base_url
-        self.llm_model = llm_model
-        self.confirm = confirm
-        self.warn_stop = warn_stop
-        self.tts_provider = tts_provider or DEFAULT_TTS_PROVIDER
-        self.task = task
-        self.prompt_file = prompt_file
+        self.language = settings.narration.language or language
+        self.voice = settings.narration.voice
+        self.model_name = settings.narration.voice_model
+        self.translate = settings.narration.translate
+        self.save_text = settings.scripting.save_text
+        self.llm_base_url = settings.scripting.llm_base_url
+        self.llm_model = settings.scripting.llm_model
+        self.confirm = settings.checks.confirm
+        self.warn_stop = settings.checks.warn_stop
+        self.tts_provider = settings.narration.tts_provider
+        self.task = settings.scripting.task
+        self.prompt_file = settings.scripting.prompt_file
         self.progress = ProgressIndicator()
 
         # Setup output paths
-        self.output_base_dir = Path(output_dir or OUTPUT_BASE_DIR).resolve()
+        self.output_base_dir = settings.work_dir
         if not self.output_base_dir.exists():
             self.output_base_dir.mkdir(parents=True, exist_ok=True)
 
@@ -2048,47 +2082,23 @@ class DirectoryAudiobookCreator:
             file_extension = file_path.suffix.lower()
             creator: Union[AudiobookEpubCreator, AudiobookPdfCreator]
 
-            if file_extension == ".epub":
-                creator = AudiobookEpubCreator(
-                    path=str(file_path),
-                    language=self.language,
-                    voice=self.voice,
-                    model_name=self.model_name,
-                    translate=self.translate,
-                    save_text=self.save_text,
-                    llm_base_url=self.llm_base_url,
-                    llm_model=self.llm_model,
-                    max_chapters=None,
-                    confirm=False,
-                    output_dir=self.audiobook_path / f"temp_{episode_number:03d}",
-                    tts_provider=self.tts_provider,
-                    task=self.task,
-                    prompt_file=self.prompt_file,
-                    mode=self.mode,
-                )
-            elif file_extension == ".pdf":
-                creator = AudiobookPdfCreator(
-                    path=str(file_path),
-                    language=self.language,
-                    voice=self.voice,
-                    model_name=self.model_name,
-                    translate=self.translate,
-                    save_text=self.save_text,
-                    llm_base_url=self.llm_base_url,
-                    llm_model=self.llm_model,
-                    confirm=False,
-                    output_dir=self.audiobook_path / f"temp_{episode_number:03d}",
-                    tts_provider=self.tts_provider,
-                    task=self.task,
-                    prompt_file=self.prompt_file,
-                    mode=self.mode,
-                )
-            elif file_extension in [".txt", ".md"]:
+            if file_extension in [".txt", ".md"]:
                 # For text files, create a simple episode
                 return self._process_text_file(file_path, episode_number, article_title)
-            else:
+            if file_extension not in (".epub", ".pdf"):
                 logger.warning(f"Unsupported file format: {file_extension}")
                 return None
+
+            # One file of this run: the directory's narration and task, this
+            # file's own source and working folder.
+            inner_run = self.settings.inner_run(
+                source=file_path,
+                work_dir=self.audiobook_path / f"temp_{episode_number:03d}",
+            )
+            if file_extension == ".epub":
+                creator = AudiobookEpubCreator(settings=inner_run)
+            else:
+                creator = AudiobookPdfCreator(settings=inner_run)
 
             # Generate audiobook for this file
             creator.create_audiobook_series()
