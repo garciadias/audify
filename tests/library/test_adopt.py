@@ -309,6 +309,28 @@ def test_plan_lists_the_ebook_name_a_republish_keeps(tmp_path):
 
 
 @needs_ffmpeg
+def test_a_dry_run_lists_the_file_an_adoption_removes(tmp_path):
+    """The item's old audio goes when the book is adopted under a new title."""
+    books = tmp_path / "books"
+    _epub(books / "Novel.epub", "Novel", "Ann Author")
+    out = tmp_path / "out"
+    lib = tmp_path / "lib"
+    make_m4b(out / "novel" / "novel.m4b", [("One", 1)])
+    adopt(out, lib, [books], apply=True, echo=lambda s: None)
+    item = lib / "Ann Author" / "Novel"
+    assert (item / "Novel.m4b").exists()
+
+    # The same book again, this time as two Parts: the single old file goes.
+    make_m4b(out / "novel" / "novel_part1.m4b", [("One", 2)])
+    make_m4b(out / "novel" / "novel_part2.m4b", [("Two", 2)])
+    printed: list[str] = []
+    plans = adopt(out, lib, [books], apply=False, echo=printed.append)
+    assert list(plans[0].publish.deletes) == ["Novel.m4b"]
+    assert "    delete: Novel.m4b" in "\n".join(printed)
+    assert (item / "Novel.m4b").exists()  # a dry run changes nothing
+
+
+@needs_ffmpeg
 def test_a_selection_never_replaces_an_adopted_book(tmp_path):
     """Second adopt run: the --chapters folder skipped the first time must
     not re-publish over the full book."""
