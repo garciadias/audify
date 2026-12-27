@@ -1775,9 +1775,6 @@ class AudiobookEpubCreator(AudiobookCreator):
 class AudiobookPdfCreator(AudiobookCreator):
     """Specialized audiobook creator for PDF files."""
 
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-
     def create_audiobook_series(self) -> List[Path]:
         """Create a single audiobook episode from the PDF content.
 
