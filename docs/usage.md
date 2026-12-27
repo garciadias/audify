@@ -26,11 +26,11 @@ audify book.epub --task direct --tts-provider openai
 
 ### Understanding --language and --translate
 
-- **`--language`** (or `-l`): Sets the language for TTS voice selection and audio output. Default: `en` (English).
-- **`--translate`** (or `-t`): Translates the extracted text to a target language before TTS synthesis.
-  - Can be used alone when source language is autodetected; otherwise provide `--language` for explicit source language
+- **`--language`** (or `-l`): The language the book is written in. Without `--translate` it is also the audio's language. Default: `en` (English); it is not detected from the book, so set it for any other language.
+- **`--translate`** (or `-t`): Translates the text to a target language before TTS synthesis.
   - Example: `--language en --translate es` means "extract English text, translate to Spanish, then synthesize Spanish speech"
-  - Uses your configured LLM (local Ollama or commercial API) to perform translation
+  - Uses the `--llm-model` LLM (local Ollama or commercial API) for the translation
+  - The book's title, subtitle, description and chapter titles are translated too, so the player shows the chapters in the language it speaks; the description ends with the original title. Translations are kept in `translations.<lang>.json` in the book's work folder, where they can be corrected.
 
 #### Translation Examples
 
@@ -41,8 +41,8 @@ audify english-book.epub --task direct --language en --translate es
 # Portuguese book to French audio
 audify book.epub --task direct --language pt --translate fr
 
-# Without source language specified, translation uses the autodetected language
-audify mixed-language-book.epub --task direct --translate es
+# A Chinese book narrated in English (set the source language)
+audify chinese-book.epub --task direct --language zh --translate en
 ```
 
 ## LLM-Powered Audiobook Generation

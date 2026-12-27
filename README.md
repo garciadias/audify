@@ -202,6 +202,24 @@ task audiobook "book.epub" --voice af_bella --language en
 task audiobook "book.epub" --translate pt
 ```
 
+### Translating a book
+
+`--language` (`-l`) is the language the book is written in and `--translate`
+(`-t`) the language to narrate it in. A Chinese book narrated in English:
+
+```bash
+audify book.epub -T direct -l zh -t en -v Zoey -vm phonon:40m-en \
+    -m api:deepseek/deepseek-chat
+```
+
+The text, the book's title, subtitle and description, and every chapter title
+are translated with the `-m` model, so the player shows the chapters in the
+language it speaks. The author names are kept, and the description ends with
+the book's original title. Each title is translated once and kept in
+`translations.<lang>.json` in the book's work folder: re-runs use it without
+calling the model, and editing a translation there corrects it for good. A
+`metadata.override.json` value wins over any translation.
+
 ### Task System (Audiobook Styles)
 
 Choose different transformation styles using the `--task` option or provide custom prompts:

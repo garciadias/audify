@@ -188,3 +188,15 @@ def test_unknown_language_falls_back_to_the_books_own():
     system, user = calls[0]
     assert "Language:" not in user
     assert "in the book's language" in system
+
+
+def test_a_translated_rendition_is_described_in_its_target_language():
+    """The book text is Chinese, the audio English: the blurb must be English."""
+    meta = BookMetadata(title="缠斗", language="zh")
+    generate, calls = _gen()
+    sample = "第一章 中美经贸关系的变局与重构。"
+    infer_text_fields(meta, sample, generate, language="en")
+    system, user = calls[0]
+    assert "in English" in system
+    assert "in Chinese" not in system
+    assert "Language: Chinese" in user  # what the sample is written in

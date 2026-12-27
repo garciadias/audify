@@ -266,7 +266,8 @@ def _contains_audio_artifacts(output_path: Path) -> bool:
     "-l",
     type=click.Choice(DEFAULT_LANGUAGE_LIST, case_sensitive=False),
     default="en",
-    help="Language of the synthesized audio.",
+    help="Language the book is written in. The audio is in this language, "
+    "or in the --translate language when translating.",
 )
 @click.option(
     "--voice-model",
