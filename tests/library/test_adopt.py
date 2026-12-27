@@ -10,11 +10,7 @@ from click.testing import CliRunner
 from audify.cli import cli
 from audify.library.adopt import adopt, find_old_outputs, index_ebooks, match_ebook
 from audify.library.publish import MANIFEST
-from audify.utils.m4b_builder import (
-    append_chapter_metadata,
-    assemble_m4b,
-    write_metadata_header,
-)
+from tests.fixtures.audio import make_m4b
 from tests.fixtures.books import Chapter, make_epub
 from tests.fixtures.capabilities import needs_ffmpeg
 
@@ -42,55 +38,21 @@ def _epub(
     )
 
 
-def _m4b(path: Path, chapters: list[tuple[str, int]]) -> Path:
-    """An untagged M4B with chapters, as old runs produced."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    raw = path.with_suffix(".raw.m4a")
-    seconds = sum(d for _, d in chapters)
-    subprocess.run(
-        [
-            "ffmpeg",
-            "-loglevel",
-            "error",
-            "-y",
-            "-f",
-            "lavfi",
-            "-i",
-            f"sine=f=440:d={seconds}",
-            "-c:a",
-            "aac",
-            "-f",
-            "mp4",
-            str(raw),
-        ],
-        check=True,
-    )
-    md = path.with_suffix(".txt")
-    write_metadata_header(md, {})
-    start_ms = 0
-    for title, d in chapters:
-        start_ms = append_chapter_metadata(md, title, start_ms, d)
-    assemble_m4b(raw, md, path)
-    raw.unlink(missing_ok=True)
-    md.unlink(missing_ok=True)
-    return path
-
-
 @pytest.fixture
 def old_library(tmp_path):
     out = tmp_path / "output"
     books = tmp_path / "books"
     _epub(books / "Book One.epub", "Book One", "Ann Author")
     _epub(books / "Covered.epub", "Covered", "Cy Cover", "covered text", cover=True)
-    _m4b(out / "Covered.m4b", [("Only", 2)])
+    make_m4b(out / "Covered.m4b", [("Only", 2)])
     work = out / "book_one"
-    _m4b(work / "book_one.m4b", [("Opening", 2), ("Ending", 2)])
+    make_m4b(work / "book_one.m4b", [("Opening", 2), ("Ending", 2)])
     (work / "cover.jpg").write_bytes(b"\xff\xd8\xffcover")
     (work / "scripts").mkdir()
     (work / "scripts" / "episode_001.txt").write_text("script")
-    _m4b(out / "Loose Talk.m4b", [("Only", 2)])
-    _m4b(out / "long_book_part1" / "long_book_part1.m4b", [("A", 2)])
-    _m4b(out / "long_book_part2" / "long_book_part2.m4b", [("B", 2)])
+    make_m4b(out / "Loose Talk.m4b", [("Only", 2)])
+    make_m4b(out / "long_book_part1" / "long_book_part1.m4b", [("A", 2)])
+    make_m4b(out / "long_book_part2" / "long_book_part2.m4b", [("B", 2)])
     return out, books, tmp_path / "library"
 
 
@@ -303,8 +265,8 @@ def test_two_runs_of_one_book_are_not_both_adopted(tmp_path):
     books = tmp_path / "books"
     _epub(books / "Novel.epub", "Novel", "Ann Author")
     out = tmp_path / "out"
-    _m4b(out / "novel" / "novel.m4b", [("One", 1)])
-    _m4b(out / "novel_chapters_1" / "novel.m4b", [("One", 1)])
+    make_m4b(out / "novel" / "novel.m4b", [("One", 1)])
+    make_m4b(out / "novel_chapters_1" / "novel.m4b", [("One", 1)])
     lines: list[str] = []
     plans = adopt(out, tmp_path / "lib", [books], apply=False, echo=lines.append)
     assert len(plans) == 1
@@ -317,7 +279,7 @@ def test_plan_lists_the_ebook_name_a_republish_keeps(tmp_path):
     _epub(books / "Novel.epub", "Novel", "Ann Author")
     out = tmp_path / "out"
     lib = tmp_path / "lib"
-    _m4b(out / "novel" / "novel.m4b", [("One", 1)])
+    make_m4b(out / "novel" / "novel.m4b", [("One", 1)])
     adopt(out, lib, [books], apply=True, echo=lambda s: None)
     item = lib / "Ann Author" / "Novel"
     # an item published before ebooks were renamed
@@ -327,7 +289,7 @@ def test_plan_lists_the_ebook_name_a_republish_keeps(tmp_path):
     manifest["files"]["novel-download.epub"] = manifest["files"].pop("Novel.epub")
     (item / MANIFEST).write_text(json.dumps(manifest))
 
-    _m4b(out / "novel" / "novel.m4b", [("One", 2)])
+    make_m4b(out / "novel" / "novel.m4b", [("One", 2)])
     plans = adopt(out, lib, [books], apply=False, echo=lambda s: None)
     assert "novel-download.epub" in plans[0].files
     assert "Novel.epub" not in plans[0].files
@@ -341,8 +303,8 @@ def test_a_selection_never_replaces_an_adopted_book(tmp_path):
     _epub(books / "Novel.epub", "Novel", "Ann Author")
     out = tmp_path / "out"
     lib = tmp_path / "lib"
-    _m4b(out / "novel" / "novel.m4b", [("One", 1), ("Two", 1), ("Three", 1)])
-    _m4b(out / "novel_chapters_2" / "novel.m4b", [("Two", 1)])
+    make_m4b(out / "novel" / "novel.m4b", [("One", 1), ("Two", 1), ("Three", 1)])
+    make_m4b(out / "novel_chapters_2" / "novel.m4b", [("Two", 1)])
     adopt(out, lib, [books], apply=True, echo=lambda s: None)
     item_m4b = lib / "Ann Author" / "Novel" / "Novel.m4b"
     full = item_m4b.read_bytes()
@@ -360,7 +322,7 @@ def test_a_selection_is_adopted_when_the_book_has_no_item(tmp_path):
     books = tmp_path / "books"
     _epub(books / "Novel.epub", "Novel", "Ann Author")
     out = tmp_path / "out"
-    _m4b(out / "novel_chapters_2" / "novel.m4b", [("Two", 1)])
+    make_m4b(out / "novel_chapters_2" / "novel.m4b", [("Two", 1)])
     plans = adopt(out, tmp_path / "lib", [books], apply=True, echo=lambda s: None)
     assert len(plans) == 1
     assert (tmp_path / "lib" / "Ann Author" / "Novel" / "Novel.m4b").exists()
@@ -371,7 +333,7 @@ def test_adopting_a_selection_records_it(tmp_path):
     books = tmp_path / "books"
     _epub(books / "Novel.epub", "Novel", "Ann Author")
     out = tmp_path / "out"
-    _m4b(out / "novel_chapters_2-4_7" / "novel.m4b", [("Two", 1)])
+    make_m4b(out / "novel_chapters_2-4_7" / "novel.m4b", [("Two", 1)])
     adopt(out, tmp_path / "lib", [books], apply=True, echo=lambda s: None)
     item = tmp_path / "lib" / "Ann Author" / "Novel"
     assert json.loads((item / MANIFEST).read_text())["selection"] == "2-4,7"
@@ -383,12 +345,12 @@ def test_a_full_run_is_not_adopted_over_a_selection_item(tmp_path):
     _epub(books / "Novel.epub", "Novel", "Ann Author")
     out = tmp_path / "out"
     lib = tmp_path / "lib"
-    _m4b(out / "novel_chapters_2" / "novel.m4b", [("Two", 1)])
+    make_m4b(out / "novel_chapters_2" / "novel.m4b", [("Two", 1)])
     adopt(out, lib, [books], apply=True, echo=lambda s: None)
     item_m4b = lib / "Ann Author" / "Novel" / "Novel.m4b"
     before = item_m4b.read_bytes()
 
-    _m4b(out / "novel" / "novel.m4b", [("One", 1), ("Two", 1)])
+    make_m4b(out / "novel" / "novel.m4b", [("One", 1), ("Two", 1)])
     lines: list[str] = []
     plans = adopt(out, lib, [books], apply=True, echo=lines.append)
     assert plans == []

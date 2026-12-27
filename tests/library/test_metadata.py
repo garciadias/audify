@@ -13,6 +13,7 @@ from audify.library.metadata import (
     narrator_label,
 )
 from audify.utils.m4b_builder import escape_ffmetadata, write_metadata_header
+from tests.fixtures.audio import aac_track
 from tests.fixtures.books import Chapter, epub_metadata_book, make_epub
 
 OPF = "http://www.idpf.org/2007/opf"
@@ -177,27 +178,7 @@ def test_tags_survive_into_m4b(tmp_path):
     """End to end through FFmpeg: the tags land in the M4B and ffprobe reads them."""
     from audify.utils.m4b_builder import assemble_m4b
 
-    raw = tmp_path / "in.tmp.m4b"
-    subprocess.run(
-        [
-            "ffmpeg",
-            "-loglevel",
-            "error",
-            "-y",
-            "-f",
-            "lavfi",
-            "-i",
-            "anullsrc=r=22050:cl=mono",
-            "-t",
-            "1",
-            "-c:a",
-            "aac",
-            "-f",
-            "mp4",
-            str(raw),
-        ],
-        check=True,
-    )
+    raw = aac_track(tmp_path / "in.tmp.m4b", seconds=1)
     meta = BookMetadata(
         title="Título; com = sinais",
         authors=["Clara E. Mattei"],
