@@ -93,6 +93,30 @@ _DEFAULT_MAX_RETRIES = 5
 # blip from a server that is down.
 _PROBE_MAX_RETRIES = 3
 _DEFAULT_RETRY_DELAY = 5.0  # seconds between retries
+# A health check is a cheap request in front of a long run, so it backs off in
+# fractions of a second rather than in the synthesis delay.
+_HEALTH_RETRY_DELAY = 0.5
+
+
+class ProviderRequestError(RuntimeError):
+    """A provider request failed and the retry policy gave up.
+
+    This is the single exception type :func:`_retry_request` raises when
+    ``reraise`` is false, so a caller can tell an exhausted request from an
+    unrelated ``RuntimeError`` escaping the request function itself.
+    """
+
+
+class ProviderResponseError(ProviderRequestError):
+    """The provider answered, but the answer cannot be used.
+
+    A truncated audio body, an unparseable health payload or a server that
+    reports its model as not loaded. These are transient, so a call site may
+    list this type in ``retry_on``; a bare ``ValueError`` must not be listed,
+    because it is usually a programming error and retrying it only delays the
+    traceback.
+    """
+
 
 _LITELLM_RETRY_EXCEPTIONS: tuple[type[BaseException], ...] = (
     requests.RequestException,
@@ -244,10 +268,12 @@ def _retry_request(
 
     On each failure the helper waits *retry_delay* seconds before retrying.
     After all retries are exhausted the last exception is either re-raised
-    (``reraise=True``) or a ``RuntimeError`` is raised with a clear message
-    naming the API that failed.
+    (``reraise=True``) or a :class:`ProviderRequestError` is raised with a
+    clear message naming the API that failed.
 
-    Retries are limited to ``retry_on`` exception types.
+    Retries are limited to ``retry_on`` exception types, which must be
+    transport errors or :class:`ProviderResponseError`. Anything else escapes
+    on the first attempt.
     """
     last_exc: Optional[BaseException] = None
     attempts = 0
@@ -305,7 +331,7 @@ def _retry_request(
     logger.error(msg)
     if reraise and last_exc is not None:
         raise last_exc
-    raise RuntimeError(msg) from last_exc
+    raise ProviderRequestError(msg) from last_exc
 
 
 class APIConfig:
@@ -320,25 +346,6 @@ class APIConfig:
             f"{self.__class__.__name__}(base_url='{self.base_url}', "
             f"timeout={self.timeout})"
         )
-
-
-class KokoroAPIConfig(APIConfig):
-    """Configuration for Kokoro TTS API."""
-
-    def __init__(self, base_url: Optional[str] = None, voice: Optional[str] = None):
-        base_url = base_url or f"{TTS_API_BASE_URL}/audio"
-        super().__init__(base_url)
-        self.default_voice = voice or DEFAULT_SPEAKER
-
-    @property
-    def voices_url(self) -> str:
-        """URL for fetching available voices."""
-        return f"{self.base_url}/voices"
-
-    @property
-    def speech_url(self) -> str:
-        """URL for text-to-speech synthesis."""
-        return f"{self.base_url}/speech"
 
 
 def parse_voice_list(voices_data: list) -> List[str]:
@@ -606,7 +613,7 @@ class KokoroTTSConfig(TTSAPIConfig):
             return _retry_request(
                 _do_request, api_name=f"Kokoro TTS ({self.speech_url})"
             )
-        except RuntimeError:
+        except ProviderRequestError:
             return False
 
 
@@ -680,7 +687,7 @@ class OpenAITTSConfig(TTSAPIConfig):
 
         try:
             return _retry_request(_do_request, api_name=f"OpenAI TTS ({self.base_url})")
-        except RuntimeError:
+        except ProviderRequestError:
             return False
 
 
@@ -805,7 +812,7 @@ class AWSTTSConfig(TTSAPIConfig):
             )
 
             if "AudioStream" not in response:
-                raise RuntimeError("No audio stream in Polly response")
+                raise ProviderResponseError("No audio stream in Polly response")
 
             import contextlib
             import wave
@@ -826,7 +833,7 @@ class AWSTTSConfig(TTSAPIConfig):
                 api_name="AWS Polly TTS",
                 retry_on=_AWS_RETRY_EXCEPTIONS,
             )
-        except RuntimeError:
+        except ProviderRequestError:
             return False
 
 
@@ -1044,10 +1051,10 @@ class GoogleTTSConfig(TTSAPIConfig):
     def synthesize(self, text: str, output_path: Path) -> bool:
         """Synthesize text using Google Cloud TTS."""
         text_bytes = len(text.encode("utf-8"))
-        if text_bytes > 5000:
+        if text_bytes > self.max_text_length:
             logger.error(
-                f"Text exceeds Google TTS 5000-byte limit ({text_bytes} bytes). "
-                "This is a batching bug."
+                f"Text exceeds the Google TTS {self.max_text_length}-byte batch "
+                f"limit ({text_bytes} bytes). This is a batching bug."
             )
             return False
 
@@ -1082,8 +1089,13 @@ class GoogleTTSConfig(TTSAPIConfig):
                 api_name="Google Cloud TTS",
                 retry_on=_GOOGLE_RETRY_EXCEPTIONS,
             )
-        except RuntimeError:
+        except ProviderRequestError:
             return False
+
+
+# The Qwen3-TTS server publishes no voice list, so the built in speakers are
+# hardcoded here. Add new names as the upstream image ships them.
+_QWEN_DEFAULT_VOICES: tuple[str, ...] = ("Vivian",)
 
 
 class QwenTTSConfig(TTSAPIConfig):
@@ -1143,80 +1155,47 @@ class QwenTTSConfig(TTSAPIConfig):
         return f"{self.base_url}/tts"
 
     def is_available(self) -> bool:
-        """Check if Qwen-TTS API is reachable.
+        """Check if Qwen-TTS API is reachable and has its model loaded.
 
-        Uses retries to avoid false negatives under transient load.
+        Retries through the shared helper so a blip under load does not read
+        as "not available"; a server that answers but reports its model as
+        not loaded is treated as transient for the same reason.
         """
-        last_error: Optional[Exception] = None
 
-        for attempt in range(1, self.health_retries + 1):
+        def _probe() -> bool:
+            response = requests.get(self.health_url, timeout=self.health_timeout)
+            if response.status_code != 200:
+                raise ProviderResponseError(
+                    f"health check returned HTTP {response.status_code}"
+                )
             try:
-                response = requests.get(self.health_url, timeout=self.health_timeout)
-                if response.status_code == 200:
-                    try:
-                        data = response.json()
-                    except ValueError as e:
-                        last_error = e
-                        logger.debug(
-                            "Qwen API health check returned invalid JSON "
-                            f"(attempt {attempt}/{self.health_retries}): {e}"
-                        )
-                        if attempt < self.health_retries:
-                            time.sleep(min(2.0, 0.5 * attempt))
-                        continue
+                data = response.json()
+            except ValueError as exc:
+                raise ProviderResponseError(
+                    f"health check returned invalid JSON: {exc}"
+                ) from exc
+            if not (
+                data.get("status") == "healthy" and data.get("model_loaded", False)
+            ):
+                raise ProviderResponseError(f"model not ready: {data}")
+            return True
 
-                    is_healthy = data.get("status") == "healthy" and data.get(
-                        "model_loaded", False
-                    )
-                    if is_healthy:
-                        return True
-
-                    logger.debug(
-                        "Qwen API responded but model not ready "
-                        f"(attempt {attempt}/{self.health_retries}): {data}"
-                    )
-                    if attempt < self.health_retries:
-                        time.sleep(min(2.0, 0.5 * attempt))
-                    continue
-
-                logger.debug(
-                    "Qwen API health check returned status "
-                    f"{response.status_code} (attempt {attempt}/{self.health_retries})"
-                )
-                if attempt < self.health_retries:
-                    time.sleep(min(2.0, 0.5 * attempt))
-            except requests.exceptions.Timeout as e:
-                last_error = e
-                logger.debug(
-                    "Qwen-TTS health check timed out at "
-                    f"{self.health_url} (attempt {attempt}/{self.health_retries})"
-                )
-                if attempt < self.health_retries:
-                    time.sleep(min(2.0, 0.5 * attempt))
-            except requests.exceptions.ConnectionError as e:
-                last_error = e
-                logger.debug(
-                    "Qwen-TTS health check connection failure at "
-                    f"{self.health_url} (attempt {attempt}/{self.health_retries})"
-                )
-                if attempt < self.health_retries:
-                    time.sleep(min(2.0, 0.5 * attempt))
-            except requests.RequestException as e:
-                last_error = e
-                logger.debug(
-                    "Qwen-TTS health check request failed at "
-                    f"{self.health_url} (attempt {attempt}/{self.health_retries}): {e}"
-                )
-                if attempt < self.health_retries:
-                    time.sleep(min(2.0, 0.5 * attempt))
-
-        if isinstance(last_error, requests.exceptions.Timeout):
+        try:
+            return _retry_request(
+                _probe,
+                api_name=f"Qwen-TTS health check ({self.health_url})",
+                max_retries=self.health_retries,
+                retry_delay=_HEALTH_RETRY_DELAY,
+                reraise=True,
+                retry_on=(requests.RequestException, ProviderResponseError),
+            )
+        except requests.exceptions.Timeout:
             logger.warning(
                 "Qwen-TTS health check timed out after "
                 f"{self.health_retries} attempt(s). "
                 f"API may be overloaded or inaccessible at {self.health_url}."
             )
-        elif isinstance(last_error, requests.exceptions.ConnectionError):
+        except requests.exceptions.ConnectionError:
             logger.warning(
                 "Qwen-TTS connection failed after "
                 f"{self.health_retries} attempt(s). Check if:\n"
@@ -1224,37 +1203,25 @@ class QwenTTSConfig(TTSAPIConfig):
                 "  - Port 8890 is exposed/listening\n"
                 f"  - API URL is correct: {self.base_url}"
             )
-        elif last_error is not None:
-            logger.warning(f"Qwen-TTS request failed: {last_error}")
-
+        except (requests.RequestException, ProviderRequestError) as exc:
+            logger.warning(f"Qwen-TTS request failed: {exc}")
         return False
 
     def get_available_voices(self) -> List[str]:
         """Get available voices for Qwen-TTS.
 
-        Note: Qwen3-TTS supports custom voice cloning, but has default voices.
-        This returns a basic list of common voices.
+        Qwen3-TTS supports custom voice cloning, so the server does not
+        publish a voice list; this returns the built in speakers.
         """
-        # Qwen-TTS default voices based on the documentation
-        return ["Vivian"]  # Add more voices as they become available
+        return list(_QWEN_DEFAULT_VOICES)
 
     def synthesize(self, text: str, output_path: Path) -> bool:
         """Synthesize text using Qwen-TTS API."""
-        # Map language codes to Qwen-TTS language format
-        qwen_language = {
-            "en": "Auto",
-            "es": "Auto",
-            "fr": "Auto",
-            "de": "Auto",
-            "it": "Auto",
-            "pt": "Auto",
-            "zh": "Auto",
-            "ja": "Auto",
-            "hi": "Auto",
-        }.get(self.language, "Auto")
         payload = {
             "text": text,
-            "language": qwen_language,
+            # Qwen3-TTS detects the language itself; Audify has no per
+            # language setting to send.
+            "language": "Auto",
             "speaker": self.voice,
             "instruct": None,
         }
@@ -1268,7 +1235,7 @@ class QwenTTSConfig(TTSAPIConfig):
             response.raise_for_status()
             content = response.content
             if len(content) < 44:
-                raise ValueError(
+                raise ProviderResponseError(
                     f"Qwen-TTS returned suspiciously small response "
                     f"({len(content)} bytes)"
                 )
@@ -1280,9 +1247,9 @@ class QwenTTSConfig(TTSAPIConfig):
             return _retry_request(
                 _do_request,
                 api_name=f"Qwen TTS ({self.tts_url})",
-                retry_on=(requests.RequestException, ValueError),
+                retry_on=(requests.RequestException, ProviderResponseError),
             )
-        except RuntimeError:
+        except ProviderRequestError:
             return False
 
 

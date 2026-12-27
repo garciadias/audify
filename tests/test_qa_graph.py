@@ -472,7 +472,7 @@ class TestSynthesizeNode:
         creator = MagicMock()
         creator.progress = MagicMock()
         creator.synthesize_episode.side_effect = TTSSynthesisError(
-            "TTS failed", failed_batches=1, total_batches=1
+            "TTS failed", failed_sentences=1, attempted_sentences=1
         )
 
         state = {
@@ -558,7 +558,7 @@ class TestResynthesize:
 
         creator = self._retry_creator(tmp_path)
         creator.synthesize_episode.side_effect = TTSSynthesisError(
-            "TTS failed", failed_batches=1, total_batches=1
+            "TTS failed", failed_sentences=1, attempted_sentences=1
         )
 
         state = {

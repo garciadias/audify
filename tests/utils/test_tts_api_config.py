@@ -623,6 +623,28 @@ class TestGoogleTTSConfig:
             assert output_path.exists()
             assert output_path.read_bytes() == b"fake audio content"
 
+    @patch("audify.utils.api_config.GoogleTTSConfig._get_client")
+    def test_synthesize_rejects_oversized_text(self, mock_get_client, tmp_path):
+        """A batch above the declared byte limit is rejected, not sent.
+
+        The guard used to compare against a literal 5000 while
+        ``max_text_length`` is 4800, so 4801 to 5000 bytes slipped through.
+        """
+        mock_client = Mock()
+        mock_get_client.return_value = mock_client
+
+        with patch.dict(
+            "sys.modules",
+            {"google.cloud": Mock(), "google.cloud.texttospeech": Mock()},
+        ):
+            config = GoogleTTSConfig()
+            long_text = "a" * (config.max_text_length + 1)
+
+            result = config.synthesize(long_text, tmp_path / "output.wav")
+
+            assert result is False
+            mock_client.synthesize_speech.assert_not_called()
+
     @patch("time.sleep")
     @patch("audify.utils.api_config.GoogleTTSConfig._get_client")
     def test_synthesize_error(self, mock_get_client, mock_sleep, tmp_path):
