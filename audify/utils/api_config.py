@@ -322,25 +322,6 @@ class APIConfig:
         )
 
 
-class KokoroAPIConfig(APIConfig):
-    """Configuration for Kokoro TTS API."""
-
-    def __init__(self, base_url: Optional[str] = None, voice: Optional[str] = None):
-        base_url = base_url or f"{TTS_API_BASE_URL}/audio"
-        super().__init__(base_url)
-        self.default_voice = voice or DEFAULT_SPEAKER
-
-    @property
-    def voices_url(self) -> str:
-        """URL for fetching available voices."""
-        return f"{self.base_url}/voices"
-
-    @property
-    def speech_url(self) -> str:
-        """URL for text-to-speech synthesis."""
-        return f"{self.base_url}/speech"
-
-
 def parse_voice_list(voices_data: list) -> List[str]:
     """Return voice names from a ``/audio/voices`` payload.
 
@@ -1044,10 +1025,10 @@ class GoogleTTSConfig(TTSAPIConfig):
     def synthesize(self, text: str, output_path: Path) -> bool:
         """Synthesize text using Google Cloud TTS."""
         text_bytes = len(text.encode("utf-8"))
-        if text_bytes > 5000:
+        if text_bytes > self.max_text_length:
             logger.error(
-                f"Text exceeds Google TTS 5000-byte limit ({text_bytes} bytes). "
-                "This is a batching bug."
+                f"Text exceeds the Google TTS {self.max_text_length}-byte batch "
+                f"limit ({text_bytes} bytes). This is a batching bug."
             )
             return False
 
@@ -1084,6 +1065,11 @@ class GoogleTTSConfig(TTSAPIConfig):
             )
         except RuntimeError:
             return False
+
+
+# The Qwen3-TTS server publishes no voice list, so the built in speakers are
+# hardcoded here. Add new names as the upstream image ships them.
+_QWEN_DEFAULT_VOICES: tuple[str, ...] = ("Vivian",)
 
 
 class QwenTTSConfig(TTSAPIConfig):
@@ -1232,29 +1218,18 @@ class QwenTTSConfig(TTSAPIConfig):
     def get_available_voices(self) -> List[str]:
         """Get available voices for Qwen-TTS.
 
-        Note: Qwen3-TTS supports custom voice cloning, but has default voices.
-        This returns a basic list of common voices.
+        Qwen3-TTS supports custom voice cloning, so the server does not
+        publish a voice list; this returns the built in speakers.
         """
-        # Qwen-TTS default voices based on the documentation
-        return ["Vivian"]  # Add more voices as they become available
+        return list(_QWEN_DEFAULT_VOICES)
 
     def synthesize(self, text: str, output_path: Path) -> bool:
         """Synthesize text using Qwen-TTS API."""
-        # Map language codes to Qwen-TTS language format
-        qwen_language = {
-            "en": "Auto",
-            "es": "Auto",
-            "fr": "Auto",
-            "de": "Auto",
-            "it": "Auto",
-            "pt": "Auto",
-            "zh": "Auto",
-            "ja": "Auto",
-            "hi": "Auto",
-        }.get(self.language, "Auto")
         payload = {
             "text": text,
-            "language": qwen_language,
+            # Qwen3-TTS detects the language itself; Audify has no per
+            # language setting to send.
+            "language": "Auto",
             "speaker": self.voice,
             "instruct": None,
         }
