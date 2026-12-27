@@ -1,4 +1,3 @@
-from unittest.mock import patch
 
 import pytest
 
@@ -8,7 +7,6 @@ from audify.utils.text import (
     clean_text,
     combine_small_sentences,
     format_title_announcement,
-    get_audio_duration,
     get_file_extension,
     get_file_name_title,
 )
@@ -58,19 +56,6 @@ def test_break_text_into_sentences():
     text = "This is a test. This is another test sentence."
     expected = ["This is a test.", "This is another test sentence."]
     assert break_text_into_sentences(text, max_length=50, min_length=10) == expected
-
-
-@patch("audify.utils.audio.AudioProcessor.get_duration")
-def test_get_audio_duration(mock_get_duration):
-    mock_get_duration.return_value = 10.0
-    assert get_audio_duration("test.wav") == 10.0
-
-
-def test_get_audio_duration_culdnt_decode_error():
-    with patch(
-        "audify.utils.audio.AudioProcessor.get_duration", return_value=0.0
-    ):
-        assert get_audio_duration("test.wav") == 0.0
 
 
 def test_get_file_extension():

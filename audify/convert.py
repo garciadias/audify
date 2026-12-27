@@ -3,41 +3,11 @@
 Helper functions for Audify CLI - Factory and utility functions for conversion.
 """
 
-import requests
-
 from audify.audiobook_creator import (
     AudiobookCreator,
     AudiobookEpubCreator,
     AudiobookPdfCreator,
 )
-from audify.utils.constants import TTS_API_BASE_URL
-
-
-def get_available_models_and_voices():
-    """Get available models and voices from Kokoro API."""
-    from audify.utils.api_config import _retry_request, parse_voice_list
-
-    def _fetch():
-        models_response = requests.get(f"{TTS_API_BASE_URL}/models", timeout=10)
-        models_response.raise_for_status()
-        models_data = models_response.json().get("data", [])
-        models = sorted([model.get("id") for model in models_data if "id" in model])
-
-        voices_response = requests.get(
-            f"{TTS_API_BASE_URL}/audio/voices", timeout=10
-        )
-        if voices_response.status_code == 404:
-            # Servers such as Ollama list models but not voices.
-            return models, []
-        voices_response.raise_for_status()
-        voices_data = voices_response.json().get("voices", [])
-        voices = sorted(parse_voice_list(voices_data))
-        return models, voices
-
-    try:
-        return _retry_request(_fetch, api_name=f"Kokoro API ({TTS_API_BASE_URL})")
-    except RuntimeError:
-        return [], []
 
 
 def get_creator(

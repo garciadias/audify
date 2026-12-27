@@ -9,9 +9,7 @@ import logging
 from unittest.mock import ANY, MagicMock, patch
 
 from audify.utils.logging_utils import (
-    LoggerMixin,
     configure_cli_logging,
-    configure_module_logging,
     get_logger,
     setup_logging,
 )
@@ -315,39 +313,6 @@ class TestGetLogger:
             mock_get_logger.assert_called_once_with("audify")
 
 
-class TestConfigureModuleLogging:
-    """Test cases for configure_module_logging function."""
-
-    def test_configure_module_logging_default_parameters(self):
-        """Test configure_module_logging with default parameters."""
-        with patch("audify.utils.logging_utils.setup_logging") as mock_setup_logging:
-            mock_logger = MagicMock()
-            mock_setup_logging.return_value = mock_logger
-
-            logger = configure_module_logging("test.module")
-
-            mock_setup_logging.assert_called_once_with(
-                logging.INFO, None, "test.module"
-            )
-            assert logger == mock_logger
-
-    def test_configure_module_logging_custom_parameters(self):
-        """Test configure_module_logging with custom parameters."""
-        custom_format = "%(name)s - %(message)s"
-        with patch("audify.utils.logging_utils.setup_logging") as mock_setup_logging:
-            mock_logger = MagicMock()
-            mock_setup_logging.return_value = mock_logger
-
-            logger = configure_module_logging(
-                "test.module", level=logging.DEBUG, format_string=custom_format
-            )
-
-            mock_setup_logging.assert_called_once_with(
-                logging.DEBUG, custom_format, "test.module"
-            )
-            assert logger == mock_logger
-
-
 class TestConfigureCliLogging:
     """Test cases for configure_cli_logging function."""
 
@@ -415,105 +380,3 @@ class TestConfigureCliLogging:
                 mock_root_logger.addHandler.assert_not_called()
         finally:
             existing_file_handler.close()
-
-
-class TestLoggerMixin:
-    """Test cases for LoggerMixin class."""
-
-    def test_logger_mixin_initialization(self):
-        """Test LoggerMixin initialization."""
-
-        class TestClass(LoggerMixin):
-            pass
-
-        instance = TestClass()
-        assert instance._logger is None
-
-    def test_logger_mixin_logger_property_first_access(self):
-        """Test LoggerMixin logger property on first access."""
-
-        class TestClass(LoggerMixin):
-            pass
-
-        with patch("audify.utils.logging_utils.get_logger") as mock_get_logger:
-            mock_logger = MagicMock()
-            mock_get_logger.return_value = mock_logger
-
-            instance = TestClass()
-            logger = instance.logger
-
-            expected_name = f"{TestClass.__module__}.{TestClass.__name__}"
-            mock_get_logger.assert_called_once_with(expected_name)
-            assert logger == mock_logger
-            assert instance._logger == mock_logger
-
-    def test_logger_mixin_logger_property_cached(self):
-        """Test LoggerMixin logger property caching."""
-
-        class TestClass(LoggerMixin):
-            pass
-
-        with patch("audify.utils.logging_utils.get_logger") as mock_get_logger:
-            mock_logger = MagicMock()
-            mock_get_logger.return_value = mock_logger
-
-            instance = TestClass()
-            # Access logger twice
-            logger1 = instance.logger
-            logger2 = instance.logger
-
-            # get_logger should only be called once due to caching
-            mock_get_logger.assert_called_once()
-            assert logger1 == logger2 == mock_logger
-
-    def test_logger_mixin_with_inheritance(self):
-        """Test LoggerMixin with class inheritance."""
-
-        class BaseClass(LoggerMixin):
-            def __init__(self):
-                super().__init__()
-
-        class DerivedClass(BaseClass):
-            def __init__(self):
-                super().__init__()
-
-        instance = DerivedClass()
-        assert instance._logger is None
-
-        with patch("audify.utils.logging_utils.get_logger") as mock_get_logger:
-            mock_logger = MagicMock()
-            mock_get_logger.return_value = mock_logger
-
-            logger = instance.logger
-
-            expected_name = f"{DerivedClass.__module__}.{DerivedClass.__name__}"
-            mock_get_logger.assert_called_once_with(expected_name)
-            assert logger == mock_logger
-
-    def test_logger_mixin_with_multiple_inheritance(self):
-        """Test LoggerMixin with multiple inheritance."""
-
-        class OtherClass:
-            def __init__(self, *args, **kwargs):
-                super().__init__(*args, **kwargs)
-
-        class TestClass(LoggerMixin, OtherClass):
-            def __init__(self):
-                super().__init__()
-
-        instance = TestClass()
-        assert hasattr(instance, "_logger")
-        assert instance._logger is None
-
-    def test_logger_mixin_logger_name_format(self):
-        """Test LoggerMixin logger name formatting."""
-
-        class MyTestClass(LoggerMixin):
-            pass
-
-        with patch("audify.utils.logging_utils.get_logger") as mock_get_logger:
-            instance = MyTestClass()
-            instance.logger  # Access to trigger creation
-
-            expected_name = f"{MyTestClass.__module__}.MyTestClass"
-            mock_get_logger.assert_called_once_with(expected_name)

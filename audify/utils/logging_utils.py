@@ -110,28 +110,3 @@ def get_logger(name: Optional[str] = None) -> logging.Logger:
         else:
             name = "audify"
     return logging.getLogger(name)
-
-
-def configure_module_logging(
-    module_name: str,
-    level: int = logging.INFO,
-    format_string: Optional[str] = None,
-) -> logging.Logger:
-    """Configure logging for a specific module. Delegates to setup_logging."""
-    return setup_logging(level, format_string, module_name)
-
-
-class LoggerMixin:
-    """Mixin that adds a lazy ``self.logger`` property to any class."""
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self._logger = None
-
-    @property
-    def logger(self) -> logging.Logger:
-        if self._logger is None:
-            self._logger = get_logger(
-                f"{self.__class__.__module__}.{self.__class__.__name__}"
-            )
-        return self._logger

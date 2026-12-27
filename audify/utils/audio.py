@@ -7,7 +7,6 @@ modules to reduce code duplication and provide consistent audio handling.
 
 import logging
 import struct
-import tempfile
 from pathlib import Path
 from typing import List, Optional
 
@@ -330,41 +329,3 @@ class AudioProcessor:
             temp_dest.unlink(missing_ok=True)
 
         return destination
-
-    @staticmethod
-    def create_temp_audio_file(
-        file_paths: List[Path],
-        output_prefix: str,
-        output_format: str = "mp4",
-        temp_dir: Optional[Path] = None,
-    ) -> Path:
-        """
-        Create a temporary audio file from multiple source files.
-
-        Args:
-            file_paths: List of audio file paths to combine
-            output_prefix: Prefix for the temporary file name
-            output_format: Format for the temporary file
-            temp_dir: Directory for temporary file (uses system temp if None)
-
-        Returns:
-            Path to the created temporary file
-        """
-        if temp_dir is None:
-            temp_dir = Path(tempfile.gettempdir())
-
-        temp_path = temp_dir / f"{output_prefix}.tmp.{output_format}"
-
-        if temp_path.exists():
-            logger.info(f"Temporary audio file already exists: {temp_path}")
-            return temp_path
-
-        logger.info(f"Creating temporary audio file: {temp_path}")
-        AudioProcessor.combine_audio_files(
-            file_paths=file_paths,
-            output_path=temp_path,
-            output_format=output_format,
-            description=f"Creating {output_prefix}",
-        )
-
-        return temp_path
