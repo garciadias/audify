@@ -12,7 +12,6 @@ Unified CLI entry point supporting:
 import importlib.metadata
 import logging
 import os
-import shutil
 import warnings
 from pathlib import Path
 from typing import NoReturn, Optional
@@ -24,6 +23,7 @@ import audify.convert as convert_module
 from audify.audiobook_creator import DirectoryAudiobookCreator
 from audify.prompts.manager import PromptManager
 from audify.prompts.tasks import TaskRegistry
+from audify.runtime import container_paths
 from audify.text_to_speech import VoiceSamplesSynthesizer
 from audify.utils.api_config import get_tts_config
 from audify.utils.chapter_selection import (
@@ -99,145 +99,6 @@ except importlib.metadata.PackageNotFoundError:
     __version__ = "0.1.0"
 
 
-_CONTAINER_DATA_ROOT = Path("/app/data")
-_CONTAINER_INPUT_ROOT = _CONTAINER_DATA_ROOT / "input"
-_CONTAINER_OUTPUT_ROOT = _CONTAINER_DATA_ROOT / "output"
-
-
-def _is_container_runtime() -> bool:
-    """Return True when running in a container with shared /app/data mount."""
-    return Path("/.dockerenv").exists() and _CONTAINER_DATA_ROOT.exists()
-
-
-def _resolve_input_path_for_runtime(path_str: str, logger: logging.Logger) -> str:
-    """Resolve host-like paths to container-mounted paths when possible."""
-    raw_path = Path(path_str).expanduser()
-    if raw_path.exists() or not _is_container_runtime():
-        return str(raw_path)
-
-    raw_string = str(raw_path)
-    candidates: list[Path] = []
-
-    # Common host path pattern: /.../data/<relative>
-    marker = "/data/"
-    if marker in raw_string:
-        suffix = raw_string.split(marker, 1)[1]
-        candidates.append(_CONTAINER_DATA_ROOT / suffix)
-
-    if raw_path.is_absolute():
-        candidates.append(_CONTAINER_DATA_ROOT / "ebooks" / raw_path.name)
-        candidates.append(Path("/app") / raw_path.name)
-    else:
-        candidates.append(Path("/app") / raw_path)
-        candidates.append(_CONTAINER_DATA_ROOT / raw_path)
-        candidates.append(_CONTAINER_DATA_ROOT / "ebooks" / raw_path)
-
-    seen: set[str] = set()
-    for candidate in candidates:
-        candidate_str = str(candidate)
-        if candidate_str in seen:
-            continue
-        seen.add(candidate_str)
-        if candidate.exists():
-            logger.info(
-                f"Resolved input path '{path_str}' to '{candidate_str}' "
-                "for container runtime"
-            )
-            return candidate_str
-
-    return str(raw_path)
-
-
-def _stage_input_to_host_data(path_obj: Path, logger: logging.Logger) -> Path:
-    """Copy non-shared container inputs into /app/data/input for host visibility."""
-    if not _is_container_runtime() or not path_obj.exists():
-        return path_obj
-
-    resolved = path_obj.resolve()
-    if resolved.is_relative_to(_CONTAINER_DATA_ROOT):
-        return resolved
-
-    try:
-        _CONTAINER_INPUT_ROOT.mkdir(parents=True, exist_ok=True)
-        staged_path = _CONTAINER_INPUT_ROOT / resolved.name
-
-        if resolved.is_dir():
-            shutil.copytree(resolved, staged_path, dirs_exist_ok=True)
-        else:
-            shutil.copy2(resolved, staged_path)
-    except OSError as e:
-        logger.warning(
-            f"Failed to stage input to {_CONTAINER_INPUT_ROOT}: {e}. "
-            "Falling back to original path."
-        )
-        return path_obj
-
-    logger.info(f"Staged input for host visibility: {resolved} -> {staged_path}")
-    return staged_path
-
-
-def _resolve_output_path_for_runtime(
-    output: str | None,
-    logger: logging.Logger,
-) -> str | None:
-    """Map output paths to /app/data when running in a container."""
-    if output is None:
-        if _is_container_runtime():
-            _CONTAINER_OUTPUT_ROOT.mkdir(parents=True, exist_ok=True)
-            return str(_CONTAINER_OUTPUT_ROOT)
-        return None
-
-    output_path = Path(output).expanduser()
-    if output_path.exists() or not _is_container_runtime():
-        return str(output_path)
-
-    output_string = str(output_path)
-    marker = "/data/"
-    if marker in output_string:
-        suffix = output_string.split(marker, 1)[1]
-        mapped = _CONTAINER_DATA_ROOT / suffix
-        logger.info(f"Resolved output path '{output}' to '{mapped}'")
-        return str(mapped)
-
-    if not output_path.is_absolute():
-        mapped = _CONTAINER_OUTPUT_ROOT / output_path
-        logger.info(f"Resolved relative output path '{output}' to '{mapped}'")
-        return str(mapped)
-
-    return str(output_path)
-
-
-def _ensure_output_synced_to_host_data(
-    output_path: Path,
-    logger: logging.Logger,
-) -> Path:
-    """Ensure output artifacts are available under /app/data/output."""
-    if not _is_container_runtime() or not output_path.exists():
-        return output_path
-
-    resolved = output_path.resolve()
-    if resolved.is_relative_to(_CONTAINER_DATA_ROOT):
-        return resolved
-
-    try:
-        _CONTAINER_OUTPUT_ROOT.mkdir(parents=True, exist_ok=True)
-        target = _CONTAINER_OUTPUT_ROOT / resolved.name
-
-        if resolved.is_dir():
-            shutil.copytree(resolved, target, dirs_exist_ok=True)
-        else:
-            shutil.copy2(resolved, target)
-    except OSError as e:
-        logger.warning(
-            f"Failed to sync output to {_CONTAINER_OUTPUT_ROOT}: {e}. "
-            "Returning original path."
-        )
-        return output_path
-
-    logger.info(f"Copied output artifact to host-visible path: {target}")
-    return target
-
-
 def _report_settings(
     lines: list[str],
     logger: logging.Logger,
@@ -277,7 +138,7 @@ def _finish_run(
     audio produced none; Click prints its message to stderr and leaves
     with status 1.
     """
-    output_path = _ensure_output_synced_to_host_data(output_path, logger)
+    output_path = container_paths.sync_output(output_path, logger=logger)
 
     if mode != "process":
         if output_path.exists() and not _contains_audio_artifacts(output_path):
@@ -750,8 +611,7 @@ def cli(
         click.echo(ctx.get_help())
         return
 
-    path_str = _resolve_input_path_for_runtime(path_str, logger)
-    output = _resolve_output_path_for_runtime(output, logger)
+    path_str, output = container_paths.resolve_paths(path_str, output, logger=logger)
 
     effective_llm_model = llm_model or OLLAMA_DEFAULT_MODEL
 
@@ -775,7 +635,7 @@ def cli(
     if not path_obj.exists():
         raise click.ClickException(f"Path '{path_str}' does not exist.")
 
-    path_obj = _stage_input_to_host_data(path_obj, logger)
+    path_obj = container_paths.stage_input(path_obj, logger=logger)
     path_str = str(path_obj)
 
     settings_lines = [
