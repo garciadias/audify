@@ -273,8 +273,9 @@ def _finish_run(
 ) -> None:
     """Sync, check and announce the artefacts a finished run produced.
 
-    Leaves with status 1 when a run that should have produced audio
-    produced none.
+    Raises ``click.ClickException`` when a run that should have produced
+    audio produced none; Click prints its message to stderr and leaves
+    with status 1.
     """
     output_path = _ensure_output_synced_to_host_data(output_path, logger)
 
@@ -286,9 +287,9 @@ def _finish_run(
                 "provider settings."
             )
             logger.error(message)
-            click.echo(f"Error: {message}", err=True)
-            click.echo(f"Output directory: {output_path}", err=True)
-            raise SystemExit(1)
+            raise click.ClickException(
+                f"{message}\nOutput directory: {output_path}"
+            )
 
     # Find the M4B file in the output directory
     m4b_files = list(output_path.glob("*.m4b"))
@@ -311,6 +312,7 @@ def _finish_run(
 
 
 def _handle_run_failure(
+    ctx: click.Context,
     error: BaseException,
     logger: logging.Logger,
     llm_model: str,
@@ -329,7 +331,7 @@ def _handle_run_failure(
         if "Could not connect to LLM" in str(error):
             logger.error("Tip: Make sure Ollama is running: ollama serve")
             logger.error(f"  ollama pull {llm_model}")
-    raise SystemExit(1)
+    ctx.exit(1)
 
 
 def _contains_audio_artifacts(output_path: Path) -> bool:
@@ -755,11 +757,9 @@ def cli(
 
     # Resolve processing mode from CLI flags
     if process_only and synthesize_only:
-        click.echo(
-            "Error: --process-only and --synthesize-only are mutually exclusive.",
-            err=True,
+        raise click.ClickException(
+            "--process-only and --synthesize-only are mutually exclusive."
         )
-        ctx.exit(1)
     if process_only:
         mode = "process"
     elif synthesize_only:
@@ -768,17 +768,12 @@ def cli(
         mode = "full"
 
     if fidelity_check and not graph:
-        click.echo(
-            "Error: --fidelity-check requires --graph.",
-            err=True,
-        )
-        ctx.exit(1)
+        raise click.ClickException("--fidelity-check requires --graph.")
 
     path_obj = Path(path_str)
 
     if not path_obj.exists():
-        click.echo(f"Error: Path '{path_str}' does not exist.", err=True)
-        ctx.exit(1)
+        raise click.ClickException(f"Path '{path_str}' does not exist.")
 
     path_obj = _stage_input_to_host_data(path_obj, logger)
     path_str = str(path_obj)
@@ -834,8 +829,11 @@ def cli(
                 terminal_width,
                 "Directory audiobook creation complete!",
             )
+        except click.ClickException:
+            raise
         except (KeyboardInterrupt, Exception) as e:
             _handle_run_failure(
+                ctx,
                 e,
                 logger,
                 effective_llm_model,
@@ -900,8 +898,11 @@ def cli(
                 terminal_width,
                 "Audiobook creation complete!",
             )
+        except click.ClickException:
+            raise
         except (KeyboardInterrupt, Exception) as e:
             _handle_run_failure(
+                ctx,
                 e,
                 logger,
                 effective_llm_model,

@@ -446,3 +446,36 @@ def test_directory_run_ignores_graph(tmp_path: Path) -> None:
     assert result.exit_code == 0
     run_graph.assert_not_called()
     creator.synthesize.assert_called_once()
+
+
+def test_mutually_exclusive_modes_are_rejected(tmp_path: Path) -> None:
+    """The two mode flags together are reported on stderr with status 1."""
+    result = CliRunner().invoke(
+        cli, [str(_book(tmp_path)), "--process-only", "--synthesize-only"]
+    )
+
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert result.stderr == (
+        "Error: --process-only and --synthesize-only are mutually exclusive.\n"
+    )
+
+
+def test_fidelity_check_without_graph_is_rejected() -> None:
+    """--fidelity-check alone is reported on stderr with status 1."""
+    result = CliRunner().invoke(cli, ["some-book.epub", "--fidelity-check"])
+
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert result.stderr == "Error: --fidelity-check requires --graph.\n"
+
+
+def test_missing_input_path_is_rejected(tmp_path: Path) -> None:
+    """A path that does not exist is reported on stderr with status 1."""
+    missing = tmp_path / "absent.epub"
+
+    result = CliRunner().invoke(cli, [str(missing)])
+
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert result.stderr == f"Error: Path '{missing}' does not exist.\n"
