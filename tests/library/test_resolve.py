@@ -408,22 +408,23 @@ def test_adoption_keeps_a_free_text_narrator(tmp_path):
     assert plan.metadata.narrators == ["an older Audify"]
 
 
-def test_the_direct_path_resolves_the_ebook_only(tmp_path):
-    """Current behaviour, and a defect: the override is not read at all.
+def test_the_direct_path_reads_the_override_in_its_work_directory(tmp_path):
+    """The direct path used to ignore the override entirely.
 
-    The direct path also names its work directory after the title, while the
-    creator names it after the ebook's file name, so the override would have
-    to be in two places.
+    It names its work directory after the title, while the creator names it
+    after the ebook's file name, so an override still has to be in the
+    folder the run writes (see "needs owner decision" in the migration).
     """
     source = _epub(tmp_path / "a_ordem_do_capital_mattei_2023.epub")
     out = tmp_path / "out"
     _write_override(out / get_file_name_title("A Ordem do Capital"))
-    _write_override(out / get_file_name_title(source.stem))
 
     synthesizer = EpubSynthesizer(path=source, output_dir=out, confirm=False)
 
     metadata = synthesizer.book_metadata
     assert metadata.title == "A Ordem do Capital"
     assert metadata.authors == ["Alfred W. Crosby"]
-    assert metadata.publisher == ""
-    assert metadata.language == "en"
+    assert metadata.publisher == "Boitempo"
+    assert metadata.provenance["publisher"] == "override"
+    # The override wrote pt-BR; the library holds one code per language.
+    assert metadata.language == "pt"

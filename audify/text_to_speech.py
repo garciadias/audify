@@ -13,10 +13,9 @@ from rich.progress import track
 
 from audify.library.metadata import (
     BookMetadata,
-    book_metadata_from_epub,
     narrator_label,
-    normalize_language,
 )
+from audify.library.resolve import BookSource, resolve_book_metadata
 from audify.readers.ebook import EpubReader
 from audify.readers.pdf import PdfReader
 from audify.translate import translate_sentence
@@ -591,22 +590,23 @@ class EpubSynthesizer(BaseSynthesizer):
         )
         # Book metadata needs the TTS settings (the Narrator), which exist only
         # after BaseSynthesizer.__init__, so the header is rewritten with tags.
-        self.book_metadata = book_metadata_from_epub(
-            self.reader.book,
-            narrators=[
-                narrator_label(
-                    self.tts_provider,
-                    self.speaker,
-                    model=self.model_name,
-                )
-            ],
-        )
-        if not self.book_metadata.title:
-            self.book_metadata.title = str(self.reader.title)
-        # Same rules as AudiobookCreator: one ISO 639-1 code, no region.
-        self.book_metadata.language = normalize_language(
-            self.book_metadata.language or language or ""
-        )
+        self.book_metadata = resolve_book_metadata(
+            BookSource(
+                ebook=self.path,
+                parsed_epub=self.reader.book,
+                work_dir=self.audiobook_path,
+                narrators=[
+                    narrator_label(
+                        self.tts_provider,
+                        self.speaker,
+                        model=self.model_name,
+                    )
+                ],
+                fallback_title=str(self.reader.title),
+                fallback_language=language,
+                cover=self.cover_image_path,
+            )
+        ).metadata
         self._initialize_metadata_file()
 
     def _book_tags(

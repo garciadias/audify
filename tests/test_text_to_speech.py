@@ -2668,8 +2668,6 @@ def test_epub_synthesizer_names_the_model_and_one_language(
     mock_temp_dir, mock_epub_reader
 ):
     """Direct TTS tags the M4B like the LLM path: Phonon (Zoey), en."""
-    from audify.library.metadata import BookMetadata
-
     mock_temp_dir.return_value.name = "/tmp/test_dir"
     reader = mock_epub_reader.return_value
     reader.get_language.return_value = "en-US"
@@ -2679,12 +2677,6 @@ def test_epub_synthesizer_names_the_model_and_one_language(
         patch("pathlib.Path.exists", return_value=True),
         patch("pathlib.Path.mkdir"),
         patch("builtins.open", mock_open()),
-        patch(
-            "audify.text_to_speech.book_metadata_from_epub",
-            side_effect=lambda book, narrators: BookMetadata(
-                title="Test Book", narrators=narrators
-            ),
-        ),
     ):
         synthesizer = EpubSynthesizer(
             path="test.epub",
@@ -2692,5 +2684,6 @@ def test_epub_synthesizer_names_the_model_and_one_language(
             model_name="phonon:40m-en",
             tts_provider="kokoro",
         )
+    assert synthesizer.book_metadata.title == "Test Book"
     assert synthesizer.book_metadata.narrators == ["Phonon (Zoey)"]
     assert synthesizer.book_metadata.language == "en"
