@@ -106,6 +106,67 @@ NON_CHAPTER_FILENAME_TOKENS = [
     "referencias",
 ]
 
+# A TOC label or heading that only numbers the chapter ("1", "IV",
+# "Chapter 2", "C HAPTER T HREE" from small-caps markup) names nothing.
+_EN_UNITS = "one|two|three|four|five|six|seven|eight|nine"
+_EN_TENS = "twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety"
+_PT_UNITS = "um|uma|dois|duas|três|tres|quatro|cinco|seis|sete|oito|nove"
+_PT_TENS = "vinte|trinta|quarenta|cinquenta|sessenta|setenta|oitenta|noventa"
+_NUMBER_WORDS = (
+    # "Twenty-One", "Twenty One"; "vinte e um"
+    rf"(?:{_EN_TENS})(?:[-\s]?(?:{_EN_UNITS}))?|"
+    rf"(?:{_PT_TENS})(?:\s*e\s*(?:{_PT_UNITS}))?|"
+    rf"{_EN_UNITS}|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|"
+    "seventeen|eighteen|nineteen|"
+    rf"{_PT_UNITS}|dez|onze|doze|treze|catorze|quatorze|quinze|dezesseis|"
+    "dezessete|dezoito|dezenove"
+)
+# A valid Roman numeral, so "Civil" or "Vivid" is a word, not a number.
+_ROMAN = r"(?=[ivxlcdm])m{0,4}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})"
+_BARE_NUMBER_TITLE = re.compile(
+    r"^(?:(?:chapter|cap[ií]tulo|part|parte|section|se[cç][aã]o)\s*)?"
+    rf"(?:\d+|{_ROMAN}|{_NUMBER_WORDS})\.?$",
+    re.IGNORECASE,
+)
+
+
+def _is_bare_number_title(title: str) -> bool:
+    squeezed = re.sub(r"\s+", "", title)
+    spaced = " ".join(title.split())
+    return bool(
+        _BARE_NUMBER_TITLE.match(spaced) or _BARE_NUMBER_TITLE.match(squeezed)
+    )
+
+
+class ChapterText(str):
+    """A chapter's HTML that carries its table-of-contents label.
+
+    The label travels with the chapter, so two chapters with identical
+    bodies keep their own labels.
+    """
+
+    toc_title: str = ""
+
+
+def _adjacent_heading(tag: bs4.Tag, names: list[str]) -> Optional[bs4.Tag]:
+    """The heading right after *tag*, or None when text comes first.
+
+    Only the opening title block counts: "<h1>CHAPTER 1</h1><h2>Title</h2>"
+    joins, but a section heading after the chapter's prose does not.
+    """
+    for element in tag.next_elements:
+        if isinstance(element, bs4.Comment):
+            continue
+        if tag in getattr(element, "parents", ()):
+            continue  # inside the heading itself
+        if isinstance(element, bs4.Tag):
+            if element.name in names:
+                return element
+        elif str(element).strip():
+            return None
+    return None
+
+
 # Calibre names every spine item of a converted book index_split_NNN.html.
 _CALIBRE_SPLIT_FILE = re.compile(r"(^|/)index_split_\d+\.x?html?$")
 
@@ -126,6 +187,8 @@ class EpubReader(Reader):
         configuration for title extraction.
         """
         self.path = Path(path).resolve()
+        # TOC label of each chapter get_chapters() returned, keyed by its HTML.
+        self._chapter_toc_titles: dict[str, str] = {}
         self.book = self.read()
         self.title = self.get_title()
         self.llm_config = llm_config
@@ -163,10 +226,26 @@ class EpubReader(Reader):
         toc_item_names = self._build_toc_item_name_set()
         if not toc_item_names:
             return []
+        toc_labels = self._toc_labels_by_item_name()
 
         chapters: list[str] = []
+        labels: dict[str, str] = {}
         current_group: list = []
+        current_label = ""
         matches_found = 0
+
+        def close_group() -> None:
+            merged = self._merge_items(current_group)
+            if merged and self._is_valid_chapter(merged):
+                chapter = ChapterText(merged)
+                chapter.toc_title = current_label
+                chapters.append(chapter)
+                # Fallback for a copy that lost the attribute; identical
+                # bodies with different labels are ambiguous there.
+                if merged in labels and labels[merged] != current_label:
+                    labels[merged] = ""
+                else:
+                    labels.setdefault(merged, current_label)
 
         for spine_id, linear in self.book.spine:
             item = self.book.get_item_with_id(spine_id)
@@ -183,17 +262,14 @@ class EpubReader(Reader):
             if is_toc_boundary:
                 matches_found += 1
                 if current_group:
-                    merged = self._merge_items(current_group)
-                    if merged and self._is_valid_chapter(merged):
-                        chapters.append(merged)
+                    close_group()
                 current_group = [item]
+                current_label = toc_labels.get(item_name, "")
             else:
                 current_group.append(item)
 
         if current_group:
-            merged = self._merge_items(current_group)
-            if merged and self._is_valid_chapter(merged):
-                chapters.append(merged)
+            close_group()
 
         # If we didn't find enough TOC-to-spine matches or ended up with
         # a single blob, the TOC likely doesn't align with the spine —
@@ -211,7 +287,30 @@ class EpubReader(Reader):
             )
             return []
 
+        self._chapter_toc_titles = labels
         return chapters
+
+    def _toc_labels_by_item_name(self) -> dict[str, str]:
+        """The first TOC label pointing at each spine item, by item name.
+
+        Names are normalised as in :meth:`_build_toc_item_name_set`.
+        """
+        labels: dict[str, str] = {}
+
+        def _walk(entries: list) -> None:
+            for entry in entries:
+                is_pair = isinstance(entry, tuple) and len(entry) == 2
+                node, sub = entry if is_pair else (entry, [])
+                href = getattr(node, "href", None) or ""
+                title = " ".join(str(getattr(node, "title", "") or "").split())
+                name = href.split("#")[0].lstrip("./").lower()
+                if name and title and name not in labels:
+                    labels[name] = title
+                _walk(sub if isinstance(sub, list) else [])
+
+        raw = getattr(self.book, "toc", None)
+        _walk(raw if isinstance(raw, list) else [])
+        return labels
 
     def _flatten_toc_hrefs(self) -> list[str]:
         """Flatten the hierarchical TOC into a flat list of href strings."""
@@ -579,6 +678,23 @@ class EpubReader(Reader):
         """Determine the chapter title using a multi-strategy approach,
         including regex and LLM fallback.
         """
+        # Strategy 0: the book's own table of contents. Headings often hold
+        # only the number ("1", "CHAPTER 1") with the title in a separate
+        # element; the TOC label has both ("Chapter 1: A Grin Without a Cat").
+        toc_title = getattr(chapter, "toc_title", None)
+        if toc_title is None:
+            toc_title = getattr(self, "_chapter_toc_titles", {}).get(chapter, "")
+        if toc_title and not _is_bare_number_title(toc_title):
+            return toc_title
+        title = self._title_from_content(chapter)
+        # Only a number either way: the TOC's "Chapter Four" reads better
+        # than a heading set in capitals, and beats "Unknown".
+        if toc_title and (title == "Unknown" or _is_bare_number_title(title)):
+            return toc_title
+        return title
+
+    def _title_from_content(self, chapter: str) -> str:
+        """The chapter title found in the chapter's own HTML, or "Unknown"."""
         soup = bs4.BeautifulSoup(chapter, "html.parser")
 
         # Strategy 1: Look for heading tags (h1-h6, title, hgroup, header)
@@ -621,6 +737,15 @@ class EpubReader(Reader):
         tag = body.find(body_heading_tags)
         if tag:
             text = tag.get_text(separator=" ", strip=True)
+            if text and _is_bare_number_title(text):
+                # "<h1>CHAPTER FOUR</h1><h1>April 2022</h1>": the title is
+                # the next heading.
+                following = _adjacent_heading(tag, body_heading_tags)
+                subtitle = (
+                    following.get_text(separator=" ", strip=True) if following else ""
+                )
+                if subtitle and not _is_bare_number_title(subtitle):
+                    return f"{text}: {subtitle}"
             if text:
                 return text
         # Fallback: check <title> and other metadata tags in <head>

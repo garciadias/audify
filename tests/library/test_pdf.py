@@ -157,7 +157,7 @@ def test_rerunning_the_same_pdf_finds_the_same_item(tmp_path):
     item = publish_library_item(
         root, book_metadata_from_pdf(pdf), [audio], source_ebook=pdf, identity=identity
     )
-    assert (item / "book.pdf").exists()
+    assert (item / "A Book.pdf").exists()
 
     # Same text, different metadata (a fixed-up title) -> same Book key.
     edited = _pdf(tmp_path / "edited.pdf", title="A Better Title", author="Ann Author")

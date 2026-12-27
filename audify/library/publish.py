@@ -14,12 +14,12 @@ import os
 import re
 import shutil
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Optional, Sequence
+from typing import Any, Callable, Optional, Sequence
 
 from audify.library.identity import ItemIdentity
-from audify.library.metadata import BookMetadata
+from audify.library.metadata import BookMetadata, normalize_language
 
 logger = logging.getLogger(__name__)
 
@@ -112,6 +112,16 @@ def audio_names(metadata: BookMetadata, audio_files: Sequence[Path]) -> list[str
     ]
 
 
+def ebook_name(metadata: BookMetadata, source_ebook: Path) -> str:
+    """File name of the Source ebook inside a Library item: ``Title.epub``.
+
+    Downloads arrive named like ``Title{Author}(2026, Publisher){id}
+    libgen.li.epub``; the server lists that name as the ebook's.
+    """
+    title = safe_name(metadata.title) or safe_name(source_ebook.stem) or "Untitled"
+    return f"{title}{source_ebook.suffix.lower()}"
+
+
 def abs_metadata(
     metadata: BookMetadata, chapters: Optional[Sequence[ChapterMark]] = None
 ) -> dict[str, Any]:
@@ -172,7 +182,7 @@ def _planned_files(
         zip(audio_names(metadata, audio_files), audio_files)
     )
     if source_ebook is not None:
-        planned[source_ebook.name] = source_ebook
+        planned[ebook_name(metadata, source_ebook)] = source_ebook
     if cover is not None and cover.exists():
         planned[COVER_NAME] = cover
     planned[METADATA_JSON] = (
@@ -231,8 +241,36 @@ def _write_manifest(
     )
 
 
-def find_library_item(library_root: Path, identity: ItemIdentity) -> Optional[Path]:
-    """The existing Library item with *identity*, found through its manifest."""
+def find_library_item(
+    library_root: Path,
+    identity: ItemIdentity,
+    source_language: Optional[str] = None,
+) -> Optional[Path]:
+    """The existing Library item with *identity*, found through its manifest.
+
+    With *source_language*, an untranslated identity also matches a legacy
+    manifest of the same book whose identity language is that same language:
+    runs made with ``--translate en`` on an ``en`` book once recorded "en"
+    there. A real translation ("pt" for an ``en`` book) never matches.
+    """
+    found = _find_item(library_root, identity)
+    if found is None and identity.language is None and source_language:
+        wanted = normalize_language(source_language)
+        found = _find_item(
+            library_root,
+            identity,
+            lambda other: other.language is not None
+            and normalize_language(other.language) == wanted
+            and replace(other, language=None) == identity,
+        )
+    return found
+
+
+def _find_item(
+    library_root: Path,
+    identity: ItemIdentity,
+    matches: Optional[Callable[[ItemIdentity], bool]] = None,
+) -> Optional[Path]:
     if not library_root.is_dir():
         return None
     for manifest_path in library_root.rglob(MANIFEST):
@@ -244,9 +282,23 @@ def find_library_item(library_root: Path, identity: ItemIdentity) -> Optional[Pa
         manifest = read_manifest(item_dir)
         if not manifest or not manifest.get("identity"):
             continue
-        if ItemIdentity.from_json(manifest["identity"]) == identity:
+        recorded = ItemIdentity.from_json(manifest["identity"])
+        if (matches or identity.__eq__)(recorded):
             return item_dir
     return None
+
+
+def retained_ebook_name(item_dir: Path, planned_name: str) -> str:
+    """The ebook file name a Re-publish of *item_dir* writes.
+
+    An item keeps the ebook name it already has, so a second copy under the
+    new title-based name never gives the folder two ebooks. Without a
+    recorded ebook, or when that file is gone, the planned name is used.
+    """
+    old = (read_manifest(item_dir) or {}).get("ebook")
+    if old and old != planned_name and (item_dir / old).exists():
+        return str(old)
+    return planned_name
 
 
 def _republish(
@@ -267,6 +319,10 @@ def _republish(
     manifest = read_manifest(item_dir) or {}
     recorded: dict[str, str] = dict(manifest.get("files") or {})
     old_ebook = manifest.get("ebook")
+    if ebook:
+        kept = retained_ebook_name(item_dir, ebook)
+        planned = {(kept if k == ebook else k): v for k, v in planned.items()}
+        ebook = kept
     written: dict[str, str] = {}
 
     for name, source in planned.items():
@@ -338,11 +394,13 @@ def publish_library_item(
         raise ValueError("No audio files to publish.")
     library_root.mkdir(parents=True, exist_ok=True)
     planned = _planned_files(metadata, audio_files, source_ebook, cover, chapters)
-    ebook = source_ebook.name if source_ebook is not None else None
+    ebook = ebook_name(metadata, source_ebook) if source_ebook is not None else None
 
     if identity is not None:
-        existing = find_library_item(library_root, identity)
+        existing = find_library_item(library_root, identity, metadata.language)
         if existing is not None:
+            # _republish writes *identity*, so a legacy manifest found
+            # through the source language is corrected in place.
             return _republish(
                 library_root, existing, planned, identity, ebook, manifest_extra
             )

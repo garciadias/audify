@@ -18,7 +18,7 @@ import logging
 import re
 from typing import Any, Callable, Optional
 
-from audify.library.metadata import BookMetadata
+from audify.library.metadata import BookMetadata, language_name
 
 logger = logging.getLogger(__name__)
 
@@ -33,8 +33,8 @@ Generate = Callable[[str, str], str]
 
 PROMPT = """You catalogue books for a library. From the opening of a book
 below, write JSON with exactly these keys:
-- "description": a 2 to 4 sentence blurb of what the book is about, in the
-  book's language, with no spoilers and no praise;
+- "description": a 2 to 4 sentence blurb of what the book is about, {language},
+  with no spoilers and no praise;
 - "genres": up to 3 broad genres in English (e.g. "Fiction", "History");
 - "tags": up to 5 short lowercase topic tags in English;
 - "subtitle": the subtitle only if the title page in the text shows one,
@@ -83,8 +83,14 @@ def infer_text_fields(
     if not wanted or not sample:
         return []
     header = f"Title: {metadata.title}\n" if metadata.title else ""
+    # Name the language: left to guess "the book's language" from a short
+    # sample, a small model wrote a French blurb for an English book.
+    name = language_name(metadata.language)
+    if name:
+        header += f"Language: {name}\n"
+    prompt = PROMPT.format(language=f"in {name}" if name else "in the book's language")
     try:
-        reply = generate(PROMPT, f"{header}\n{sample}")
+        reply = generate(prompt, f"{header}\n{sample}")
     except Exception as e:
         logger.info(f"Skipping LLM metadata inference: {e}")
         return []

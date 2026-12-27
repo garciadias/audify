@@ -19,6 +19,86 @@ from ebooklib import epub
 logger = logging.getLogger(__name__)
 
 _ISBN_RE = re.compile(r"(97[89][\d-]{10,14}|\d[\d-]{8,11}[\dXx])")
+
+# A MARC relator code in parentheses, as Calibre appends it to a creator:
+# "Crosby, Alfred W. (frw)" is the foreword writer's sort form. Only known
+# codes: "(III)" is a name suffix, not a role.
+_RELATOR_CODES = (
+    "abr|adp|aft|ann|ant|aui|aus|aut|bkp|cmm|cmp|com|cnd|ctb|cwt|dte|dub|edc|"
+    "edt|egr|fmo|frw|ill|ilu|ins|isb|itr|ive|ivr|lyr|mfr|mus|nrt|orm|oth|pbd|"
+    "pbl|pfr|pht|prf|prg|pro|prt|red|res|rev|spn|stl|trc|trl|wac|wam|wit|wpr|wst"
+)
+_RELATOR_RE = re.compile(
+    rf"\s*\((?:{_RELATOR_CODES}|eds?\.?|orgs?\.?)\)\s*", re.IGNORECASE
+)
+_INITIAL_RE = re.compile(r"\w\.")
+# A role written into the name: "organização Breno Altman", "edited by ...".
+_ROLE_PREFIX_RE = re.compile(
+    r"^(?:organiza(?:ção|do|da|dores|doras)(?:\s+(?:de|por))?|orgs?\.|"
+    r"coordena(?:ção|do|da)(?:\s+(?:de|por))?|coord\.|"
+    r"edited\s+by|editado\s+por|edición\s+de|eds?\.)\s+",
+    re.IGNORECASE,
+)
+# Only "and" and "&": Portuguese "e" also joins compound surnames
+# ("Melo e Castro"), so it cannot be told from a list.
+_NAME_LIST_RE = re.compile(r"\s+(?:and|&)\s+")
+_SUFFIXES = {"jr", "jr.", "sr", "sr.", "ii", "iii", "iv", "phd", "ph.d."}
+_EDITOR_ROLES = {"edt", "org", "pbd"}
+
+# ISO 639-2 (bibliographic and terminology) codes and English names for the
+# languages Audify narrates, mapped to ISO 639-1.
+_LANGUAGE_ALIASES = {
+    "eng": "en", "english": "en",
+    "por": "pt", "portuguese": "pt", "português": "pt", "portugues": "pt",
+    "spa": "es", "spanish": "es", "español": "es",
+    "fra": "fr", "fre": "fr", "french": "fr", "français": "fr",
+    "deu": "de", "ger": "de", "german": "de", "deutsch": "de",
+    "ita": "it", "italian": "it",
+    "zho": "zh", "chi": "zh", "chinese": "zh",
+    "jpn": "ja", "japanese": "ja",
+    "kor": "ko", "korean": "ko",
+    "rus": "ru", "russian": "ru",
+    "nld": "nl", "dut": "nl", "dutch": "nl",
+    "pol": "pl", "polish": "pl",
+    "tur": "tr", "turkish": "tr",
+    "ces": "cs", "cze": "cs", "czech": "cs",
+    "hun": "hu", "hungarian": "hu",
+    "ara": "ar", "arabic": "ar",
+    "hin": "hi", "hindi": "hi",
+    "cat": "ca", "catalan": "ca",
+    "swe": "sv", "swedish": "sv",
+}
+
+_LANGUAGE_NAMES = {
+    "en": "English", "pt": "Portuguese", "es": "Spanish", "fr": "French",
+    "de": "German", "it": "Italian", "zh": "Chinese", "ja": "Japanese",
+    "ko": "Korean", "ru": "Russian", "nl": "Dutch", "pl": "Polish",
+    "tr": "Turkish", "cs": "Czech", "hu": "Hungarian", "ar": "Arabic",
+    "hi": "Hindi", "ca": "Catalan", "sv": "Swedish",
+}
+
+
+def normalize_language(value: str) -> str:
+    """One code per language: the ISO 639-1 code, without a region.
+
+    Audiobookshelf filters by the exact string, so ``en``, ``en-US`` and
+    ``eng`` would be three languages. A code Audify does not know is kept,
+    lowercased, so nothing is lost.
+    """
+    text = (value or "").strip().lower()
+    if not text:
+        return ""
+    if text in _LANGUAGE_ALIASES:
+        return _LANGUAGE_ALIASES[text]
+    primary = re.split(r"[-_]", text, maxsplit=1)[0]
+    return _LANGUAGE_ALIASES.get(primary, primary)
+
+
+def language_name(code: str) -> str:
+    """The English name of a language code, or an empty string."""
+    return _LANGUAGE_NAMES.get(normalize_language(code), "")
+
+
 _TAG_RE = re.compile(r"<[^>]+>")
 _WS_RE = re.compile(r"\s+")
 
@@ -136,18 +216,73 @@ def _first(values: Iterable[tuple[Any, dict]]) -> str:
 def _clean(text: str) -> str:
     """Strip markup and collapse whitespace (OPF descriptions are often HTML)."""
     text = html.unescape(_TAG_RE.sub(" ", text))
+    # Soft hyphens are typesetting marks, invisible until they are not.
+    text = text.replace("\u00ad", "")
     return _WS_RE.sub(" ", text).strip()
 
 
 OPF_NS = "http://www.idpf.org/2007/opf"
 
 
+def _is_sort_form(surname: str, given: str) -> bool:
+    """Whether "A, B" is one person's ``Surname, Given`` rather than two names.
+
+    A one-word surname or a one-word given name ("García Márquez, Gabriel")
+    reads as a sort form, and so do given names that are initials plus at
+    most one full word ("Smith, J. R.", "Smith, John R."). Two full names
+    ("Ann One, Bob Two", "Isaac Asimov, Arthur C. Clarke") read as a list.
+    """
+    words = given.split()
+    full_words = [w for w in words if not _INITIAL_RE.fullmatch(w)]
+    return (
+        len(surname.split()) == 1
+        or len(words) == 1
+        or (len(full_words) < len(words) and len(full_words) <= 1)
+    )
+
+
+def _split_names(value: str) -> list[str]:
+    """Display names from one dc:creator value.
+
+    Handles what real EPUBs put there: a relator code ``(frw)``, a role word
+    (``organização``, ``edited by``), several names joined by ``;``, ``,``,
+    ``and`` or ``&``, and the sort form ``Surname, Given``.
+    """
+    text = _RELATOR_RE.sub(" ", _clean(value)).strip()
+    text = _ROLE_PREFIX_RE.sub("", text)
+    # "and"/"&" join people, so split on them before reading commas, which
+    # are either a list or one person's "Surname, Given".
+    chunks = [
+        c for part in text.split(";") for c in _NAME_LIST_RE.split(part)
+    ]
+    names: list[str] = []
+    for chunk in chunks:
+        chunk = chunk.strip(" ,;")
+        if not chunk:
+            continue
+        parts = [p.strip() for p in chunk.split(",") if p.strip()]
+        suffix = ""
+        if len(parts) >= 2 and parts[-1].lower() in _SUFFIXES:
+            suffix = parts.pop()
+        if len(parts) == 1:
+            pieces = [f"{parts[0]}, {suffix}" if suffix else parts[0]]
+        elif len(parts) == 2 and _is_sort_form(parts[0], parts[1]):
+            # "Crosby, Alfred W." / "García Márquez, Gabriel"
+            name = f"{parts[1]} {parts[0]}"
+            pieces = [f"{name}, {suffix}" if suffix else name]
+        else:
+            pieces = parts + ([suffix] if suffix else [])
+        names += pieces
+    return names
+
+
 def _authors(book: epub.EpubBook) -> list[str]:
     """dc:creator entries that are authors, split and tidied.
 
     Creators with an OPF role other than ``aut`` (translator, editor,
-    illustrator) are not authors. Some tools write several names into one
-    creator separated by ";", or leave a trailing separator.
+    illustrator) are not authors, except that editors stand in when the book
+    names no author (an edited volume). Name clean-up is in
+    :func:`_split_names`.
     """
     # EPUB 3 states roles in <meta refines="#id" property="role">; EPUB 2 in
     # an opf:role attribute on the creator itself.
@@ -161,6 +296,7 @@ def _authors(book: epub.EpubBook) -> list[str]:
             if attrs.get("property") == "role" and attrs.get("refines") and value:
                 refined[str(attrs["refines"]).lstrip("#")] = str(value)
     authors: list[str] = []
+    editors: list[str] = []
     for value, attrs in _dc(book, "creator"):
         if not value:
             continue
@@ -168,13 +304,17 @@ def _authors(book: epub.EpubBook) -> list[str]:
         role = refined.get(str(attrs.get("id", "")), "") or next(
             (str(v) for k, v in attrs.items() if str(k).endswith("role")), ""
         )
-        if role and role.lower() != "aut":
+        role = role.lower()
+        if role and role != "aut":
+            target = editors if role in _EDITOR_ROLES else None
+        else:
+            target = authors
+        if target is None:
             continue
-        for name in _clean(str(value)).split(";"):
-            name = name.strip(" ,;")
-            if name and name not in authors:
-                authors.append(name)
-    return authors
+        for name in _split_names(str(value)):
+            if name not in target:
+                target.append(name)
+    return authors or editors
 
 
 def _dc(book: epub.EpubBook, name: str) -> list[tuple[Any, dict]]:
@@ -256,16 +396,27 @@ def book_metadata_from_epub(
         publisher=_first(_dc(book, "publisher")),
         description=_first(_dc(book, "description")),
         isbn=_isbn(book),
-        language=_first(_dc(book, "language")),
+        language=normalize_language(_first(_dc(book, "language"))),
     )
     metadata.mark("ebook", [f for f in metadata.filled_fields() if f != "narrators"])
     metadata.mark("audify", ["narrators"])
     return metadata
 
 
-def narrator_label(engine: str, voice: Optional[str]) -> str:
-    """The Narrator, ``Engine (voice)``, for example ``Kokoro (af_bella)``."""
-    pretty = engine.strip().capitalize() if engine else "TTS"
+def narrator_label(
+    engine: str, voice: Optional[str], model: Optional[str] = None
+) -> str:
+    """The Narrator, ``Engine (voice)``, for example ``Kokoro (af_bella)``.
+
+    The ``kokoro`` provider is any Kokoro-compatible speech API, so its
+    *model* names the engine actually speaking: ``phonon:40m-pt`` through
+    Ollama is ``Phonon (Isadora)``. Other providers ignore *model*.
+    """
+    name = engine.strip() if engine else ""
+    if name.lower() == "kokoro" and model and model.strip():
+        # "phonon:40m-pt" -> "phonon"; "hf.co/someone/fancy-tts:q8" -> "fancy-tts"
+        name = model.strip().split(":", 1)[0].rsplit("/", 1)[-1] or name
+    pretty = name.capitalize() if name else "TTS"
     return f"{pretty} ({voice})" if voice else pretty
 
 

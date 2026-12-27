@@ -170,3 +170,21 @@ def test_creator_without_book_text_skips(tmp_path, monkeypatch):
     creator.library_root = tmp_path
     creator._infer_from_text(BookMetadata(title="T"))
     creator.llm_client.config.generate.assert_not_called()
+
+
+def test_the_description_is_asked_for_in_the_books_language():
+    # Without the language, a small model wrote a French blurb for an
+    # English book (Road to Nowhere).
+    generate, calls = _gen()
+    infer_text_fields(BookMetadata(title="T", language="pt"), TEXT, generate)
+    system, user = calls[0]
+    assert "Language: Portuguese" in user
+    assert "in Portuguese" in system
+
+
+def test_unknown_language_falls_back_to_the_books_own():
+    generate, calls = _gen()
+    infer_text_fields(BookMetadata(title="T"), TEXT, generate)
+    system, user = calls[0]
+    assert "Language:" not in user
+    assert "in the book's language" in system

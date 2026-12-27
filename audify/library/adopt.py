@@ -44,9 +44,11 @@ from audify.library.publish import (
     MANIFEST,
     ChapterMark,
     audio_names,
+    ebook_name,
     find_library_item,
     item_relative_dir,
     publish_library_item,
+    retained_ebook_name,
 )
 from audify.utils.m4b_builder import run_ffmpeg
 from audify.utils.text import get_file_name_title
@@ -55,6 +57,9 @@ logger = logging.getLogger(__name__)
 
 EBOOK_SUFFIXES = (".epub", ".pdf")
 _PART_RE = re.compile(r"^(?P<base>.+?)_part(?P<n>\d+)$")
+# A --chapters run writes to <book>_chapters_<selection> (see
+# chapter_selection.selection_folder_suffix); its book is <book>.
+_SELECTION_RE = re.compile(r"_chapters_\d[\da-f_-]*$")
 
 
 @dataclass
@@ -167,6 +172,23 @@ def match_ebook(name: str, index: dict[str, list[Path]]) -> tuple[Optional[Path]
     return next(iter(keys.values())), ""
 
 
+def match_output_ebook(
+    name: str, index: dict[str, list[Path]]
+) -> tuple[Optional[Path], str]:
+    """The Source ebook for an output named *name*, and why if none.
+
+    The output's own name is tried first, so an ebook whose name ends like a
+    selection (``Book Chapters 3``) keeps matching; only then is a
+    ``--chapters`` suffix dropped (``novel_chapters_2-4`` is ``novel``).
+    """
+    ebook, note = match_ebook(name, index)
+    if ebook is None and note == "unmatched":
+        book_name = _SELECTION_RE.sub("", name)
+        if book_name != name:
+            return match_ebook(book_name, index)
+    return ebook, note
+
+
 def read_chapters(m4b: Path, offset: float = 0.0) -> list[ChapterMark]:
     """Embedded chapters of *m4b*, shifted by *offset* seconds."""
     try:
@@ -266,11 +288,12 @@ def plan_adoption(
     scratch_dir: Optional[Path] = None,
 ) -> AdoptPlan:
     scratch_dir = scratch_dir or Path(tempfile.mkdtemp(prefix="audify-adopt-"))
-    ebook, note = match_ebook(output.name, ebook_index)
+    ebook, note = match_output_ebook(output.name, ebook_index)
     narrators = list(narrators or [])
     if ebook is None:
         metadata = BookMetadata(
-            title=title_from_filename(Path(output.name)), narrators=narrators
+            title=title_from_filename(Path(_SELECTION_RE.sub("", output.name))),
+            narrators=narrators,
         )
         metadata.mark("filename", ["title"])
         metadata.mark("audify", ["narrators"])
@@ -306,12 +329,24 @@ def plan_adoption(
             metadata.provenance["cover"] = records[0].source
 
     existing = find_library_item(library_root, identity)
+    if existing is not None and _SELECTION_RE.search(output.name):
+        # A --chapters run is part of the book: published over the item, it
+        # would replace the whole audiobook, and adopting removes the old
+        # M4B, so the full book would be gone from both places.
+        raise ValueError(
+            "a --chapters run of a book that already has a Library item "
+            f"({existing.relative_to(library_root)}); not replacing it"
+        )
     target = (
         existing.relative_to(library_root) if existing else item_relative_dir(metadata)
     )
     files = audio_names(metadata, output.audio)
     if ebook is not None:
-        files.append(ebook.name)
+        planned_ebook = ebook_name(metadata, ebook)
+        # What a re-publish will actually keep (see retained_ebook_name).
+        if existing is not None:
+            planned_ebook = retained_ebook_name(existing, planned_ebook)
+        files.append(planned_ebook)
     if cover is not None:
         files.append("cover.jpg")
     files.append("metadata.json")
@@ -414,12 +449,22 @@ def _adopt_all(
 ) -> None:
     """Plan each output, and apply it before the scratch folder (which may
     hold its extracted cover) is removed."""
+    planned: dict[ItemIdentity, str] = {}
     for output in outputs:
         try:
             plan = plan_adoption(library_root, output, index, narrators, scratch)
         except Exception as e:
             echo(f"SKIP {output.name}: {e}")
             continue
+        # Two runs of one book (a full run and a --chapters run, say) would
+        # publish over each other; adopt the first and name the conflict.
+        if plan.identity in planned:
+            echo(
+                f"SKIP {output.name}: same book as {planned[plan.identity]}; "
+                "adopt one of them (move the other out of the output folder)."
+            )
+            continue
+        planned[plan.identity] = output.name
         plans.append(plan)
         echo(format_plan(plan))
         if apply:

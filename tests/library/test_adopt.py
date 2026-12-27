@@ -127,6 +127,8 @@ def test_find_old_outputs_groups_parts_and_loose_files(tmp_path):
         "b_part1/b_part1.m4b",
         "b_part2/b_part2.m4b",
         "Loose.m4b",
+        "d_chapters_4-16/d.m4b",
+        "e_chapters_3_5_9-11/e.m4b",
         "c/c.tmp.m4b",
         ".hidden/h.m4b",
     ]:
@@ -140,6 +142,9 @@ def test_find_old_outputs_groups_parts_and_loose_files(tmp_path):
         "a": ["a.m4b"],
         "b": ["b_part1.m4b", "b_part2.m4b"],
         "loose": ["Loose.m4b"],
+        # a --chapters run is its own output; matching strips the suffix
+        "d_chapters_4-16": ["d.m4b"],
+        "e_chapters_3_5_9-11": ["e.m4b"],
     }
 
 
@@ -274,3 +279,95 @@ def test_cli_refuses_overlapping_folders(tmp_path):
         ],
     )
     assert result.exit_code != 0
+
+
+def test_selection_and_full_run_are_not_parts_of_one_book(tmp_path):
+    out = tmp_path / "out"
+    for rel in ["f/f.m4b", "f_chapters_2-5/f.m4b"]:
+        (out / rel).parent.mkdir(parents=True, exist_ok=True)
+        (out / rel).write_bytes(b"x")
+    found = {o.name: [p.name for p in o.audio] for o in find_old_outputs(out)}
+    assert found == {"f": ["f.m4b"], "f_chapters_2-5": ["f.m4b"]}
+
+
+def test_selection_suffix_is_stripped_only_to_find_the_ebook(tmp_path):
+    from audify.library.adopt import match_output_ebook
+
+    _epub(tmp_path / "e" / "Book Chapters 3.epub", "Book Chapters 3", "A")
+    _epub(tmp_path / "e" / "Novel.epub", "Novel", "A")
+    index = index_ebooks([tmp_path / "e"])
+    # an ebook whose own name ends like a selection keeps matching
+    assert match_output_ebook("book_chapters_3", index)[0].name == (
+        "Book Chapters 3.epub"
+    )
+    # a selection run of Novel finds Novel
+    assert match_output_ebook("novel_chapters_2-4", index)[0].name == "Novel.epub"
+    assert match_output_ebook("other_chapters_2", index) == (None, "unmatched")
+
+
+@needs_ffmpeg
+def test_two_runs_of_one_book_are_not_both_adopted(tmp_path):
+    books = tmp_path / "books"
+    _epub(books / "Novel.epub", "Novel", "Ann Author")
+    out = tmp_path / "out"
+    _m4b(out / "novel" / "novel.m4b", [("One", 1)])
+    _m4b(out / "novel_chapters_1" / "novel.m4b", [("One", 1)])
+    lines: list[str] = []
+    plans = adopt(out, tmp_path / "lib", [books], apply=False, echo=lines.append)
+    assert len(plans) == 1
+    assert any(line.startswith("SKIP novel_chapters_1") for line in lines)
+
+
+@needs_ffmpeg
+def test_plan_lists_the_ebook_name_a_republish_keeps(tmp_path):
+    books = tmp_path / "books"
+    _epub(books / "Novel.epub", "Novel", "Ann Author")
+    out = tmp_path / "out"
+    lib = tmp_path / "lib"
+    _m4b(out / "novel" / "novel.m4b", [("One", 1)])
+    adopt(out, lib, [books], apply=True, echo=lambda s: None)
+    item = lib / "Ann Author" / "Novel"
+    # an item published before ebooks were renamed
+    (item / "Novel.epub").rename(item / "novel-download.epub")
+    manifest = json.loads((item / MANIFEST).read_text())
+    manifest["ebook"] = "novel-download.epub"
+    manifest["files"]["novel-download.epub"] = manifest["files"].pop("Novel.epub")
+    (item / MANIFEST).write_text(json.dumps(manifest))
+
+    _m4b(out / "novel" / "novel.m4b", [("One", 2)])
+    plans = adopt(out, lib, [books], apply=False, echo=lambda s: None)
+    assert "novel-download.epub" in plans[0].files
+    assert "Novel.epub" not in plans[0].files
+
+
+@needs_ffmpeg
+def test_a_selection_never_replaces_an_adopted_book(tmp_path):
+    """Second adopt run: the --chapters folder skipped the first time must
+    not re-publish over the full book."""
+    books = tmp_path / "books"
+    _epub(books / "Novel.epub", "Novel", "Ann Author")
+    out = tmp_path / "out"
+    lib = tmp_path / "lib"
+    _m4b(out / "novel" / "novel.m4b", [("One", 1), ("Two", 1), ("Three", 1)])
+    _m4b(out / "novel_chapters_2" / "novel.m4b", [("Two", 1)])
+    adopt(out, lib, [books], apply=True, echo=lambda s: None)
+    item_m4b = lib / "Ann Author" / "Novel" / "Novel.m4b"
+    full = item_m4b.read_bytes()
+
+    lines: list[str] = []
+    adopt(out, lib, [books], apply=True, echo=lines.append)
+    assert item_m4b.read_bytes() == full
+    assert any(line.startswith("SKIP novel_chapters_2") for line in lines)
+    # the selection's own M4B is kept, since it was not adopted
+    assert (out / "novel_chapters_2" / "novel.m4b").exists()
+
+
+@needs_ffmpeg
+def test_a_selection_is_adopted_when_the_book_has_no_item(tmp_path):
+    books = tmp_path / "books"
+    _epub(books / "Novel.epub", "Novel", "Ann Author")
+    out = tmp_path / "out"
+    _m4b(out / "novel_chapters_2" / "novel.m4b", [("Two", 1)])
+    plans = adopt(out, tmp_path / "lib", [books], apply=True, echo=lambda s: None)
+    assert len(plans) == 1
+    assert (tmp_path / "lib" / "Ann Author" / "Novel" / "Novel.m4b").exists()

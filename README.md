@@ -584,7 +584,11 @@ audify publish --adopt --apply --output data/output --library-root ~/Audiobooks 
 ```
 
 Each old output is paired with the ebook whose file name it was made from
-(`_part1`, `_part2`, ... become Parts of one book). A
+(`_part1`, `_part2`, ... become Parts of one book). A `--chapters` run
+(`<book>_chapters_<selection>/`) is paired with its book's ebook too, but
+it never replaces a book that already has a Library item, and when a full
+run and a selection of one book sit side by side, only the first is adopted;
+the other is reported as `SKIP` and keeps its M4B. A
 `metadata.override.json` in the old folder is applied first, so wrong titles
 can be fixed before applying. Once the Library item exists, only the old M4B
 and `cover.jpg` are removed; the folder keeps its scripts and episodes.
