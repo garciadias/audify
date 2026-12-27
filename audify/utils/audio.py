@@ -14,8 +14,6 @@ import tqdm
 from pydub import AudioSegment
 from pydub.exceptions import CouldntDecodeError
 
-from audify.utils.constants import MAX_PART_HOURS
-
 logger = logging.getLogger(__name__)
 
 
@@ -162,57 +160,6 @@ class AudioProcessor:
         combined_audio.export(str(output_path), **export_params)
 
         return combined_audio
-
-    @staticmethod
-    def split_audio_by_duration(
-        file_paths: List[Path], max_duration_hours: float = MAX_PART_HOURS
-    ) -> List[List[Path]]:
-        """
-        Split a list of audio files into chunks based on total duration.
-
-        Args:
-            file_paths: List of audio file paths
-            max_duration_hours: Maximum duration per chunk in hours.
-                Defaults to 14h — the practical limit for M4B/MP4 playback
-                across common audiobook players (the format itself can hold
-                more, but ~15h is the conventional ceiling).
-
-        Returns:
-            List of chunks, where each chunk is a list of file paths
-        """
-        max_duration_seconds = max_duration_hours * 3600
-        chunks = []
-        current_chunk: List[Path] = []
-        current_duration = 0.0
-
-        for file_path in file_paths:
-            try:
-                file_duration = AudioProcessor.get_duration(file_path)
-
-                # If adding this file would exceed the limit, start a new chunk
-                if (
-                    current_chunk
-                    and (current_duration + file_duration) > max_duration_seconds
-                ):
-                    chunks.append(current_chunk)
-                    current_chunk = [file_path]
-                    current_duration = file_duration
-                else:
-                    current_chunk.append(file_path)
-                    current_duration += file_duration
-
-            except Exception as e:
-                logger.warning(
-                    f"Could not get duration for {file_path}: {e}, "
-                    "adding to current chunk anyway"
-                )
-                current_chunk.append(file_path)
-
-        # Add the last chunk if it has files
-        if current_chunk:
-            chunks.append(current_chunk)
-
-        return chunks
 
     @staticmethod
     def combine_wav_segments(
