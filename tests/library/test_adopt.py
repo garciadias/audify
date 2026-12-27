@@ -245,6 +245,19 @@ def test_selection_and_full_run_are_not_parts_of_one_book(tmp_path):
     assert found == {"f": ["f.m4b"], "f_chapters_2-5": ["f.m4b"]}
 
 
+def test_an_output_without_an_ebook_is_still_a_book_rendition(tmp_path):
+    """Its identity names the rendition kind, not the task that made it."""
+    from audify.library.adopt import plan_adoption
+
+    out = tmp_path / "out"
+    (out / "loose").mkdir(parents=True)
+    (out / "loose" / "loose.m4b").write_bytes(b"audio")
+    plan = plan_adoption(tmp_path / "lib", find_old_outputs(out)[0], {})
+    assert plan.ebook is None
+    assert plan.identity.book_key.startswith("audio:")
+    assert plan.identity.task == "book"
+
+
 def test_selection_suffix_is_stripped_only_to_find_the_ebook(tmp_path):
     from audify.library.adopt import match_output_ebook
 

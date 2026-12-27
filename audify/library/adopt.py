@@ -32,7 +32,12 @@ from typing import Any, Callable, Optional, Sequence
 from ebooklib import epub
 
 from audify.library.catalogue import enrich_from_catalogues, fetch_cover, lookup_enabled
-from audify.library.identity import ItemIdentity, book_key_from_epub, book_key_from_text
+from audify.library.identity import (
+    ItemIdentity,
+    book_key_from_epub,
+    book_key_from_text,
+    item_identity,
+)
 from audify.library.metadata import (
     BookMetadata,
     book_metadata_from_epub,
@@ -52,6 +57,7 @@ from audify.library.publish import (
     publish_library_item,
     retained_ebook_name,
 )
+from audify.library.rendition import Rendition
 from audify.utils.chapter_selection import SELECTION_SUFFIX_RE, folder_selection
 from audify.utils.m4b_builder import run_ffmpeg
 from audify.utils.text import get_file_name_title
@@ -59,6 +65,8 @@ from audify.utils.text import get_file_name_title
 logger = logging.getLogger(__name__)
 
 EBOOK_SUFFIXES = (".epub", ".pdf")
+# Old outputs are Book renditions: the audiobook task is the one Audify ran.
+ADOPTED_TASK = "audiobook"
 _PART_RE = re.compile(r"^(?P<base>.+?)_part(?P<n>\d+)$")
 # A --chapters run writes to <book>_chapters_<selection> (see
 # chapter_selection.selection_folder_suffix); its book is <book>.
@@ -302,15 +310,15 @@ def plan_adoption(
         metadata.mark("filename", ["title"])
         metadata.mark("audify", ["narrators"])
         # No ebook, so no Book key: the first audio file identifies the item.
-        identity = ItemIdentity(f"audio:{_sha256(output.audio[0])}", task="audiobook")
+        book_key = f"audio:{_sha256(output.audio[0])}"
     elif ebook.suffix.lower() == ".pdf":
         metadata = book_metadata_from_pdf(ebook, narrators=narrators)
-        identity = ItemIdentity(_book_key(ebook), task="book")
+        book_key = _book_key(ebook)
     else:
         metadata = book_metadata_from_epub(
             epub.read_epub(str(ebook)), narrators=narrators
         )
-        identity = ItemIdentity(_book_key(ebook), task="book")
+        book_key = _book_key(ebook)
 
     if output.work_dir is not None:
         override = load_override(output.work_dir / OVERRIDE_FILE)
@@ -331,6 +339,19 @@ def plan_adoption(
         cover = fetch_cover(records, cover_dir / f"{output.name}.catalogue.jpg")
         if cover is not None:
             metadata.provenance["cover"] = records[0].source
+
+    # An old output is the book itself: Adopt never infers a Derived work or a
+    # translation from a folder name, which would write a guess into the Item
+    # identity, the one field a wrong guess cannot be walked back from.
+    rendition = Rendition(
+        metadata=metadata,
+        folder_title=metadata.title,
+        include_ebook=ebook is not None,
+        task=ADOPTED_TASK,
+    )
+    identity = item_identity(book_key, rendition)
+    if identity is None:  # unreachable: every branch above sets a Book key
+        raise ValueError(f"no Book key for {output.name}")
 
     existing = find_library_item(library_root, identity)
     if existing is not None and _SELECTION_RE.search(output.name):
