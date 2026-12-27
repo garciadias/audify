@@ -1,32 +1,15 @@
 """Integration tests for Qwen TTS API server."""
 
-import io
 import json
 import threading
 import time
-import wave
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-import numpy as np
 import pytest
 
+from tests.fixtures.audio import wav_bytes
 
-def _make_wav_bytes(duration_s: float = 0.1, sample_rate: int = 24000) -> bytes:
-    """Create valid WAV bytes (sine wave) for mocking audio."""
-    n_samples = int(sample_rate * duration_s)
-    t = np.linspace(0, duration_s, n_samples, endpoint=False)
-    samples = (0.5 * np.sin(2 * np.pi * 440 * t) * 32767).astype(np.int16)
-
-    buf = io.BytesIO()
-    with wave.open(buf, "wb") as wf:
-        wf.setnchannels(1)
-        wf.setsampwidth(2)
-        wf.setframerate(sample_rate)
-        wf.writeframes(samples.tobytes())
-    return buf.getvalue()
-
-
-WAV_BYTES = _make_wav_bytes()
+WAV_BYTES = wav_bytes(duration_s=0.1)
 
 
 # Mock HTTP handlers for Qwen TTS server simulation

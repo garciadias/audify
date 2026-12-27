@@ -95,6 +95,8 @@ omit = ["*.venv/*"]
 python_files = ["test_*.py", "*_test.py"]
 addopts = ["-m", "not integration"]
 filterwarnings = ["ignore::DeprecationWarning", "ignore::FutureWarning"]
+# Everything under tests/integration/ is marked automatically by that
+# directory's conftest.py, so the marker and the directory cannot disagree.
 markers = [
     "integration: marks tests that require a live subprocess or external service (deselect with '-m \"not integration\"')",
 ]

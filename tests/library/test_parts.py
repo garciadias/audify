@@ -1,16 +1,12 @@
 """Tests for long books: ordered Parts and one continuous chapter list."""
 
-import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
 from audify.audiobook_creator import AudiobookCreator
-
-needs_ffmpeg = pytest.mark.skipif(
-    shutil.which("ffmpeg") is None, reason="ffmpeg not installed"
-)
+from tests.fixtures.capabilities import needs_ffmpeg
 
 
 def _mp3(path: Path, seconds: float) -> Path:
