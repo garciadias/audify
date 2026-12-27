@@ -145,7 +145,11 @@ without conditional edges.
   it, and none is edited by hand. Authors are display names (`Alfred W.
   Crosby`, not the sort form `Crosby, Alfred W. (frw)`); editors stand in when
   a book names no author. The language is one ISO 639-1 code without a region
-  (`en`, `pt`), because the server filters on the exact string.
+  (`en`, `pt`), because the server filters on the exact string. **Metadata
+  resolution** (`audify/library/resolve.py`) is the one place that consults
+  the sources in the precedence order above; a run, a direct reading and an
+  adoption all resolve their Book metadata through it, and it is also where a
+  book with no title of its own is titled from its file name.
 - **Metadata carrier:** a place where Book metadata is written for a reader to
   find. A Library item has two: the tags embedded in the M4B (read by any
   player) and the `metadata.json` sidecar (read by Audiobookshelf, and the one

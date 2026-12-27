@@ -2,9 +2,9 @@
 
 Old runs left ``<output>/<name>/<name>.m4b`` (or a loose ``<output>/X.m4b``)
 next to the run's working files, with no book tags. Adopting one pairs it
-with its Source ebook, builds Book metadata (override, ebook, catalogues),
-writes the tags, ``metadata.json`` and the Item manifest, and publishes a
-Library item, all without new TTS.
+with its Source ebook, resolves its Book metadata the way a run does (see
+:mod:`audify.library.resolve`), writes the tags, ``metadata.json`` and the
+Item manifest, and publishes a Library item, all without new TTS.
 
 Pairing: the old output folder is named after the ebook's file name
 (``get_file_name_title``), so an ebook whose cleaned file name equals the
