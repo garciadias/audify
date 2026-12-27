@@ -40,7 +40,7 @@ from audify.utils.constants import (
     TTS_API_BASE_URL,
     TTS_MODEL,
 )
-from audify.utils.logging_utils import configure_cli_logging
+from audify.utils.logging_utils import configure_logging
 from audify.utils.text import get_file_extension
 
 
@@ -517,7 +517,7 @@ def cli(
 
     path_str = path
 
-    configure_cli_logging(verbose=verbose)
+    configure_logging(verbose=verbose)
     logger = logging.getLogger(__name__)
 
     try:
