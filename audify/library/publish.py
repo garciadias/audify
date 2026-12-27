@@ -20,6 +20,7 @@ from typing import Any, Callable, Optional, Sequence
 
 from audify.library.identity import ItemIdentity
 from audify.library.metadata import BookMetadata, normalize_language
+from audify.utils.chapter_selection import folder_selection, same_selection
 
 logger = logging.getLogger(__name__)
 
@@ -316,14 +317,20 @@ def check_selection(
             is not set.
     """
     manifest = read_manifest(item_dir) or {}
-    if "selection" not in manifest:
+    if "selection" in manifest:
+        recorded = manifest["selection"]
+    elif manifest.get("adopted_from"):
+        # Adopted before selections were recorded: the old work folder's
+        # name carries the selection (<book>_chapters_<sel>, or none).
+        recorded = folder_selection(Path(manifest["adopted_from"][0]).parent.name)
+    else:
         logger.warning(
             f"{item_dir}: the item records no chapter selection, so it cannot "
-            f"be checked; updating it with {describe_selection(selection)}."
+            f"be checked; updating it with {describe_selection(selection)}. "
+            "Re-run it once with its original --chapters to record them."
         )
         return
-    recorded = manifest["selection"]
-    if recorded != selection and not replace:
+    if not same_selection(recorded, selection) and not replace:
         raise SelectionConflict(
             f"Library item {item_dir.relative_to(library_root)} holds "
             f"{describe_selection(recorded)}; this run is "

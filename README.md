@@ -540,8 +540,10 @@ The item records which chapters it was made from (`--chapters`,
 chapters (say `--chapters 3-5` over the whole book) is not published, so it
 never replaces the full audiobook. The run's M4B stays in its work folder and
 `audify.log` names both selections. Pass `--replace-item` to replace the item
-anyway. Items published before this was recorded are updated as before, with
-a warning.
+anyway. An item published before selections were recorded cannot be checked,
+so its next publish updates it, with a warning; re-run each such book once with
+its original `--chapters` to record them. Items made by `publish --adopt` are
+the exception: their old work folder's name tells which chapters they hold.
 
 ### Correcting a book's metadata
 
@@ -596,7 +598,9 @@ Each old output is paired with the ebook whose file name it was made from
 (`<book>_chapters_<selection>/`) is paired with its book's ebook too, but
 it never replaces a book that already has a Library item, and when a full
 run and a selection of one book sit side by side, only the first is adopted;
-the other is reported as `SKIP` and keeps its M4B. A
+the other is reported as `SKIP` and keeps its M4B. The item records the
+selection read from the folder name. That is a best guess: `--max-chapters`
+is not part of a folder name, so such a run is recorded as the whole book. A
 `metadata.override.json` in the old folder is applied first, so wrong titles
 can be fixed before applying. Once the Library item exists, only the old M4B
 and `cover.jpg` are removed; the folder keeps its scripts and episodes.

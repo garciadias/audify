@@ -52,10 +52,7 @@ from audify.library.publish import (
     publish_library_item,
     retained_ebook_name,
 )
-from audify.utils.chapter_selection import (
-    format_chapter_selection,
-    parse_chapter_selection,
-)
+from audify.utils.chapter_selection import SELECTION_SUFFIX_RE, folder_selection
 from audify.utils.m4b_builder import run_ffmpeg
 from audify.utils.text import get_file_name_title
 
@@ -65,7 +62,7 @@ EBOOK_SUFFIXES = (".epub", ".pdf")
 _PART_RE = re.compile(r"^(?P<base>.+?)_part(?P<n>\d+)$")
 # A --chapters run writes to <book>_chapters_<selection> (see
 # chapter_selection.selection_folder_suffix); its book is <book>.
-_SELECTION_RE = re.compile(r"_chapters_\d[\da-f_-]*$")
+_SELECTION_RE = SELECTION_SUFFIX_RE
 
 
 @dataclass
@@ -89,23 +86,6 @@ class AdoptPlan:
     cover: Optional[Path] = None
     removals: list[Path] = field(default_factory=list)
     selection: Optional[str] = None  # chapters of a --chapters run
-
-
-def output_selection(name: str) -> Optional[str]:
-    """The chapter selection a ``<book>_chapters_<sel>`` folder was made from.
-
-    The folder writes "3,5,9-11" as "3_5_9-11"; a long selection is
-    shortened to a digest there and is kept in that form.
-    """
-    match = _SELECTION_RE.search(name)
-    if match is None:
-        return None
-    spec = match.group(0)[len("_chapters_") :]
-    try:
-        numbers = parse_chapter_selection(spec.replace("_", ","))
-    except ValueError:
-        return spec
-    return format_chapter_selection(numbers) if numbers else spec
 
 
 def _sha256(path: Path) -> str:
@@ -361,7 +341,7 @@ def plan_adoption(
             "a --chapters run of a book that already has a Library item "
             f"({existing.relative_to(library_root)}); not replacing it"
         )
-    selection = output_selection(output.name)
+    selection = folder_selection(output.name)
     if existing is not None:
         try:
             check_selection(library_root, existing, selection)

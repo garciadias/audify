@@ -276,3 +276,49 @@ def test_selection_label(selection, max_chapters, label):
     from audify.utils.chapter_selection import selection_label
 
     assert selection_label(selection, max_chapters) == label
+
+
+@pytest.mark.parametrize(
+    ("name", "selection"),
+    [
+        ("novel", None),
+        ("novel_chapters_2-14", "2-14"),
+        ("novel_chapters_3_5_9-11", "3,5,9-11"),
+    ],
+)
+def test_folder_selection(name, selection):
+    from audify.utils.chapter_selection import folder_selection
+
+    assert folder_selection(name) == selection
+
+
+def test_a_long_selection_folder_matches_its_full_list():
+    """A long selection is a digest in the folder name; it still equals the
+    selection it was made from, and no other."""
+    from audify.utils.chapter_selection import (
+        folder_selection,
+        same_selection,
+        selection_folder_suffix,
+        selection_label,
+    )
+
+    numbers = list(range(1, 60, 2))
+    folder = "novel" + selection_folder_suffix(numbers)
+    recorded = folder_selection(folder)
+    assert recorded is not None
+    assert "_" in recorded  # the digest form, e.g. 1-59_d64cbb5ea2
+    assert same_selection(recorded, selection_label(numbers, None))
+    assert same_selection(selection_label(numbers, None), recorded)
+    assert not same_selection(recorded, selection_label(numbers[:-1], None))
+    assert not same_selection(recorded, None)
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "same"),
+    [(None, None, True), ("2-14", "2-14", True), ("2-14", "2-6", False),
+     (None, "1-3", False)],
+)
+def test_same_selection(a, b, same):
+    from audify.utils.chapter_selection import same_selection
+
+    assert same_selection(a, b) is same
