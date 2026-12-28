@@ -5,7 +5,9 @@ the chapter titles the player shows are translated too. Each distinct text is
 sent to the LLM once; the result is cached in ``translations.<lang>.json``
 inside the book's work folder, keyed by the source text. Resumes,
 synthesize-only runs and re-publishes read the cache instead of calling the
-LLM again, and editing a value there corrects that translation for good.
+LLM again. Editing a value there between runs corrects that translation for
+the markers and the metadata of the next run; a title already announced
+inside an episode changes only when that episode is made again.
 
 See CONTEXT.md, "Translated rendition".
 """

@@ -216,8 +216,12 @@ The text, the book's title, subtitle and description, and every chapter title
 are translated with the `-m` model, so the player shows the chapters in the
 language it speaks. The author names are kept, and the description ends with
 the book's original title. Each title is translated once and kept in
-`translations.<lang>.json` in the book's work folder: re-runs use it without
-calling the model, and editing a translation there corrects it for good. A
+`translations.<lang>.json` in the book's work folder, so re-runs use it
+without calling the model. Correct a translation by editing that file between
+runs, not during one: the next run shows it in the chapter markers, in
+`metadata.json` and in the item folder name. The title spoken at the start of
+an episode is already part of that episode's audio, so delete the matching
+`episodes/episode_NNN.mp3` and run again to have it announced anew. A
 `metadata.override.json` value wins over any translation.
 
 ### Task System (Audiobook Styles)
