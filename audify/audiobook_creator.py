@@ -42,10 +42,15 @@ from audify.library.rendition import (
     rendition_kind,
     translation_target,
 )
+from audify.library.translation import (
+    TitleTranslator,
+    translate_metadata,
+    translation_cache_path,
+)
 from audify.readers.ebook import EpubReader
 from audify.readers.pdf import PdfReader
 from audify.text_to_speech import BaseSynthesizer, TTSSynthesisError
-from audify.translate import translate_sentence
+from audify.translate import translate_sentence, translate_text
 from audify.utils.api_config import (
     CommercialAPIConfig,
     KokoroTTSConfig,
@@ -113,6 +118,23 @@ def _env_flag(name: str, default: bool = False) -> bool:
     if raw is None:
         return default
     return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _episode_number(mp3_file: Path, fallback: int) -> int:
+    """The number in ``episode_<n>.mp3``, or *fallback* when it has none.
+
+    Chapter titles and markers are keyed by the episode number, not by the
+    position of the file in the folder listing, so a run that lost an episode
+    does not move every later chapter onto the previous chapter's title.
+    """
+    try:
+        return int(mp3_file.stem.split("_")[1])
+    except (IndexError, ValueError):
+        logger.warning(
+            f"{mp3_file.name} carries no episode number; "
+            f"using its position ({fallback}) instead."
+        )
+        return fallback
 
 
 def clean_text_for_audiobook(text: str) -> str:
@@ -384,6 +406,9 @@ class AudiobookCreator(BaseSynthesizer):
     m4b_outputs: List[Path] = []
     library_root: Optional[Path] = None
     published_item: Optional[Path] = None
+    # Translates the title and chapter titles of a Translated rendition;
+    # None when the run is not translated (set by _build_book_metadata).
+    title_translator: Optional[TitleTranslator] = None
 
     def __init_progress(self) -> None:
         """Initialize progress indicator if not already done."""
@@ -562,10 +587,14 @@ class AudiobookCreator(BaseSynthesizer):
         self._enrich_from_catalogues(metadata)
         # One code per language in the library, whichever source set it.
         metadata.language = normalize_language(metadata.language)
-        self._infer_from_text(metadata)
         self.translation_target = translation_target(
             getattr(self, "translate", None), metadata.language
         )
+        self.title_translator = self._make_title_translator()
+        # Inferred fields are written in the language the item is in.
+        self._infer_from_text(metadata, language=self.translation_target)
+        if self.title_translator is not None:
+            translate_metadata(metadata, self.title_translator)
         rendition = apply_rendition(
             metadata,
             task=getattr(self, "task_name", "audiobook"),
@@ -592,11 +621,45 @@ class AudiobookCreator(BaseSynthesizer):
                 self.cover_image_path = cover
                 metadata.provenance["cover"] = records[0].source
 
-    def _infer_from_text(self, metadata: BookMetadata) -> None:
+    def _make_title_translator(self) -> Optional[TitleTranslator]:
+        """The title translator of a Translated rendition, or None."""
+        target = self.translation_target
+        if not target:
+            return None
+        source = self.language
+
+        def translate(text: str) -> str:
+            return translate_text(
+                text,
+                model=self.llm_model,
+                src_lang=source,
+                tgt_lang=target,
+                base_url=self.llm_base_url,
+            )
+
+        return TitleTranslator(
+            translation_cache_path(self.audiobook_path, target), translate
+        )
+
+    def published_chapter_titles(self) -> List[str]:
+        """The chapter titles as the listener sees and hears them.
+
+        ``chapter_titles`` keeps the book's own titles (what resume saves);
+        a Translated rendition shows and announces them translated.
+        """
+        titles = getattr(self, "chapter_titles", [])  # empty before a run
+        if self.title_translator is None:
+            return list(titles)
+        return self.title_translator.translate_all(titles)
+
+    def _infer_from_text(
+        self, metadata: BookMetadata, language: Optional[str] = None
+    ) -> None:
         """Rung 2 of Metadata enrichment: Text-derivable fields from the LLM.
 
         Runs after the catalogues, for runs that publish to a library, and
-        never fails the run.
+        never fails the run. *language* is the output language when it is
+        not the book's own (a Translated rendition).
         """
         llm_client = getattr(self, "llm_client", None)
         if (
@@ -623,7 +686,7 @@ class AudiobookCreator(BaseSynthesizer):
                 **_DEFAULT_LLM_PARAMS,
             )
 
-        infer_text_fields(metadata, text, generate)
+        infer_text_fields(metadata, text, generate, language=language)
 
     def _book_tags(
         self, track: Optional[int] = None, total_tracks: Optional[int] = None
@@ -673,7 +736,10 @@ class AudiobookCreator(BaseSynthesizer):
             logger.info(f"Creating output base directory: {self.output_base_dir}")
             self.output_base_dir.mkdir(parents=True, exist_ok=True)
 
-        folder_safe_name = re.sub(r"[^\w\s-]", "", file_name_base.stem).strip()
+        # file_name_base is already a cleaned work name. Filtering it again
+        # with \w would drop the combining marks it keeps (Devanagari and Thai
+        # vowel signs), so titles that differ only in them would share a folder.
+        folder_safe_name = file_name_base.stem
         folder_safe_name += selection_folder_suffix(
             getattr(self, "chapter_selection", None)
         )
@@ -922,8 +988,18 @@ class AudiobookCreator(BaseSynthesizer):
                 sentences, episode_wav_path, max_text_length=max_text_length
             )
             # Announce the chapter title (with a short pause) so the listener
-            # knows a new chapter has started.
-            self._prepend_title_announcement(title, episode_wav_path)
+            # knows a new chapter has started. A Translated rendition
+            # announces the title its chapter marker shows; when no title
+            # translator was built (the ebook's declared language already
+            # matches --translate) the helper still translates it, so the
+            # announcement never falls behind the narration.
+            if title and self.title_translator is not None:
+                title = self.title_translator.translate(title)
+            self._prepend_title_announcement(
+                title,
+                episode_wav_path,
+                translate_title=self.title_translator is None,
+            )
             return self._convert_to_mp3(episode_wav_path)
         except Exception as e:
             logger.error(
@@ -1471,6 +1547,7 @@ class AudiobookCreator(BaseSynthesizer):
             self._book_tags(track=chunk_index + 1, total_tracks=self._chunk_count),
         )
         current_start_ms = 0
+        titles = self.published_chapter_titles()
         for mp3_file in chunk_files:
             try:
                 # Extract episode number from filename: episode_<number>.mp3
@@ -1479,8 +1556,8 @@ class AudiobookCreator(BaseSynthesizer):
                 if duration > 0:
                     # Use chapter title if available, otherwise "Episode X"
                     chapter_title = (
-                        self.chapter_titles[episode_num - 1]
-                        if (episode_num - 1) < len(self.chapter_titles)
+                        titles[episode_num - 1]
+                        if (episode_num - 1) < len(titles)
                         else None
                     )
                     title = chapter_title or f"Episode {episode_num}"
@@ -1589,6 +1666,7 @@ class AudiobookCreator(BaseSynthesizer):
             return []
         marks: List[ChapterMark] = []
         start = 0.0
+        published = self.published_chapter_titles()
         for mp3_file in sorted(Path(episodes_path).glob("episode_*.mp3")):
             try:
                 duration = AudioProcessor.get_duration(str(mp3_file))
@@ -1598,7 +1676,7 @@ class AudiobookCreator(BaseSynthesizer):
                 continue
             if duration <= 0:
                 continue
-            titles = getattr(self, "chapter_titles", [])
+            titles = published
             title = (titles[number - 1] if 0 < number <= len(titles) else None) or (
                 f"Episode {number}"
             )
@@ -1678,21 +1756,27 @@ class AudiobookCreator(BaseSynthesizer):
             logger.info(f"Combining {len(episode_mp3_files)} episode MP3s...")
             combined_audio = AudioSegment.empty()
             current_start_time_ms = 0
+            titles = self.published_chapter_titles()
 
             for i, mp3_file in enumerate(
                 track(episode_mp3_files, description="Combining Episodes")
             ):
                 try:
+                    # Parsed before the audio is appended, so a file without a
+                    # number keeps its chapter entry and its offset.
+                    episode_number = _episode_number(mp3_file, i + 1)
                     audio = AudioSegment.from_mp3(mp3_file)
                     combined_audio += audio
                     duration_s = len(audio) / 1000.0
                     current_start_time_ms = self._log_episode_metadata(
-                        i + 1,
+                        episode_number,
                         current_start_time_ms,
                         duration_s,
-                        chapter_title=self.chapter_titles[i]
-                        if i < len(self.chapter_titles)
-                        else None,
+                        chapter_title=(
+                            titles[episode_number - 1]
+                            if 0 < episode_number <= len(titles)
+                            else None
+                        ),
                     )
                 except CouldntDecodeError:
                     logger.error(
@@ -1945,7 +2029,8 @@ class DirectoryAudiobookCreator:
             logger.info(f"Creating output base directory: {self.output_base_dir}")
             self.output_base_dir.mkdir(parents=True, exist_ok=True)
 
-        folder_safe_name = re.sub(r"[^\w\s-]", "", file_name_base.stem).strip()
+        # Already a cleaned work name; see AudiobookCreator._setup_paths.
+        folder_safe_name = file_name_base.stem
         self.audiobook_path = self.output_base_dir / folder_safe_name
         self.audiobook_path.mkdir(parents=True, exist_ok=True)
         self.scripts_path = self.audiobook_path / "scripts"
