@@ -14,6 +14,7 @@ from typing import Optional, Union
 from audify.utils.constants import (
     DEFAULT_LOG_FILE,
     log_level_default,
+    third_party_log_level_default,
     verbose_default,
 )
 from audify.utils.progress import clear_line
@@ -21,6 +22,9 @@ from audify.utils.progress import clear_line
 #: Every audify module logs through a child of this logger, so the level set
 #: here is what makes ``logger.info`` calls reachable across the package.
 LOGGER_NAME = "audify"
+#: Libraries noisy enough to pin by name: these set a level on their own
+#: logger, so the root logger's level alone would not reach them.
+THIRD_PARTY_LOGGERS = ("litellm", "httpx", "urllib3")
 FILE_FORMAT = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 CONSOLE_FORMAT = "%(message)s"
 #: The log file rotates instead of growing without bound: the REST API runs
@@ -189,16 +193,22 @@ def configure_logging(
     verbose: Optional[bool] = None,
     log_file: Optional[Union[str, Path]] = None,
     level: Optional[int] = None,
+    third_party_level: Optional[int] = None,
 ) -> None:
-    """Install audify's log handlers and set the level that makes them useful.
+    """Install audify's log handlers and set the levels that make them useful.
 
-    Writes to ``log_file`` (``audify.log`` by default) and, when verbose,
+    Writes to ``log_file`` (a file in a temporary directory by default, which
+    :func:`relocate_log_file` moves into the work folder) and, when verbose,
     to the console on stderr as well, where the progress spinner already
     writes, so a record and a spinner frame cannot overwrite each other.
-    The level is set on the ``audify`` logger unconditionally: a fresh
-    interpreter's root logger sits at WARNING, so without it every
-    ``logger.info`` in the package is discarded and the log file records
-    nothing below a warning. Safe to call repeatedly.
+
+    Two levels, because the two questions are different: ``level`` is set on
+    the ``audify`` logger unconditionally (a fresh interpreter's root logger
+    sits at WARNING, so without it every ``logger.info`` in the package is
+    discarded and the log file records nothing below a warning), while
+    ``third_party_level`` is set on the root logger, and on the libraries
+    that pin their own level, so asking audify for DEBUG does not also ask
+    httpx for every request header. Safe to call repeatedly.
 
     Only an entry point calls this (the CLI from its callback, the REST API
     from its lifespan), because it reconfigures the whole process: importing
@@ -208,6 +218,8 @@ def configure_logging(
         verbose = verbose_default()
     if level is None:
         level = log_level_default()
+    if third_party_level is None:
+        third_party_level = third_party_log_level_default()
 
     root_logger = logging.getLogger()
     _install_file_handler(root_logger, log_file)
@@ -217,11 +229,16 @@ def configure_logging(
 
     if verbose:
         console_handler = _ConsoleHandler()
-        console_handler.setLevel(level)
+        # Whatever either level admitted belongs on the console too, so the
+        # handler does not filter out the records the levels just allowed.
+        console_handler.setLevel(min(level, third_party_level))
         console_handler.setFormatter(logging.Formatter(CONSOLE_FORMAT))
         root_logger.addHandler(console_handler)
 
     logging.getLogger(LOGGER_NAME).setLevel(level)
+    root_logger.setLevel(third_party_level)
+    for name in THIRD_PARTY_LOGGERS:
+        logging.getLogger(name).setLevel(third_party_level)
 
 
 def get_logger(name: Optional[str] = None) -> logging.Logger:

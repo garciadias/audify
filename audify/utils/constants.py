@@ -188,24 +188,42 @@ def verbose_default() -> bool:
     return _get_config("AUDIFY_VERBOSE", "").strip().lower() in ("1", "true", "yes")
 
 
-def log_level_default() -> int:
-    """The level a caller that states none gets, from AUDIFY_LOG_LEVEL.
+def _log_level_config(name: str, default: int) -> int:
+    """Read a log level from setting *name*, or return *default*.
 
-    This is how a run asks for DEBUG (or for WARNING) without a code change.
     A level name or a number is accepted; anything else is refused here,
-    where it is read, rather than silently becoming INFO.
+    where it is read, rather than silently becoming the default.
     """
-    requested = _get_config("AUDIFY_LOG_LEVEL", "").strip().upper()
+    requested = _get_config(name, "").strip().upper()
     if not requested:
-        return logging.INFO
+        return default
     if requested.isdigit():
         return int(requested)
     level = logging.getLevelName(requested)
     if isinstance(level, int):
         return level
-    raise ValueError(
-        f"AUDIFY_LOG_LEVEL={requested} is not a log level name or number"
-    )
+    raise ValueError(f"{name}={requested} is not a log level name or number")
+
+
+def log_level_default() -> int:
+    """The level a caller that states none gets, from AUDIFY_LOG_LEVEL.
+
+    This is how a run asks for DEBUG (or for WARNING) without a code change.
+    It is the level of audify's own loggers; the libraries audify calls have
+    their own setting (:func:`third_party_log_level_default`).
+    """
+    return _log_level_config("AUDIFY_LOG_LEVEL", logging.INFO)
+
+
+def third_party_log_level_default() -> int:
+    """The level of the libraries audify calls, from AUDIFY_THIRD_PARTY_LOG_LEVEL.
+
+    Separate from audify's own level because the two want different answers:
+    AUDIFY_LOG_LEVEL=DEBUG asks for audify's reasoning, not for every HTTP
+    request header httpx logs. WARNING keeps the log readable; set this to
+    DEBUG when the question is what was sent to a provider.
+    """
+    return _log_level_config("AUDIFY_THIRD_PARTY_LOG_LEVEL", logging.WARNING)
 
 
 def api_log_file_default() -> str:

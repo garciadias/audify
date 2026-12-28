@@ -138,7 +138,12 @@ when an entry point, the CLI or the REST API, configures logging:
 |----------|---------|-------------|
 | `AUDIFY_VERBOSE` | unset | Set to `1`, `true` or `yes` to also write log records to the console, as `--verbose` does |
 | `AUDIFY_LOG_LEVEL` | `INFO` | Level name (`DEBUG`, `INFO`, `WARNING`, `ERROR`) or number for the `audify` loggers; an unknown value is rejected at startup |
+| `AUDIFY_THIRD_PARTY_LOG_LEVEL` | `WARNING` | The same, for the libraries audify calls (httpx, litellm, urllib3 and the rest); raise it to see what was sent to a provider |
 | `AUDIFY_API_LOG_FILE` | `audify.log` | Path the REST API writes its log file to; the compose service sets it to `/app/logs/audify.log`, mounted on the `api_logs` volume |
+
+The two levels are separate because the two questions are:
+`AUDIFY_LOG_LEVEL=DEBUG` asks what audify decided, not what every HTTP request
+header was. A run wanting both sets `AUDIFY_THIRD_PARTY_LOG_LEVEL=DEBUG` too.
 
 ### Where the log file is
 

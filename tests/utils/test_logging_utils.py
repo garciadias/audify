@@ -16,7 +16,11 @@ import tempfile
 import pytest
 
 from audify.utils import logging_utils
-from audify.utils.constants import DEFAULT_LOG_FILE, api_log_file_default
+from audify.utils.constants import (
+    DEFAULT_LOG_FILE,
+    api_log_file_default,
+    third_party_log_level_default,
+)
 from audify.utils.logging_utils import (
     LOGGER_NAME,
     configure_logging,
@@ -33,13 +37,19 @@ def clean_logging():
     """Run with no handlers installed and restore the process state after.
 
     The session's own handlers would otherwise be inherited (and then kept),
-    which hides what a call under test installed.
+    which hides what a call under test installed. The levels of the
+    libraries audify pins are restored too, because those loggers are
+    global and a test asking them for DEBUG would leave them there.
     """
     root_logger = logging.getLogger()
     audify_logger = logging.getLogger(LOGGER_NAME)
     saved_handlers = root_logger.handlers[:]
     saved_root_level = root_logger.level
     saved_audify_level = audify_logger.level
+    saved_library_levels = {
+        name: logging.getLogger(name).level
+        for name in logging_utils.THIRD_PARTY_LOGGERS
+    }
 
     root_logger.handlers = []
     audify_logger.setLevel(logging.NOTSET)
@@ -51,6 +61,8 @@ def clean_logging():
         root_logger.handlers = saved_handlers
         root_logger.setLevel(saved_root_level)
         audify_logger.setLevel(saved_audify_level)
+        for name, level in saved_library_levels.items():
+            logging.getLogger(name).setLevel(level)
 
 
 def _file_handlers(logger: logging.Logger) -> list[logging.Handler]:
@@ -366,6 +378,88 @@ class TestTheRunsOwnLogFile:
         relocate_log_file(tmp_path / "Test Book")
 
         assert temporary_log_file() is None
+
+
+class TestTheThirdPartyLevel:
+    """The level of the libraries audify calls, which is its own setting.
+
+    ``AUDIFY_LOG_LEVEL=DEBUG`` asks for audify's own reasoning; asking httpx
+    and litellm for theirs at the same time is a different question, so it
+    has a knob of its own.
+    """
+
+    def test_libraries_stay_at_warning_while_audify_debugs(
+        self, clean_logging, tmp_path
+    ):
+        log_file = tmp_path / "audify.log"
+
+        configure_logging(verbose=False, log_file=log_file, level=logging.DEBUG)
+        logging.getLogger("httpx").debug("GET /audio/voices")
+        logging.getLogger("audify.cli").debug("chapter 1 scored 0.42")
+        for handler in _file_handlers(clean_logging):
+            handler.flush()
+
+        written = log_file.read_text()
+        assert "chapter 1 scored 0.42" in written
+        assert "GET /audio/voices" not in written
+
+    def test_the_third_party_level_reaches_the_log_file(
+        self, clean_logging, tmp_path
+    ):
+        """What a library logged lands in the file when it was asked for."""
+        log_file = tmp_path / "audify.log"
+
+        configure_logging(
+            verbose=False, log_file=log_file, third_party_level=logging.DEBUG
+        )
+        logging.getLogger("httpx").debug("GET /audio/voices")
+        logging.getLogger("litellm").debug("POST /chat/completions")
+        for handler in _file_handlers(clean_logging):
+            handler.flush()
+
+        written = log_file.read_text()
+        assert "GET /audio/voices" in written
+        assert "POST /chat/completions" in written
+
+    def test_the_environment_supplies_the_third_party_level(
+        self, clean_logging, tmp_path, monkeypatch
+    ):
+        monkeypatch.setenv("AUDIFY_THIRD_PARTY_LOG_LEVEL", "debug")
+
+        configure_logging(verbose=False, log_file=tmp_path / "audify.log")
+
+        assert logging.getLogger("httpx").isEnabledFor(logging.DEBUG)
+
+    def test_the_default_leaves_libraries_at_warning(
+        self, clean_logging, tmp_path, monkeypatch
+    ):
+        monkeypatch.delenv("AUDIFY_THIRD_PARTY_LOG_LEVEL", raising=False)
+
+        configure_logging(verbose=False, log_file=tmp_path / "audify.log")
+
+        assert third_party_log_level_default() == logging.WARNING
+        assert not logging.getLogger("httpx").isEnabledFor(logging.INFO)
+
+    def test_an_unknown_third_party_level_is_refused(
+        self, clean_logging, tmp_path, monkeypatch
+    ):
+        monkeypatch.setenv("AUDIFY_THIRD_PARTY_LOG_LEVEL", "chatty")
+
+        with pytest.raises(ValueError, match="AUDIFY_THIRD_PARTY_LOG_LEVEL"):
+            configure_logging(verbose=False, log_file=tmp_path / "audify.log")
+
+    def test_a_verbose_run_shows_what_either_level_admitted(
+        self, clean_logging, tmp_path
+    ):
+        """The console handler does not re-filter what the levels allowed."""
+        configure_logging(
+            verbose=True,
+            log_file=tmp_path / "audify.log",
+            level=logging.INFO,
+            third_party_level=logging.DEBUG,
+        )
+
+        assert _console_handlers(clean_logging)[0].level == logging.DEBUG
 
 
 class TestTheApiLogFileSetting:

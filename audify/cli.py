@@ -91,9 +91,9 @@ class SubcommandAwareGroup(click.Group):
 
 # Suppress verbose output from external libraries
 warnings.filterwarnings("ignore", category=UserWarning)
-logging.getLogger("litellm").setLevel(logging.WARNING)
-logging.getLogger("httpx").setLevel(logging.WARNING)
-logging.getLogger("urllib3").setLevel(logging.WARNING)
+# The level of the libraries audify calls is a setting of its own
+# (AUDIFY_THIRD_PARTY_LOG_LEVEL), applied by configure_logging; pinning them
+# here would have importing the CLI change how the importing process logs.
 
 # Ignore UserWarning from pkg_resources about package metadata
 warnings.filterwarnings("ignore", category=UserWarning, module="pkg_resources")
