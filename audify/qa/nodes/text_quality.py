@@ -17,24 +17,22 @@ best-effort text is kept and the chapter is flagged in the report.
 from __future__ import annotations
 
 import logging
-import os
 import re
 from pathlib import Path
 from typing import Any, Optional
 
 from audify.qa.nodes.report import MAX_BUDGET_PER_CYCLE
-from audify.qa.state import CycleId, FlagEntry, GraphState
+from audify.qa.state import CycleId, FlagEntry, GraphState, run_checks
+from audify.utils.constants import MOJIBAKE_THRESHOLD, NONWORD_RATIO_THRESHOLD
 
 logger = logging.getLogger(__name__)
 
-# Detection thresholds (configurable via creator attributes or env vars).
-_MOJIBAKE_THRESHOLD = 0.10
-"""Max allowed fraction of non-ASCII / control / replacement characters."""
+# The two thresholds a run can set are MOJIBAKE_THRESHOLD and
+# NONWORD_RATIO_THRESHOLD, read from the run's settings below; the names are
+# imported here as the defaults this module's own helpers fall back to.
 _WHITESPACE_RATIO_MIN = 0.05
 _WHITESPACE_RATIO_MAX = 0.70
 """Whitespace/total char ratio bounds."""
-_NONWORD_RATIO_THRESHOLD = 0.30
-"""Max allowed fraction of non-alphanumeric characters."""
 _MIN_CHARS = 10
 """Samples below this char count are always garbage."""
 
@@ -152,15 +150,8 @@ def _classify(text: str, chapter_id: str, creator: Any) -> str:
         logger.debug("%s: garbage — empty after clean", chapter_id)
         return "garbage"
 
-    moji_env = os.environ.get("MOJIBAKE_THRESHOLD", _MOJIBAKE_THRESHOLD)
-    # Use __dict__.get to avoid MagicMock auto-attribute creation.
-    moji_attr = getattr(creator, "__dict__", {}).get("mojibake_threshold")
-    threshold = _safe_float_threshold(
-        moji_attr if moji_attr is not None else moji_env,
-        _MOJIBAKE_THRESHOLD,
-        "MOJIBAKE_THRESHOLD",
-    )
-    if _has_high_mojibake_ratio(text, threshold):
+    checks = run_checks(creator)
+    if _has_high_mojibake_ratio(text, checks.mojibake_threshold):
         logger.debug("%s: garbage — mojibake ratio", chapter_id)
         return "garbage"
 
@@ -168,29 +159,11 @@ def _classify(text: str, chapter_id: str, creator: Any) -> str:
         logger.debug("%s: garbage — bad whitespace ratio", chapter_id)
         return "garbage"
 
-    nw_env = os.environ.get("NONWORD_RATIO_THRESHOLD", _NONWORD_RATIO_THRESHOLD)
-    nw_attr = getattr(creator, "__dict__", {}).get("nonword_ratio_threshold")
-    nw_threshold = _safe_float_threshold(
-        nw_attr if nw_attr is not None else nw_env,
-        _NONWORD_RATIO_THRESHOLD,
-        "NONWORD_RATIO_THRESHOLD",
-    )
-    if _has_high_nonword_ratio(text, nw_threshold):
+    if _has_high_nonword_ratio(text, checks.nonword_ratio_threshold):
         logger.debug("%s: garbage — high nonword ratio", chapter_id)
         return "garbage"
 
     return "clean"
-
-
-def _safe_float_threshold(raw: Any, default: float, name: str) -> float:
-    """Parse *raw* as float, falling back to *default* on invalid input."""
-    if raw is None:
-        return default
-    try:
-        return float(raw)
-    except (TypeError, ValueError):
-        logger.warning("Invalid %s=%r; using default %s", name, raw, default)
-        return default
 
 
 def _is_empty_after_clean(text: str) -> bool:
@@ -199,7 +172,7 @@ def _is_empty_after_clean(text: str) -> bool:
     return len(cleaned) < _MIN_CHARS
 
 
-def _has_high_mojibake_ratio(text: str, threshold: float = _MOJIBAKE_THRESHOLD) -> bool:
+def _has_high_mojibake_ratio(text: str, threshold: float = MOJIBAKE_THRESHOLD) -> bool:
     """True if the fraction of suspicious characters exceeds *threshold*.
 
     Suspicious characters include:
@@ -235,7 +208,9 @@ def _has_bad_whitespace_ratio(
     return ratio < min_ratio or ratio > max_ratio
 
 
-def _has_high_nonword_ratio(text: str, threshold: float = 0.30) -> bool:
+def _has_high_nonword_ratio(
+    text: str, threshold: float = NONWORD_RATIO_THRESHOLD
+) -> bool:
     """True if fraction of non-alphanumeric characters exceeds *threshold*."""
     if not text:
         return True

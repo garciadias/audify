@@ -70,10 +70,9 @@ from audify.utils.chapter_selection import (
 )
 from audify.utils.constants import (
     CHAPTER_TITLE_PAUSE_MS,
-    DEFAULT_TTS_PROVIDER,
-    MAX_PART_HOURS,
-    OLLAMA_API_BASE_URL,
-    OLLAMA_DEFAULT_MODEL,
+    ollama_api_base_url_default,
+    ollama_model_default,
+    tts_provider_default,
 )
 from audify.utils.logging_utils import get_logger
 from audify.utils.progress import ProgressIndicator
@@ -163,7 +162,7 @@ class LLMClient:
     """Client for interacting with LLM services (Ollama or commercial APIs)."""
 
     def __init__(
-        self, base_url: str = OLLAMA_API_BASE_URL, model: str = OLLAMA_DEFAULT_MODEL
+        self, base_url: Optional[str] = None, model: Optional[str] = None
     ):
         """Initialize LLM client.
 
@@ -171,7 +170,12 @@ class LLMClient:
             base_url: Base URL for Ollama API (ignored for commercial APIs)
             model: Model name. Use 'api:model_name' for commercial APIs
                 (e.g., 'api:deepseek/deepseek-chat')
+
+        Both default to the configured Ollama endpoint and model, read now
+        rather than when this module was imported.
         """
+        base_url = base_url or ollama_api_base_url_default()
+        model = model or ollama_model_default()
         self.model_string = model  # Keep original for passing to translate
         self.base_url = base_url
         # Check if using commercial API (format: api:model_name)
@@ -515,6 +519,7 @@ class AudiobookCreator(BaseSynthesizer):
             translate=settings.narration.translate,
             save_text=save_text,
             tts_provider=settings.narration.tts_provider,
+            tts_api_base_url=settings.narration.tts_api_base_url,
             llm_model=llm_model,
             llm_base_url=llm_base_url,
         )
@@ -562,7 +567,7 @@ class AudiobookCreator(BaseSynthesizer):
             work_dir=Path(self.audiobook_path),
             narrators=[
                 narrator_label(
-                    getattr(self, "tts_provider", DEFAULT_TTS_PROVIDER),
+                    getattr(self, "tts_provider", tts_provider_default()),
                     getattr(self, "speaker", None),
                     # The Kokoro-compatible API's model (--voice-model), which
                     # names the real engine, e.g. Phonon through Ollama.
@@ -1460,7 +1465,7 @@ class AudiobookCreator(BaseSynthesizer):
                 name=str(self.file_name),
                 tags=self._book_tags,
                 cover=self.cover_image_path,
-                max_part_hours=MAX_PART_HOURS,
+                max_part_hours=self.settings.max_part_hours,
             )
         )
         self.m4b_outputs = list(assembled.parts)
@@ -1736,6 +1741,7 @@ class DirectoryAudiobookCreator:
             translate=self.translate,
             save_text=False,
             tts_provider=self.tts_provider,
+            tts_api_base_url=settings.narration.tts_api_base_url,
             llm_model=self.llm_model,
             llm_base_url=self.llm_base_url,
         )
@@ -2027,7 +2033,7 @@ class DirectoryAudiobookCreator:
                 tracks=tracks,
                 work_dir=self.audiobook_path,
                 name=str(self.file_name),
-                max_part_hours=MAX_PART_HOURS,
+                max_part_hours=self.settings.max_part_hours,
             )
         )
         self.m4b_outputs = list(assembled.parts)

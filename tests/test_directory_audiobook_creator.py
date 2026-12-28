@@ -632,8 +632,10 @@ class TestDirectoryAudiobookCreatorCreateM4b:
     def test_a_long_directory_becomes_ordered_parts(
         self, mock_base_synth, tmp_path, monkeypatch
     ):
-        monkeypatch.setattr("audify.audiobook_creator.MAX_PART_HOURS", 5 / 3600)
-        creator = make_directory_creator(tmp_path, work_dir=tmp_path / "out")
+        # Five seconds of Part: the first two files fit, the third does not.
+        creator = make_directory_creator(
+            tmp_path, work_dir=tmp_path / "out", max_part_hours=5 / 3600
+        )
         creator.chapter_titles = ["One", "Two", "Three"]
         for number in (1, 2, 3):
             silent_mp3(creator.episodes_path / f"episode_{number:03d}.mp3", 2)

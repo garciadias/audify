@@ -2,6 +2,8 @@ import logging
 import os
 from pathlib import Path
 
+logger = logging.getLogger(__name__)
+
 MODULE_PATH = Path(__file__).parents[2].resolve()
 OUTPUT_BASE_DIR = MODULE_PATH / "data" / "output"
 
@@ -69,19 +71,55 @@ def _get_first_config(keys: tuple[str, ...], default: str = "") -> str:
     return default
 
 
-# Base URL of the speech API used by the "kokoro" provider: Kokoro-FastAPI by
-# default, or any server with the same OpenAI-style /v1/audio/speech shape
-# (Ollama's Phonon, Gradium's ptts-openai-server). KOKORO_API_URL is the older
-# name and is still read when TTS_API_URL is unset.
-TTS_API_BASE_URL = _get_first_config(
-    ("TTS_API_URL", "KOKORO_API_URL"), "http://localhost:8887/v1"
-)
-# Model name sent in each speech request to that endpoint. Kokoro-FastAPI
-# accepts "kokoro"; other servers need their own name (e.g. "phonon").
-TTS_MODEL = _get_config("TTS_MODEL", "kokoro")
-OLLAMA_API_BASE_URL = _get_config("OLLAMA_API_URL", "http://localhost:11434")
+# The settings below are properties of one run, not of the machine: two runs
+# on the same machine can reasonably narrate through different endpoints with
+# different models. Each is read when a run's settings are built (see
+# audify/run_settings.py), so an entry point supplies the default and the run
+# carries the value; nothing downstream reads the environment again.
 
-DEFAULT_TTS_PROVIDER = _get_config("TTS_PROVIDER", "kokoro")
+
+def tts_api_base_url_default() -> str:
+    """Base URL of the speech API used by the "kokoro" provider.
+
+    Kokoro-FastAPI by default, or any server with the same OpenAI-style
+    /v1/audio/speech shape (Ollama's Phonon, Gradium's ptts-openai-server).
+    KOKORO_API_URL is the older name and is still read when TTS_API_URL is
+    unset.
+    """
+    return _get_first_config(
+        ("TTS_API_URL", "KOKORO_API_URL"), "http://localhost:8887/v1"
+    )
+
+
+def tts_model_default() -> str:
+    """Model name sent in each speech request to that endpoint.
+
+    Kokoro-FastAPI accepts "kokoro"; other servers need their own name
+    (e.g. "phonon").
+    """
+    return _get_config("TTS_MODEL", "kokoro")
+
+
+def ollama_api_base_url_default() -> str:
+    """Base URL of the LLM that writes the Script."""
+    return _get_config("OLLAMA_API_URL", "http://localhost:11434")
+
+
+def ollama_model_default() -> str:
+    """The model that writes the Script, when the run names none."""
+    return _get_config("OLLAMA_MODEL", "magistral:24b")
+
+
+def tts_provider_default() -> str:
+    """Which speech provider narrates, when the run names none."""
+    return _get_config("TTS_PROVIDER", "kokoro")
+
+
+def stt_base_url_default() -> str:
+    """Base URL of the speech-to-text service the fidelity check samples."""
+    return _get_config("STT_BASE_URL", "http://localhost:8888")
+
+
 AVAILABLE_TTS_PROVIDERS = ["kokoro", "openai", "aws", "google", "qwen"]
 
 # Silence inserted after the spoken chapter-title announcement (milliseconds),
@@ -126,7 +164,6 @@ QWEN_API_BASE_URL = _get_config("QWEN_API_URL", "http://localhost:8890")
 QWEN_TTS_VOICE = _get_config("QWEN_TTS_VOICE", "Vivian")
 
 OLLAMA_DEFAULT_TRANSLATION_MODEL = _get_config("OLLAMA_TRANSLATION_MODEL", "qwen3:30b")
-OLLAMA_DEFAULT_MODEL = _get_config("OLLAMA_MODEL", "magistral:24b")
 
 AVAILABLE_LANGUAGES = {
     "Spanish": "es",
@@ -198,6 +235,36 @@ DEFAULT_ENGINE = "kokoro"
 # holds every Part, tagged track n/N, and metadata.json carries one chapter
 # list across all of them.
 MAX_PART_HOURS = 14.0
+
+# How much of a chapter's text may be mojibake (non-ASCII, control or
+# replacement characters) and how much may be non-alphanumeric before the
+# text-quality check calls the extraction garbage. They are thresholds of one
+# run, so a book of tables can be read with a different one; the variables of
+# the same name supply the default where a run's settings are built.
+MOJIBAKE_THRESHOLD = 0.10
+NONWORD_RATIO_THRESHOLD = 0.30
+
+
+def _float_config(key: str, default: float) -> float:
+    """A float setting, falling back to *default* when it is not a number."""
+    raw = _get_config(key, "").strip()
+    if not raw:
+        return default
+    try:
+        return float(raw)
+    except ValueError:
+        logger.warning("Invalid %s=%r; using default %s", key, raw, default)
+        return default
+
+
+def mojibake_threshold_default() -> float:
+    """Mojibake fraction a chapter may carry, when the run names none."""
+    return _float_config("MOJIBAKE_THRESHOLD", MOJIBAKE_THRESHOLD)
+
+
+def nonword_ratio_threshold_default() -> float:
+    """Non-word fraction a chapter may carry, when the run names none."""
+    return _float_config("NONWORD_RATIO_THRESHOLD", NONWORD_RATIO_THRESHOLD)
 
 
 def verbose_default() -> bool:

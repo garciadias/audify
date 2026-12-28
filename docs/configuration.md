@@ -116,9 +116,34 @@ English, Spanish, French, German, Italian, Portuguese, Polish, Turkish, Russian,
 
 Translation supports any language pair available in your configured LLM.
 
+## Per-Run Settings
+
+The speech endpoint and model, the provider, the Script LLM, the
+speech-to-text service and the two text-quality thresholds are properties of
+one run, not of the machine: two runs on the same machine can reasonably
+differ in all of them. An entry point (the CLI or the REST API) reads them from
+the environment or the keys file when the run starts, and the run then carries
+them from end to end.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `TTS_API_URL` (older name `KOKORO_API_URL`) | `http://localhost:8887/v1` | Speech API of the `kokoro` provider |
+| `TTS_MODEL` | `kokoro` | Model name sent with each speech request |
+| `TTS_PROVIDER` | `kokoro` | Which provider narrates |
+| `OLLAMA_API_URL` | `http://localhost:11434` | LLM that writes the Script |
+| `OLLAMA_MODEL` | `magistral:24b` | Model that writes the Script |
+| `STT_BASE_URL` | `http://localhost:8888` | Speech-to-text service the fidelity check samples |
+| `MOJIBAKE_THRESHOLD` | `0.1` | Fraction of a chapter's characters that may be mojibake before the extraction counts as garbage |
+| `NONWORD_RATIO_THRESHOLD` | `0.3` | Fraction that may be non-alphanumeric, likewise |
+
+A threshold that is not a number is refused with a warning and the default is
+used. Exporting any of these affects the next run, not a run already under way,
+and an application that embeds audify gives each run its own values instead.
+
 ## Pipeline Environment Variables
 
-These variables control pipeline behaviour during audiobook creation:
+The preflight switches are operator switches rather than properties of a book,
+so they apply to everything the process does:
 
 | Variable | Default | Description |
 |----------|---------|-------------|
