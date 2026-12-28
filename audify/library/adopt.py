@@ -73,6 +73,20 @@ class OldOutput:
     work_dir: Optional[Path]  # None for a loose M4B at the top of the output
 
 
+@dataclass(frozen=True)
+class AdoptOptions:
+    """What the caller of Adopt decided, beyond which folders to read.
+
+    Attributes:
+        narrators: Narrator labels written into every adopted item.
+        replace_item: Re-publish over a Library item that was made from
+            other chapters, exactly as ``convert --replace-item`` does.
+    """
+
+    narrators: Sequence[str] = ()
+    replace_item: bool = False
+
+
 @dataclass
 class AdoptPlan:
     """One old output's adoption: what Publish will do, plus what is removed.
@@ -307,12 +321,13 @@ def plan_adoption(
     library_root: Path,
     output: OldOutput,
     ebook_index: dict[str, list[Path]],
-    narrators: Optional[list[str]] = None,
+    options: Optional[AdoptOptions] = None,
     scratch_dir: Optional[Path] = None,
 ) -> AdoptPlan:
+    options = options or AdoptOptions()
     scratch_dir = scratch_dir or Path(tempfile.mkdtemp(prefix="audify-adopt-"))
     ebook, note = match_output_ebook(output.name, ebook_index)
-    narrators = list(narrators or [])
+    narrators = list(options.narrators)
     old_cover = None
     if output.work_dir is not None and (output.work_dir / "cover.jpg").exists():
         old_cover = output.work_dir / "cover.jpg"
@@ -364,6 +379,7 @@ def plan_adoption(
             source_ebook=ebook,
             cover=cover,
             selection=folder_selection(output.name),
+            replace_item=options.replace_item,
             manifest_extra={
                 "provenance": dict(metadata.provenance),
                 "adopted_from": [str(p) for p in output.audio],
@@ -373,14 +389,6 @@ def plan_adoption(
     identity = publish.identity
     if identity is None:  # unreachable: every branch above sets a Book key
         raise ValueError(f"no Book key for {output.name}")
-    if publish.existing is not None and _SELECTION_RE.search(output.name):
-        # A --chapters run is part of the book: published over the item, it
-        # would replace the whole audiobook, and adopting removes the old
-        # M4B, so the full book would be gone from both places.
-        raise ValueError(
-            "a --chapters run of a book that already has a Library item "
-            f"({publish.target}); not replacing it"
-        )
     if publish.action is PublishAction.REFUSE:
         raise ValueError(f"{publish.refusal}; not replacing it")
 
@@ -442,7 +450,7 @@ def adopt(
     library_root: Path,
     ebook_dirs: Sequence[Path],
     apply: bool = False,
-    narrators: Optional[list[str]] = None,
+    options: Optional[AdoptOptions] = None,
     echo: Callable[[str], Any] = print,
 ) -> list[AdoptPlan]:
     """Plan (and with *apply*, carry out) the adoption of *output_dir*."""
@@ -451,7 +459,16 @@ def adopt(
     plans: list[AdoptPlan] = []
     scratch = Path(tempfile.mkdtemp(prefix="audify-adopt-"))
     try:
-        _adopt_all(library_root, outputs, index, narrators, apply, echo, plans, scratch)
+        _adopt_all(
+            library_root,
+            outputs,
+            index,
+            options or AdoptOptions(),
+            apply,
+            echo,
+            plans,
+            scratch,
+        )
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     unmatched = [p for p in plans if p.ebook is None]
@@ -466,7 +483,7 @@ def _adopt_all(
     library_root: Path,
     outputs: list[OldOutput],
     index: dict[str, list[Path]],
-    narrators: Optional[list[str]],
+    options: AdoptOptions,
     apply: bool,
     echo: Callable[[str], Any],
     plans: list[AdoptPlan],
@@ -477,7 +494,7 @@ def _adopt_all(
     planned: dict[ItemIdentity, str] = {}
     for output in outputs:
         try:
-            plan = plan_adoption(library_root, output, index, narrators, scratch)
+            plan = plan_adoption(library_root, output, index, options, scratch)
         except Exception as e:
             echo(f"SKIP {output.name}: {e}")
             continue

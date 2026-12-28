@@ -958,6 +958,16 @@ def compare(source_file: str, audiobook_file: str, json: bool, verbose: bool):
     help='Narrator label for adopted books, e.g. "Kokoro (af_bella)".',
 )
 @click.option(
+    "--replace-item",
+    is_flag=True,
+    default=False,
+    help=(
+        "Re-publish over a Library item made from other chapters. Careless "
+        "use overwrites an item: the adopted output replaces the audio of "
+        "the item it matches, and its old M4B is then removed."
+    ),
+)
+@click.option(
     "--apply",
     "apply_changes",
     is_flag=True,
@@ -970,6 +980,7 @@ def publish(
     library_root: Path,
     ebook_dirs: tuple[Path, ...],
     narrator: Optional[str],
+    replace_item: bool,
     apply_changes: bool,
 ):
     """Publish existing outputs into the Library root without new TTS.
@@ -979,6 +990,7 @@ def publish(
     Author/Title layout. Dry run unless --apply is given; the old work
     folders keep their scripts and episodes, only the old M4B goes.
     """
+    from audify.library.adopt import AdoptOptions
     from audify.library.adopt import adopt as run_adopt
     from audify.library.publish import check_separate
 
@@ -991,7 +1003,10 @@ def publish(
         library_root,
         list(ebook_dirs),
         apply=apply_changes,
-        narrators=[narrator] if narrator else None,
+        options=AdoptOptions(
+            narrators=[narrator] if narrator else (),
+            replace_item=replace_item,
+        ),
         echo=click.echo,
     )
 

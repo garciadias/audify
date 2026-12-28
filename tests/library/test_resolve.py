@@ -15,7 +15,7 @@ from unittest.mock import patch
 import pytest
 from ebooklib import epub
 
-from audify.library.adopt import OldOutput, plan_adoption
+from audify.library.adopt import AdoptOptions, OldOutput, plan_adoption
 from audify.library.catalogue import CatalogueRecord
 from audify.library.metadata import BookMetadata, narrator_label
 from audify.library.override import OVERRIDE_FILE
@@ -401,7 +401,7 @@ def test_adoption_keeps_a_free_text_narrator(tmp_path):
         tmp_path / "library",
         output,
         {"a_ordem_do_capital": [source]},
-        narrators=["an older Audify"],
+        AdoptOptions(narrators=["an older Audify"]),
         scratch_dir=tmp_path / "scratch",
     )
 

@@ -8,7 +8,13 @@ import pytest
 from click.testing import CliRunner
 
 from audify.cli import cli
-from audify.library.adopt import adopt, find_old_outputs, index_ebooks, match_ebook
+from audify.library.adopt import (
+    AdoptOptions,
+    adopt,
+    find_old_outputs,
+    index_ebooks,
+    match_ebook,
+)
 from audify.library.publish import MANIFEST
 from audify.utils.text import get_file_name_title
 from tests.fixtures.audio import make_m4b
@@ -190,7 +196,7 @@ def test_apply_publishes_items_and_keeps_work_files(old_library):
         lib,
         [books],
         apply=True,
-        narrators=["Kokoro (af_bella)"],
+        options=AdoptOptions(narrators=["Kokoro (af_bella)"]),
         echo=lambda s: None,
     )
 
@@ -440,3 +446,93 @@ def test_a_full_run_is_not_adopted_over_a_selection_item(tmp_path):
     assert any(line.startswith("SKIP novel:") for line in lines)
     assert item_m4b.read_bytes() == before
     assert (out / "novel" / "novel.m4b").exists()
+
+
+@needs_ffmpeg
+def test_replace_item_adopts_a_selection_over_the_full_book(tmp_path):
+    """The same rule as convert --replace-item, and the same cost: the
+    adopted selection overwrites the item the full book holds."""
+    books = tmp_path / "books"
+    _epub(books / "Novel.epub", "Novel", "Ann Author")
+    out = tmp_path / "out"
+    lib = tmp_path / "lib"
+    make_m4b(out / "novel" / "novel.m4b", [("One", 1), ("Two", 1), ("Three", 1)])
+    adopt(out, lib, [books], apply=True, echo=lambda s: None)
+    item = lib / "Ann Author" / "Novel"
+    full = (item / "Novel.m4b").read_bytes()
+
+    make_m4b(out / "novel_chapters_2" / "novel.m4b", [("Two", 1)])
+    plans = adopt(
+        out,
+        lib,
+        [books],
+        apply=True,
+        options=AdoptOptions(replace_item=True),
+        echo=lambda s: None,
+    )
+    assert len(plans) == 1
+    assert (item / "Novel.m4b").read_bytes() != full
+    assert json.loads((item / MANIFEST).read_text())["selection"] == "2"
+    assert not (out / "novel_chapters_2" / "novel.m4b").exists()
+
+
+@needs_ffmpeg
+def test_re_adopting_the_same_selection_updates_its_item(tmp_path):
+    """One rule decides in both commands: the chapters match, so the item is
+    re-published without --replace-item, as a convert run would be."""
+    books = tmp_path / "books"
+    _epub(books / "Novel.epub", "Novel", "Ann Author")
+    out = tmp_path / "out"
+    lib = tmp_path / "lib"
+    make_m4b(out / "novel_chapters_2" / "novel.m4b", [("Two", 1)])
+    adopt(out, lib, [books], apply=True, echo=lambda s: None)
+    item = lib / "Ann Author" / "Novel"
+    first = (item / "Novel.m4b").read_bytes()
+
+    make_m4b(out / "novel_chapters_2" / "novel.m4b", [("Two", 3)])
+    plans = adopt(out, lib, [books], apply=True, echo=lambda s: None)
+    assert len(plans) == 1
+    assert (item / "Novel.m4b").read_bytes() != first
+    assert json.loads((item / MANIFEST).read_text())["selection"] == "2"
+
+
+@needs_ffmpeg
+def test_cli_passes_replace_item_to_adopt(tmp_path):
+    books = tmp_path / "books"
+    _epub(books / "Novel.epub", "Novel", "Ann Author")
+    out = tmp_path / "out"
+    lib = tmp_path / "lib"
+    make_m4b(out / "novel" / "novel.m4b", [("One", 1), ("Two", 1)])
+    CliRunner().invoke(
+        cli,
+        [
+            "publish",
+            "--adopt",
+            "--apply",
+            "-o",
+            str(out),
+            "--library-root",
+            str(lib),
+            "--ebooks",
+            str(books),
+        ],
+    )
+    make_m4b(out / "novel_chapters_2" / "novel.m4b", [("Two", 1)])
+    result = CliRunner().invoke(
+        cli,
+        [
+            "publish",
+            "--adopt",
+            "--apply",
+            "--replace-item",
+            "-o",
+            str(out),
+            "--library-root",
+            str(lib),
+            "--ebooks",
+            str(books),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    item = lib / "Ann Author" / "Novel"
+    assert json.loads((item / MANIFEST).read_text())["selection"] == "2"

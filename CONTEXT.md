@@ -254,7 +254,8 @@ without conditional edges.
   fixed at first Publish, the **selection** (the chapters the item was made
   from, `"2-14"`, or `null` for the whole book), and every file Audify wrote
   together with its hash. Re-publish uses it in three ways. It refuses a run
-  of other chapters than the selection, unless `--replace-item` is given,
+  of other chapters than the selection, unless `--replace-item` is given
+  (`convert` and `publish --adopt` take the flag and share the one rule),
   because a selection run has the book's Item identity and would otherwise
   replace the full audiobook. It finds the existing item, so a later change
   of title or author never moves the folder; only `metadata.json` changes. And

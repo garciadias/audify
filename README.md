@@ -620,7 +620,8 @@ The item records which chapters it was made from (`--chapters`,
 chapters (say `--chapters 3-5` over the whole book) is not published, so it
 never replaces the full audiobook. The run's M4B stays in its work folder and
 the work folder's `audify.log` names both selections. Pass `--replace-item` to
-replace the item anyway. An item published before selections were recorded
+replace the item anyway, on a conversion or on `publish --adopt`. An item
+published before selections were recorded
 cannot be checked,
 so its next publish updates it, with a warning; re-run each such book once with
 its original `--chapters` to record them. Items made by `publish --adopt` are
@@ -692,8 +693,12 @@ Folders named after a title that differs from the ebook's file name, which
 is what a run writes today, are reported without an ebook: rename such a
 folder to the ebook's cleaned file name before applying if you want them
 paired. A `--chapters` run (`<book>_chapters_<selection>/`) is paired with
-its book's ebook too, but it never replaces a book that already has a
-Library item, and when a full
+its book's ebook too, and the same rule as `--replace-item` on a conversion
+decides whether it may replace an existing item: by default a run of other
+chapters than the item holds is reported as `SKIP`, and `--replace-item`
+publishes it anyway. Use that flag deliberately: the adopted output replaces
+the item's audio and its own old M4B is then removed, so a selection adopted
+over a full book leaves the full audiobook nowhere. When a full
 run and a selection of one book sit side by side, only the first is adopted;
 the other is reported as `SKIP` and keeps its M4B. The item records the
 selection read from the folder name. That is a best guess: `--max-chapters`
