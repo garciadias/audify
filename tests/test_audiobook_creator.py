@@ -11,7 +11,11 @@ from unittest.mock import MagicMock, Mock, mock_open, patch
 
 import pytest
 
-from audify.audiobook_creator import AudiobookCreator, LLMClient
+from audify.audiobook_creator import (
+    AudiobookCreator,
+    DirectoryAudiobookCreator,
+    LLMClient,
+)
 from audify.readers.ebook import EpubReader
 from audify.utils.prompts import AUDIOBOOK_PROMPT
 
@@ -511,7 +515,7 @@ class TestAudiobookCreatorInitialization:
     @patch("pathlib.Path.exists", return_value=True)
     @patch("pathlib.Path.mkdir")
     def test_init_with_epub_file(
-        self, mock_mkdir, mock_exists, mock_epub_reader, mock_pdf_reader
+        self, mock_mkdir, mock_exists, mock_epub_reader, mock_pdf_reader, test_epub_file
     ):
         """Test initialization with an EPUB file."""
         # Setup mocks
@@ -523,7 +527,9 @@ class TestAudiobookCreatorInitialization:
 
         with patch("audify.audiobook_creator.BaseSynthesizer.__init__"):
             # Create the AudiobookCreator with EPUB file
-            creator = AudiobookCreator(path="test.epub", llm_model="test-model")
+            creator = AudiobookCreator(
+                path=str(test_epub_file), llm_model="test-model"
+            )
 
             # Verify initialization
             assert creator.resolved_language == "en"
@@ -556,7 +562,7 @@ class TestAudiobookCreatorInitialization:
     @patch("pathlib.Path.exists", return_value=True)
     @patch("pathlib.Path.mkdir")
     def test_init_with_pdf_file(
-        self, mock_mkdir, mock_exists, mock_epub_reader, mock_pdf_reader
+        self, mock_mkdir, mock_exists, mock_epub_reader, mock_pdf_reader, test_pdf_file
     ):
         """Test initialization with a PDF file."""
         # Setup mocks
@@ -565,7 +571,7 @@ class TestAudiobookCreatorInitialization:
 
         with patch("audify.audiobook_creator.BaseSynthesizer.__init__"):
             # Create the AudiobookCreator with PDF file
-            creator = AudiobookCreator(path="test.pdf", llm_model="test-model")
+            creator = AudiobookCreator(path=str(test_pdf_file), llm_model="test-model")
 
             # Verify initialization
             assert creator.resolved_language == "en"  # Default for PDF
@@ -575,7 +581,7 @@ class TestAudiobookCreatorInitialization:
     @patch("pathlib.Path.exists", return_value=True)
     @patch("pathlib.Path.mkdir")
     def test_init_with_optional_parameters(
-        self, mock_mkdir, mock_exists, mock_epub_reader
+        self, mock_mkdir, mock_exists, mock_epub_reader, test_epub_file
     ):
         """Test initialization with all optional parameters."""
         # Setup mocks
@@ -588,7 +594,7 @@ class TestAudiobookCreatorInitialization:
         with patch("audify.audiobook_creator.BaseSynthesizer.__init__"):
             # Create the AudiobookCreator with all parameters
             creator = AudiobookCreator(
-                path="test.epub",
+                path=str(test_epub_file),
                 language="es",
                 voice="custom-voice",
                 translate="fr",
@@ -630,6 +636,60 @@ class TestAudiobookCreatorInitialization:
 
 class TestAudiobookCreatorSetupPaths:
     """Test the _setup_paths method."""
+
+    def test_non_latin_inputs_get_separate_work_and_m4b_paths(
+        self, tmp_path, test_epub_file
+    ):
+        output = tmp_path / "out"
+        book = tmp_path / "三体.epub"
+        shutil.copyfile(test_epub_file, book)
+        directory = tmp_path / "東京物語"
+        directory.mkdir()
+
+        with patch("audify.text_to_speech.BaseSynthesizer.__init__", return_value=None):
+            single = AudiobookCreator(path=book, output_dir=output)
+            batch = DirectoryAudiobookCreator(
+                directory_path=directory, output_dir=output
+            )
+
+        for creator, name in ((single, "三体"), (batch, "東京物語")):
+            work = output.resolve() / name
+            assert creator.audiobook_path == work
+            assert (work / "scripts").is_dir()
+            (work / "episodes" / "episode_001.mp3").touch()
+            with (
+                patch.object(creator, "_calculate_total_duration", return_value=1),
+                patch.object(creator, "_initialize_metadata_file"),
+                patch.object(creator, "_create_single_m4b"),
+            ):
+                creator.create_m4b()
+            assert creator.final_m4b_path == work / f"{name}.m4b"
+
+    @pytest.mark.parametrize(
+        "titles",
+        [
+            # Devanagari vowel signs and Thai vowel marks are combining marks:
+            # the titles in each group differ only in them.
+            ("दान", "दिन", "दीन"),
+            ("กิน", "กัน"),
+        ],
+    )
+    def test_titles_that_differ_only_in_marks_get_separate_work_folders(
+        self, tmp_path, test_epub_file, titles
+    ):
+        output = tmp_path / "out"
+        with patch("audify.text_to_speech.BaseSynthesizer.__init__", return_value=None):
+            for title in titles:
+                book = tmp_path / f"{title}.epub"
+                shutil.copyfile(test_epub_file, book)
+                directory = tmp_path / "dirs" / title
+                directory.mkdir(parents=True)
+                single = AudiobookCreator(path=book, output_dir=output / "single")
+                batch = DirectoryAudiobookCreator(
+                    directory_path=directory, output_dir=output / "batch"
+                )
+                assert single.audiobook_path.name == title
+                assert batch.audiobook_path.name == title
 
     @patch("pathlib.Path.mkdir")
     @patch("pathlib.Path.exists", return_value=False)
@@ -1806,7 +1866,7 @@ class TestAudiobookEpubCreator:
     @patch("pathlib.Path.exists", return_value=True)
     @patch("pathlib.Path.mkdir")
     def test_epub_creator_initialization_success(
-        self, mock_mkdir, mock_exists, mock_base_init, mock_epub_reader
+        self, mock_mkdir, mock_exists, mock_base_init, mock_epub_reader, test_epub_file
     ):
         """Test successful AudiobookEpubCreator initialization."""
         # Setup mocks
@@ -1819,7 +1879,9 @@ class TestAudiobookEpubCreator:
 
         from audify.audiobook_creator import AudiobookEpubCreator
 
-        creator = AudiobookEpubCreator(path="test.epub", llm_model="test-model")
+        creator = AudiobookEpubCreator(
+            path=str(test_epub_file), llm_model="test-model"
+        )
 
         # Verify it's properly initialized
         assert hasattr(creator.reader, "get_chapters")
@@ -1829,7 +1891,7 @@ class TestAudiobookEpubCreator:
     @patch("pathlib.Path.exists", return_value=True)
     @patch("pathlib.Path.mkdir")
     def test_epub_creator_initialization_failure(
-        self, mock_mkdir, mock_exists, mock_base_init, mock_pdf_reader
+        self, mock_mkdir, mock_exists, mock_base_init, mock_pdf_reader, test_pdf_file
     ):
         """Test AudiobookEpubCreator initialization failure with PDF reader."""
         # Setup PDF reader instead of EPUB
@@ -1839,7 +1901,7 @@ class TestAudiobookEpubCreator:
         from audify.audiobook_creator import AudiobookEpubCreator
 
         with pytest.raises(ValueError, match="requires an EPUB reader"):
-            AudiobookEpubCreator(path="test.pdf", llm_model="test-model")
+            AudiobookEpubCreator(path=str(test_pdf_file), llm_model="test-model")
 
 
 class TestAudiobookPdfCreator:
@@ -1850,7 +1912,7 @@ class TestAudiobookPdfCreator:
     @patch("pathlib.Path.exists", return_value=True)
     @patch("pathlib.Path.mkdir")
     def test_pdf_creator_initialization(
-        self, mock_mkdir, mock_exists, mock_base_init, mock_pdf_reader
+        self, mock_mkdir, mock_exists, mock_base_init, mock_pdf_reader, test_pdf_file
     ):
         """Test AudiobookPdfCreator initialization."""
         # Setup mocks
@@ -1859,7 +1921,7 @@ class TestAudiobookPdfCreator:
 
         from audify.audiobook_creator import AudiobookPdfCreator
 
-        creator = AudiobookPdfCreator(path="test.pdf", llm_model="test-model")
+        creator = AudiobookPdfCreator(path=str(test_pdf_file), llm_model="test-model")
 
         # Should initialize without error
         assert creator is not None

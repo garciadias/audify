@@ -18,6 +18,8 @@ import importlib.metadata
 import os
 import shutil
 import tempfile
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
 
@@ -35,14 +37,28 @@ from audify.utils.constants import (
     OLLAMA_API_BASE_URL,
     OLLAMA_DEFAULT_MODEL,
 )
-from audify.utils.logging_utils import setup_logging
+from audify.utils.logging_utils import configure_logging, get_logger
 
-logger = setup_logging(module_name=__name__)
+logger = get_logger(__name__)
 
 try:
     _version = importlib.metadata.version("audify-cli")
 except importlib.metadata.PackageNotFoundError:
     _version = "0.1.0"
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    """Configure logging for the server process before it serves requests.
+
+    The server is an entry point of its own: importing the package no longer
+    installs handlers, so without this the API would log nothing below a
+    warning.
+    """
+    configure_logging()
+    logger.info("Audify API starting (version %s)", _version)
+    yield
+
 
 app = FastAPI(
     title="Audify API",
@@ -51,6 +67,7 @@ app = FastAPI(
         "and LLM-powered script generation."
     ),
     version=_version,
+    lifespan=lifespan,
 )
 
 # Request count, latency and in-flight metrics for Prometheus. Counters live in

@@ -36,7 +36,7 @@ from audify.utils.constants import (
     TTS_API_BASE_URL,
     TTS_MODEL,
 )
-from audify.utils.logging_utils import setup_logging
+from audify.utils.logging_utils import get_logger
 from audify.utils.m4b_builder import (
     append_chapter_metadata,
     assemble_m4b,
@@ -49,7 +49,7 @@ from audify.utils.text import (
 )
 
 # Configure logging
-logger = setup_logging(module_name=__name__)
+logger = get_logger(__name__)
 
 # Maximum fraction of sentences that may fail before the pipeline aborts.
 _MAX_BATCH_FAILURE_RATE = 0.05
