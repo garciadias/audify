@@ -668,6 +668,77 @@ class TestGoogleTTSConfig:
 
             assert result is False
 
+    @pytest.mark.parametrize(
+        ("exception_name", "status_code"),
+        [
+            ("InvalidArgument", 400),
+            ("Unauthenticated", 401),
+            ("PermissionDenied", 403),
+            ("NotFound", 404),
+        ],
+    )
+    @patch("time.sleep")
+    @patch("audify.utils.api_config.GoogleTTSConfig._get_client")
+    def test_synthesize_does_not_retry_a_permanent_error(
+        self, mock_get_client, mock_sleep, tmp_path, exception_name, status_code
+    ):
+        """A bad credential or a misspelled voice fails on the first call.
+
+        These all subclass GoogleAPICallError, which the adapter retries, and
+        they carry their status in ``code``; reading it keeps a permanent
+        error from costing the whole retry budget once per batch.
+        """
+        from google.api_core import exceptions as google_api_exceptions
+
+        exception_class = getattr(google_api_exceptions, exception_name)
+        assert exception_class.code == status_code
+
+        mock_client = Mock()
+        mock_client.synthesize_speech.side_effect = exception_class("rejected")
+        mock_get_client.return_value = mock_client
+
+        with patch.dict(
+            "sys.modules",
+            {"google.cloud": Mock(), "google.cloud.texttospeech": Mock()},
+        ):
+            config = GoogleTTSConfig()
+
+            result = config.synthesize("Hello world", tmp_path / "output.wav")
+
+            assert result is False
+            assert mock_client.synthesize_speech.call_count == 1
+            mock_sleep.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "exception_name",
+        ["ServiceUnavailable", "ResourceExhausted", "DeadlineExceeded"],
+    )
+    @patch("time.sleep")
+    @patch("audify.utils.api_config.GoogleTTSConfig._get_client")
+    def test_synthesize_still_retries_a_transient_error(
+        self, mock_get_client, mock_sleep, tmp_path, exception_name
+    ):
+        """The control for the case above: a blip keeps its retry budget."""
+        from google.api_core import exceptions as google_api_exceptions
+
+        from audify.utils.api_config import _DEFAULT_MAX_RETRIES
+
+        exception_class = getattr(google_api_exceptions, exception_name)
+        mock_client = Mock()
+        mock_client.synthesize_speech.side_effect = exception_class("try later")
+        mock_get_client.return_value = mock_client
+
+        with patch.dict(
+            "sys.modules",
+            {"google.cloud": Mock(), "google.cloud.texttospeech": Mock()},
+        ):
+            config = GoogleTTSConfig()
+
+            result = config.synthesize("Hello world", tmp_path / "output.wav")
+
+            assert result is False
+            assert mock_client.synthesize_speech.call_count == _DEFAULT_MAX_RETRIES
+
 
 class TestGetTTSConfig:
     """Test cases for get_tts_config factory function."""

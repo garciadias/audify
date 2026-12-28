@@ -210,7 +210,11 @@ def _extract_status_code(exc: BaseException) -> Optional[int]:
         if isinstance(status, int):
             return status
 
-    for attr in ("status_code", "status"):
+    # ``code`` is where google.api_core puts it: InvalidArgument (400),
+    # Unauthenticated (401), PermissionDenied (403) and NotFound (404) all
+    # subclass GoogleAPICallError, which the Google adapter retries, so
+    # without reading it a permanent error costs the full retry budget.
+    for attr in ("status_code", "status", "code"):
         value = getattr(exc, attr, None)
         if isinstance(value, int):
             return value
