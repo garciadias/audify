@@ -1,6 +1,7 @@
 import re
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from textwrap import wrap
 
 from audify.utils.file_utils import PathManager
 
@@ -38,8 +39,8 @@ def clean_text(text: str) -> str:
     cleaned = re.sub(r"\s+", " ", text).strip()
     # Replace @ with 'a' to avoid TTS errors
     cleaned = cleaned.replace("@", "a")
-    # Remove spaces before punctuation
-    cleaned = re.sub(r" ([.,!?;:¿¡-])", r"\1", cleaned)
+    # Keep spaces before opening punctuation such as ¿ and ¡.
+    cleaned = re.sub(r" ([.,!?;:-])", r"\1", cleaned)
     # Remove orphaned angle-bracket remnants from HTML parsing
     cleaned = cleaned.replace("<<", "\"").replace(">>", "\"")
     cleaned = re.sub(r"<[^>]*>", "", cleaned)
@@ -53,17 +54,19 @@ def clean_text(text: str) -> str:
 
 
 def combine_small_sentences(sentences: list[str], min_length: int = 10) -> list[str]:
+    """Attach short pieces to a neighbour, including at the start of a chapter."""
     result: list[str] = []
     for sentence in sentences:
-        if len(sentence) < min_length:
-            if result:
-                result[-1] += " " + sentence
+        if result and (len(sentence) < min_length or len(result[-1]) < min_length):
+            result[-1] += " " + sentence
         else:
             result.append(sentence)
     return result
 
 
 def break_too_long_sentences(sentences: list[str], max_length: int = 239) -> list[str]:
+    if max_length < 1:
+        raise ValueError("max_length must be positive")
     result: list[str] = []
     for sentence in sentences:
         # If sentence contains CJK characters and has few spaces,
@@ -95,32 +98,23 @@ def break_too_long_sentences(sentences: list[str], max_length: int = 239) -> lis
                     result.append(sentence[start:end].strip())
                     start = end
         else:
-            # Original word-based splitting for non-CJK or spaced text
-            sentence_words = sentence.split()
-            new_sentence = ""
-            for word in sentence_words:
-                if len(new_sentence) + len(word) > max_length:
-                    result.append(new_sentence.strip(" "))
-                    new_sentence = ""
-                new_sentence += word + " "
-            if new_sentence:
-                result.append(new_sentence.strip(" "))
+            # Prefer word boundaries, but also cap a single oversized word.
+            result.extend(
+                wrap(" ".join(sentence.split()), max_length, break_on_hyphens=False)
+            )
     return result
 
 
 def break_text_into_sentences(
     text: str, max_length: int = 5000, min_length: int = 20
 ) -> list[str]:
-    # Split text into sentences using punctuation marks (Western and Chinese)
-    # Includes: .!?;:¿¡。！？；：
-    # Split on punctuation followed by optional whitespace
-    sentences = re.split(r"(?<=[.!?;:¿¡。！？；：])\s*", text)
-    # Filter out empty strings
+    # Western marks inside a word (3.2, U.S.) aren't sentence boundaries.
+    # CJK punctuation can end a sentence without intervening whitespace.
+    sentences = re.split(r"(?<=[.!?;:])\s+|(?<=[。！？；：])\s*", text)
     sentences = [s for s in sentences if s.strip()]
-    # Split long sentences into smaller ones to avoid TTS errors
-    result = break_too_long_sentences(sentences, max_length - min_length)
-    # Combine sentences that are too short with the previous one
-    result = combine_small_sentences(result, min_length)
+    # Apply the hard cap last: several short pieces can exceed it together.
+    result = combine_small_sentences(sentences, min_length)
+    result = break_too_long_sentences(result, max_length)
     # Parallelize the cleaning of the sentences
     with ThreadPoolExecutor() as executor:
         result = list(executor.map(clean_text, result))

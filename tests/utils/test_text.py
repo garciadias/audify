@@ -58,6 +58,51 @@ def test_break_text_into_sentences():
     assert break_text_into_sentences(text, max_length=50, min_length=10) == expected
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "ZERO:",
+        "Sí. ¿Cuándo? ¡Mañana!",
+        "1. ONE: The opening line of this chapter.",
+        "Ruas em transe: A primeira frase deste capítulo.",
+        "The U.S. economy grew 3.2% in 2024, said Dr. Smith of the U.K. Treasury.",
+        "In D.C. the price rose to $3.3 million, up 61.6 percent.",
+        "The temperature increased by 1.5 °C.",
+    ],
+)
+def test_sentence_splitting_preserves_narration(text):
+    assert " ".join(break_text_into_sentences(text)) == text
+
+
+def test_leading_fragment_joins_next_sentence():
+    text = "ONE: This is the first sentence. This is the next sentence."
+    assert break_text_into_sentences(text) == [
+        "ONE: This is the first sentence.",
+        "This is the next sentence.",
+    ]
+
+
+def test_sentence_boundaries_without_spaces():
+    text = "图2.1。第二句！第三句？"
+    assert break_text_into_sentences(text, min_length=1) == [
+        "图2.1。",
+        "第二句！",
+        "第三句？",
+    ]
+
+
+def test_long_words_and_short_fragments_respect_limit():
+    text = "Start: abcdefghijklmnopqrstuvwxyz. Yes! No. End."
+    pieces = break_text_into_sentences(text, min_length=6, max_length=10)
+    assert all(0 < len(piece) <= 10 for piece in pieces)
+    assert "".join(pieces).replace(" ", "") == text.replace(" ", "")
+
+
+def test_nonpositive_length_is_rejected():
+    with pytest.raises(ValueError, match="max_length"):
+        break_too_long_sentences(["第一句。"], max_length=0)
+
+
 def test_get_file_extension():
     assert get_file_extension("test.wav") == ".wav"
 
