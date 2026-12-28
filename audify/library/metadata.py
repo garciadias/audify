@@ -431,9 +431,11 @@ def title_from_filename(path: Path) -> str:
 
 
 _PDF_PLACEHOLDERS = {"untitled", "untitled document", "anonymous", "unknown", "user"}
-# Stand-ins a reader hands over when a book has no title of its own: a PDF
-# generator's default, and EpubReader's sentinel for an OPF without a title.
-# A stand-in must never reach the library as a book's title.
+# Stand-ins that stand for a title in data already written to disk: a PDF
+# generator's default in an info dictionary, and the sentinel older runs wrote
+# into work folder names and metadata when an OPF declared no title. Readers
+# hand over an empty title now, so nothing produces the sentinel; it is still
+# read, because the folders and the metadata it named are still out there.
 _PLACEHOLDER_TITLES = _PDF_PLACEHOLDERS | {"missing title"}
 
 

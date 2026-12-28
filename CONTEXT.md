@@ -174,7 +174,10 @@ without conditional edges.
   resolution** (`audify/library/resolve.py`) is the one place that consults
   the sources in the precedence order above; a run, a direct reading and an
   adoption all resolve their Book metadata through it, and it is also where a
-  book with no title of its own is titled from its file name.
+  book with no title of its own is titled from its file name. A reader reports
+  the title the book declares or no title at all, never a stand-in, so each
+  caller picks what to put in its place (the file name for the published
+  title, the file's stem for the work folder, no announcement at all).
 - **Metadata carrier:** a place where Book metadata is written for a reader to
   find. A Library item has two: the tags embedded in the M4B (read by any
   player) and the `metadata.json` sidecar (read by Audiobookshelf, and the one

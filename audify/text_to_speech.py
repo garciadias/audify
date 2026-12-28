@@ -572,7 +572,7 @@ class EpubSynthesizer(BaseSynthesizer):
             )
 
         self.title = self.reader.title
-        if translate:
+        if translate and self.title:
             logger.info(f"Translating title from {language} to {translate}")
             self.title = translate_sentence(
                 sentence=self.title,

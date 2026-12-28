@@ -155,8 +155,9 @@ def _fill_gaps(metadata: BookMetadata, source: BookSource) -> None:
     """The title and the language the caller supplies when nothing else does."""
     if not metadata.title:
         title = source.fallback_title.strip()
-        # A reader with nothing to read hands over a stand-in ("missing
-        # title"), which is not a title: the file name is the better guess.
+        # A caller's fallback can be a stand-in from data already on disk (an
+        # old work folder named "missing title", a PDF generator's
+        # "Untitled"), which is not a title: the file name is the better guess.
         if (not title or is_placeholder_title(title)) and source.ebook is not None:
             title = title_from_filename(source.ebook)
         if title:

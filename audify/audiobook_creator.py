@@ -478,7 +478,6 @@ class AudiobookCreator(BaseSynthesizer):
             delivery.replace_item if isinstance(delivery, PublishTo) else False
         )
 
-        self.audiobook_title = f"Audiobook - {self.title}"
         self.file_name = Path(work_folder_name(self.title, file_path))
         # 1-based chapter numbers to narrate (from --chapters); None means all.
         # Set before the paths: a selection gets its own output folder.
