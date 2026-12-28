@@ -200,3 +200,18 @@ def test_a_translated_rendition_is_described_in_its_target_language():
     assert "in English" in system
     assert "in Chinese" not in system
     assert "Language: Chinese" in user  # what the sample is written in
+
+
+def test_the_subtitle_is_asked_for_in_the_output_language():
+    """An inferred subtitle is marked llm, which the title translator skips.
+
+    A Chinese title page would otherwise satisfy the clause with a Chinese
+    subtitle that then reaches metadata.json untranslated.
+    """
+    meta = BookMetadata(title="缠斗", language="zh")
+    generate, calls = _gen()
+    sample = "第一章 中美经贸关系的变局与重构。"
+    infer_text_fields(meta, sample, generate, language="en")
+    system, _ = calls[0]
+    subtitle_clause = system.split('"subtitle"')[1]
+    assert "in English" in subtitle_clause

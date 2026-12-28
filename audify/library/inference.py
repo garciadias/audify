@@ -37,8 +37,8 @@ below, write JSON with exactly these keys:
   with no spoilers and no praise;
 - "genres": up to 3 broad genres in English (e.g. "Fiction", "History");
 - "tags": up to 5 short lowercase topic tags in English;
-- "subtitle": the subtitle only if the title page in the text shows one,
-  else "".
+- "subtitle": the subtitle {language}, only if the title page in the text
+  shows one, else "".
 Use only what the text shows. Reply with the JSON object and nothing else."""
 
 
