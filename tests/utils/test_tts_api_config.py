@@ -423,8 +423,9 @@ class TestAWSTTSConfig:
         assert result is True
         assert output_path.exists()
 
+    @patch("time.sleep")
     @patch("audify.utils.api_config.boto3.client")
-    def test_synthesize_no_audio_stream(self, mock_boto_client, tmp_path):
+    def test_synthesize_no_audio_stream(self, mock_boto_client, mock_sleep, tmp_path):
         """Test synthesize returns False when no audio stream in response."""
         mock_client = Mock()
         mock_client.synthesize_speech.return_value = {}
