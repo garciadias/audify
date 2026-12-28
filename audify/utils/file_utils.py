@@ -73,7 +73,9 @@ def _bounded_work_name(slug: str, stem: str) -> str:
     if not missing and len(encoded) <= MAX_FILESYSTEM_NAME_BYTES:
         return slug
 
-    digest = hashlib.sha1(stem.encode("utf-8"), usedforsecurity=False).hexdigest()[:10]
+    digest = hashlib.sha1(
+        unicodedata.normalize("NFC", stem).encode("utf-8"), usedforsecurity=False
+    ).hexdigest()[:10]
     if missing:
         return f"book_{digest}"
 
@@ -210,7 +212,9 @@ class PathManager:
         in-progress book resumes in the folder it already has. Either slug is
         then bounded: a stem with no usable title becomes ``book_<digest>``,
         and a name over ``MAX_FILESYSTEM_NAME_BYTES`` is clipped and suffixed
-        with a digest of the stem.
+        with a digest of the stem (taken in NFC, so a decomposed copy of the
+        same title gets the same name). A name the Unicode policy returns
+        cleans to itself, which adopt relies on for loose M4Bs.
 
         Args:
             file_name: Original file_name
@@ -219,11 +223,17 @@ class PathManager:
             Non-empty cleaned file_name safe for filesystem use
         """
         lowered = file_name.lower()
-        if any(_is_non_latin(char) for char in lowered):
-            slug = _unicode_slug(lowered)
-        else:
-            slug = _legacy_ascii_name(lowered)
-        return _bounded_work_name(slug, file_name)
+        if not any(_is_non_latin(char) for char in lowered):
+            return _bounded_work_name(_legacy_ascii_name(lowered), file_name)
+
+        name = _bounded_work_name(_unicode_slug(lowered), file_name)
+        if not any(_is_non_latin(char) for char in name):
+            # Clipping a long mixed title can drop every non-Latin letter and
+            # keep a Latin one the ASCII policy removes (ß). Cleaning that name
+            # again, as adopt does for a loose M4B, would then take the ASCII
+            # policy and give a different name, so give it that form now.
+            name = re.sub(r"_+", "_", _legacy_ascii_name(name))
+        return name
 
     @staticmethod
     def safe_remove_file(file_path: Path, missing_ok: bool = True) -> bool:

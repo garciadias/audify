@@ -1,9 +1,10 @@
+import unicodedata
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
-from audify.utils.file_utils import PathManager
+from audify.utils.file_utils import MAX_FILESYSTEM_NAME_BYTES, PathManager
 
 
 class TestPathManager:
@@ -286,6 +287,45 @@ class TestPathManager:
         assert a == "三" * 36 + "_404450bf34"
         assert len(b.encode("utf-8")) <= 120
         assert a != b
+
+    @pytest.mark.parametrize(
+        "title",
+        [
+            "東京物語" * 12,
+            "Café Society " + "x" * 120 + " 三体",
+        ],
+    )
+    def test_composed_and_decomposed_titles_share_a_long_work_name(self, title):
+        """A copy through a filesystem that stores NFD must not change the name."""
+        composed = unicodedata.normalize("NFC", title)
+        decomposed = unicodedata.normalize("NFD", title)
+
+        assert PathManager.clean_file_name(composed) == PathManager.clean_file_name(
+            decomposed
+        )
+
+    @pytest.mark.parametrize(
+        "title",
+        [
+            "三体",
+            "दान",
+            "缠斗  中美经贸重构与全球经济新秩序 (翟东升, 朱煜)",
+            "三" * 41,
+            "Die weiße Rose " + "a" * 110 + " 三体",
+            "Straße ß " + "b" * 110 + " 東京",
+        ],
+    )
+    def test_a_unicode_work_name_cleans_to_itself(self, title):
+        """Adopt cleans the stem of a loose M4B again; it must get the same name.
+
+        A long mixed title can lose every non-Latin letter when it is clipped
+        while keeping a Latin letter the ASCII policy removes (ß); the clipped
+        name has to be in the form the ASCII policy would give it.
+        """
+        name = PathManager.clean_file_name(title)
+
+        assert PathManager.clean_file_name(name) == name
+        assert len(name.encode("utf-8")) <= MAX_FILESYSTEM_NAME_BYTES
 
     def test_clean_file_name_numbers_and_letters(self):
         """Test cleaning file_name with numbers and letters."""

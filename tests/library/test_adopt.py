@@ -17,6 +17,7 @@ from audify.utils.m4b_builder import (
     assemble_m4b,
     write_metadata_header,
 )
+from audify.utils.text import get_file_name_title
 
 needs_ffmpeg = pytest.mark.skipif(
     shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
@@ -170,6 +171,25 @@ def test_ebook_matching(tmp_path):
     assert note == ""  # two copies, one Book key: fine
     assert match_ebook("twin", index)[1].startswith("unmatched (ambiguous")
     assert match_ebook("nothing", index) == (None, "unmatched")
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("parts", [0, 2])
+def test_a_loose_m4b_of_a_long_mixed_title_finds_its_ebook(tmp_path, parts):
+    """The M4B is named with the work name the creator gave the book."""
+    books = tmp_path / "books"
+    out = tmp_path / "out"
+    stem = "Die weiße Rose " + "a" * 110 + " 三体"
+    _epub(books / f"{stem}.epub", "Die weiße Rose", "Author", text="rose")
+    work_name = get_file_name_title(stem)
+    names = [f"{work_name}_part{n}" for n in range(1, parts + 1)] or [work_name]
+    for name in names:
+        _m4b(out / f"{name}.m4b", [("One", 1)])
+
+    plans = adopt(out, tmp_path / "lib", [books], apply=False, echo=lambda _: None)
+    assert [(p.output.name, p.ebook) for p in plans] == [
+        (work_name, books / f"{stem}.epub")
+    ]
 
 
 @needs_ffmpeg
