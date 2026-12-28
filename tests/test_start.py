@@ -585,6 +585,19 @@ class TestGetAvailableModelsAndVoices:
         assert models == []
         assert voices == []
 
+    @patch("requests.get")
+    def test_get_available_models_and_voices_surfaces_a_bug(self, mock_get):
+        """A RuntimeError from inside the fetch is not "no models, no voices".
+
+        Only an exhausted request answers with empty lists; a programming
+        error has to reach the caller instead of reading as an empty server.
+        """
+        mock_get.side_effect = RuntimeError("bug in the fetch")
+
+        with pytest.raises(RuntimeError, match="bug in the fetch"):
+            convert.get_available_models_and_voices()
+        assert mock_get.call_count == 1
+
     @patch("time.sleep")
     @patch("requests.get")
     def test_get_available_models_and_voices_timeout(self, mock_get, mock_sleep):

@@ -1115,6 +1115,7 @@ class VoiceSamplesSynthesizer:
         """Get available models and voices from Kokoro API."""
         from audify.utils.api_config import (
             KokoroTTSConfig,
+            ProviderRequestError,
             _retry_request,
             parse_voice_list,
         )
@@ -1146,7 +1147,7 @@ class VoiceSamplesSynthesizer:
                 _fetch,
                 api_name=f"Kokoro API ({TTS_API_BASE_URL})",
             )
-        except RuntimeError:
+        except ProviderRequestError:
             return [], []
 
     def _create_sample_for_combination(
