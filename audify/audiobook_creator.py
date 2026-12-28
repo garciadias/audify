@@ -953,11 +953,16 @@ class AudiobookCreator(BaseSynthesizer):
             )
             # Announce the chapter title (with a short pause) so the listener
             # knows a new chapter has started. A Translated rendition
-            # announces the title its chapter marker shows.
+            # announces the title its chapter marker shows; when no title
+            # translator was built (the ebook's declared language already
+            # matches --translate) the helper still translates it, so the
+            # announcement never falls behind the narration.
             if title and self.title_translator is not None:
                 title = self.title_translator.translate(title)
             self._prepend_title_announcement(
-                title, episode_wav_path, translate_title=False
+                title,
+                episode_wav_path,
+                translate_title=self.title_translator is None,
             )
             return self._convert_to_mp3(episode_wav_path)
         except Exception as e:

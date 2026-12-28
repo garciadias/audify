@@ -771,8 +771,9 @@ class TestAudiobookCreatorSynthesizeEpisode:
             )
 
             assert result == mp3_path
+            # No title translator was built, so the helper still translates.
             mock_announce.assert_called_once_with(
-                "Chapter One", wav_path, translate_title=False
+                "Chapter One", wav_path, translate_title=True
             )
 
     @patch("audify.audiobook_creator.AudiobookCreator.__init__", return_value=None)
@@ -803,7 +804,7 @@ class TestAudiobookCreatorSynthesizeEpisode:
             creator.synthesize_episode("Script text", 1)
 
             mock_announce.assert_called_once_with(
-                None, wav_path, translate_title=False
+                None, wav_path, translate_title=True
             )
 
     @patch("audify.audiobook_creator.AudiobookCreator.__init__", return_value=None)
@@ -2384,6 +2385,37 @@ class TestTranslatedTitles:
         # What is spoken is what the chapter marker shows.
         creator.chapter_titles = ["第一章 变局与重构"]
         assert f"{creator.published_chapter_titles()[0]}." in tts.texts
+
+    @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
+    def test_a_mislabelled_ebook_still_announces_the_narration_language(
+        self, tmp_path
+    ):
+        """The OPF declares en while -l zh -t en translates: no title translator.
+
+        docs/usage.md invites exactly that input, so the announcement must
+        still follow the narration instead of staying in the source language.
+        """
+        creator = _creator(tmp_path, "en", declared="en")
+        assert creator.title_translator is None
+        tts = _RecordingTTS()
+        creator._tts_config = tts
+        with (
+            patch(
+                "audify.audiobook_creator.translate_text",
+                side_effect=_fake_translate,
+            ),
+            patch(
+                "audify.audiobook_creator.translate_sentence",
+                side_effect=_fake_translate,
+            ),
+            patch(
+                "audify.text_to_speech.translate_sentence", side_effect=_fake_translate
+            ),
+        ):
+            body = "这是一个足够长的测试句子，用来检查章节标题的朗读方式。" * 3
+            creator.synthesize_episode(body, 1, title="第一章 变局与重构")
+        assert "EN 第一章 变局与重构." in tts.texts
+        assert not [t for t in tts.texts if "EN EN" in t]
 
 
 class _RecordingTTS(TTSAPIConfig):
