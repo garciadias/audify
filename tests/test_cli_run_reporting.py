@@ -13,6 +13,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+import click
 import pytest
 from click.testing import CliRunner, Result
 
@@ -585,3 +586,48 @@ def test_verbose_directory_run_mirrors_the_whole_settings_block(
             ),
         ]
     )
+
+
+def test_single_file_run_keeps_a_creator_click_error_on_the_logging_arm(
+    tmp_path: Path,
+) -> None:
+    """A Click exception out of the creator is reported like any failure.
+
+    Only the missing artifacts error of the run reporting bypasses the
+    arm that absorbs creator failures, so a creator raising a Click
+    exception still exits 1 with nothing on stderr instead of reaching
+    Click's own handler, its status 2 and its usage block.
+    """
+    book = _book(tmp_path)
+    creator = Mock()
+    creator.synthesize.side_effect = click.UsageError("bad usage from creator")
+
+    result = _run_file([str(book)], creator)
+
+    assert result.exit_code == 1
+    assert result.stdout == _expected(
+        [RULE, *_settings_block(f"Source file: {book}", [])]
+    )
+    assert result.stderr == ""
+
+
+def test_directory_run_keeps_a_creator_click_error_on_the_logging_arm(
+    tmp_path: Path,
+) -> None:
+    """The directory branch absorbs a creator's Click exception as well."""
+    directory = _book_directory(tmp_path)
+    creator = Mock()
+    creator.synthesize.side_effect = click.BadParameter("bad value from creator")
+
+    result = _run_directory([str(directory)], creator)
+
+    assert result.exit_code == 1
+    assert result.stdout == _expected(
+        [
+            RULE,
+            DIRECTORY_BANNER,
+            RULE,
+            *_settings_block(f"Source directory: {directory}", []),
+        ]
+    )
+    assert result.stderr == ""
