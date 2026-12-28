@@ -138,7 +138,7 @@ when an entry point, the CLI or the REST API, configures logging:
 |----------|---------|-------------|
 | `AUDIFY_VERBOSE` | unset | Set to `1`, `true` or `yes` to also write log records to the console, as `--verbose` does |
 | `AUDIFY_LOG_LEVEL` | `INFO` | Level name (`DEBUG`, `INFO`, `WARNING`, `ERROR`) or number for the `audify` loggers; an unknown value is rejected at startup |
-| `AUDIFY_API_LOG_FILE` | `audify.log` | Path the REST API writes its log file to; the compose service points it at a mounted volume |
+| `AUDIFY_API_LOG_FILE` | `audify.log` | Path the REST API writes its log file to; the compose service sets it to `/app/logs/audify.log`, mounted on the `api_logs` volume |
 
 ### Where the log file is
 

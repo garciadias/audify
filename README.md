@@ -472,6 +472,9 @@ docker compose --profile kokoro --profile ollama --profile stt up -d
 
 # Start all local services including the API
 docker compose --profile kokoro --profile ollama --profile stt --profile api up -d
+
+# Read the API's log (it writes to the api_logs volume)
+docker compose exec api tail -f /app/logs/audify.log
 ```
 
 The STT service is consumed by the agentic QA pipeline's
