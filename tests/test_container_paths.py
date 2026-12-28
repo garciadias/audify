@@ -24,12 +24,14 @@ LOGGER = logging.getLogger("test")
 
 @pytest.fixture
 def roots(tmp_path: Path) -> DataRoots:
-    """Roots of a pretend container, mount and marker included."""
+    """Roots of a pretend container, mount, app root and marker included."""
     data = tmp_path / "container_data"
     data.mkdir()
+    app = tmp_path / "app"
+    app.mkdir()
     marker = tmp_path / "dockerenv"
     marker.touch()
-    return DataRoots(data=data, app=tmp_path / "app", marker=marker)
+    return DataRoots(data=data, app=app, marker=marker)
 
 
 def test_without_the_marker_nothing_is_mapped(tmp_path: Path) -> None:
@@ -99,6 +101,31 @@ def test_relative_input_path_is_looked_up_under_the_mount(
     target.write_bytes(b"epub")
 
     resolved = resolve_paths("relative_only_book.epub", None, roots=roots)
+
+    assert resolved.input_path == str(target)
+
+
+def test_absolute_input_path_falls_back_to_the_app_root(
+    roots: DataRoots,
+) -> None:
+    """An absolute path is also looked up by name under the app root."""
+    target = roots.app / "book.epub"
+    target.write_bytes(b"epub")
+
+    resolved = resolve_paths("/absolute/book.epub", None, roots=roots)
+
+    assert resolved.input_path == str(target)
+
+
+def test_relative_input_path_is_looked_up_under_the_app_root(
+    roots: DataRoots,
+) -> None:
+    """A relative path is tried under the app root before the mount."""
+    (roots.app / "ebooks").mkdir()
+    target = roots.app / "ebooks" / "book.epub"
+    target.write_bytes(b"epub")
+
+    resolved = resolve_paths("ebooks/book.epub", None, roots=roots)
 
     assert resolved.input_path == str(target)
 

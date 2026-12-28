@@ -43,6 +43,7 @@ from audify.library.metadata import (
     title_from_filename,
 )
 from audify.library.override import OVERRIDE_FILE, apply_override, load_override
+from audify.library.rendition import translation_target
 
 logger = logging.getLogger(__name__)
 
@@ -98,11 +99,15 @@ class Enrichment:
         catalogues: Rung 1's catalogues, in order. Empty or ``None`` skips it.
         infer: Rung 2's LLM call. ``None`` skips it.
         fetch: How a catalogue cover is downloaded.
+        translate_to: The run's translation language. When the book is in
+            another language, rung 2 writes its fields in this one, the
+            language the Translated rendition is in.
     """
 
     catalogues: Optional[Sequence[Any]] = None
     infer: Optional[Generate] = None
     fetch: Fetcher = http_fetch
+    translate_to: Optional[str] = None
 
     @classmethod
     def off(cls) -> "Enrichment":
@@ -207,8 +212,16 @@ def _resolve_cover(
     return None
 
 
-def _infer(metadata: BookMetadata, source: BookSource, infer: Generate) -> None:
-    """Rung 2: Text-derivable fields from the book's own text."""
+def _infer(
+    metadata: BookMetadata,
+    source: BookSource,
+    infer: Generate,
+    language: Optional[str] = None,
+) -> None:
+    """Rung 2: Text-derivable fields from the book's own text.
+
+    *language* is the language to write them in, when it is not the book's.
+    """
     if source.text is None:
         return
     try:
@@ -216,7 +229,7 @@ def _infer(metadata: BookMetadata, source: BookSource, infer: Generate) -> None:
     except Exception as e:
         logger.info(f"Skipping LLM metadata inference: no book text ({e}).")
         return
-    infer_text_fields(metadata, text, infer)
+    infer_text_fields(metadata, text, infer, language=language)
 
 
 def resolve_book_metadata(
@@ -238,5 +251,6 @@ def resolve_book_metadata(
         records = enrich_from_catalogues(metadata, list(enrichment.catalogues))
     cover = _resolve_cover(metadata, source, records, enrichment.fetch)
     if enrichment.infer is not None:
-        _infer(metadata, source, enrichment.infer)
+        language = translation_target(enrichment.translate_to, metadata.language)
+        _infer(metadata, source, enrichment.infer, language)
     return ResolvedBook(metadata=metadata, cover=cover, records=records)

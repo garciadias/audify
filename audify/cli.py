@@ -126,6 +126,16 @@ def _report_settings(
         logger.info(line)
 
 
+class _NoAudioArtifactsError(click.ClickException):
+    """A run that should have produced audio produced none.
+
+    A ``click.ClickException`` so Click still prints ``Error: ...`` on
+    stderr and leaves with status 1, and a type of its own so the arm
+    that absorbs creator failures can let this one through by name
+    instead of letting out every Click exception the creator may raise.
+    """
+
+
 def _finish_run(
     output_path: Path,
     mode: str,
@@ -135,9 +145,9 @@ def _finish_run(
 ) -> None:
     """Sync, check and announce the artefacts a finished run produced.
 
-    Raises ``click.ClickException`` when a run that should have produced
-    audio produced none; Click prints its message to stderr and leaves
-    with status 1.
+    Raises ``_NoAudioArtifactsError`` when a run that should have
+    produced audio produced none; Click prints its message to stderr and
+    leaves with status 1.
     """
     output_path = container_paths.sync_output(output_path, logger=logger)
 
@@ -149,7 +159,7 @@ def _finish_run(
                 "provider settings."
             )
             logger.error(message)
-            raise click.ClickException(
+            raise _NoAudioArtifactsError(
                 f"{message}\nOutput directory: {output_path}"
             )
 
@@ -224,7 +234,8 @@ def _contains_audio_artifacts(output_path: Path) -> bool:
     "-l",
     type=click.Choice(DEFAULT_LANGUAGE_LIST, case_sensitive=False),
     default="en",
-    help="Language of the synthesized audio.",
+    help="Language the book is written in. The audio is in this language, "
+    "or in the --translate language when translating.",
 )
 @click.option(
     "--voice-model",
@@ -694,7 +705,7 @@ def cli(
                 terminal_width,
                 "Directory audiobook creation complete!",
             )
-        except click.ClickException:
+        except _NoAudioArtifactsError:
             raise
         except (KeyboardInterrupt, Exception) as e:
             _handle_run_failure(
@@ -768,7 +779,7 @@ def cli(
                 terminal_width,
                 "Audiobook creation complete!",
             )
-        except click.ClickException:
+        except _NoAudioArtifactsError:
             raise
         except (KeyboardInterrupt, Exception) as e:
             _handle_run_failure(

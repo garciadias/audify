@@ -5,10 +5,14 @@ Test script for audify.translate module with comprehensive coverage.
 
 from unittest.mock import ANY, Mock, patch
 
+import pytest
+
 from audify.translate import (
     OllamaTranslationConfig,
+    TranslationError,
     _get_translation_config,
     translate_sentence,
+    translate_text,
 )
 from audify.utils.api_config import CommercialAPIConfig
 from audify.utils.constants import LANGUAGE_NAMES
@@ -184,3 +188,38 @@ def test_get_translation_config_commercial():
     config = _get_translation_config(model="api:deepseek/deepseek-chat")
     assert isinstance(config, CommercialAPIConfig)
     assert config.model == "deepseek/deepseek-chat"
+
+
+@patch("audify.translate.OllamaTranslationConfig")
+def test_translate_text_returns_a_reply_equal_to_the_source(mock_config_class):
+    """A numeral or a proper noun translates to itself; that is a result."""
+    mock_config = Mock()
+    mock_config.translate.return_value = "III"
+    mock_config_class.return_value = mock_config
+
+    assert translate_text("III", src_lang="zh", tgt_lang="en") == "III"
+
+
+@patch("audify.translate.OllamaTranslationConfig")
+def test_translate_text_raises_when_the_llm_is_unreachable(mock_config_class):
+    mock_config = Mock()
+    mock_config.translate.side_effect = Exception("Connection failed")
+    mock_config.base_url = "http://localhost:11434"
+    mock_config_class.return_value = mock_config
+
+    with pytest.raises(TranslationError, match="Connection failed"):
+        translate_text("Hello world", src_lang="en", tgt_lang="es")
+
+
+@patch("audify.translate.OllamaTranslationConfig")
+def test_translate_text_raises_on_an_empty_reply(mock_config_class):
+    mock_config = Mock()
+    mock_config.translate.return_value = "   "
+    mock_config_class.return_value = mock_config
+
+    with pytest.raises(TranslationError, match="Empty translation"):
+        translate_text("Hello world", src_lang="en", tgt_lang="es")
+
+
+def test_translate_text_does_not_call_the_llm_for_the_same_language():
+    assert translate_text("Hello world", src_lang="en", tgt_lang="en") == "Hello world"

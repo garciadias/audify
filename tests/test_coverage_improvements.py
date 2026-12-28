@@ -221,6 +221,7 @@ class TestAudiobookCreatorCoverage:
 
         creator = AudiobookCreator.__new__(AudiobookCreator)
         creator.scripts_path = Path("/fake/scripts")
+        creator.episodes_path = Path("/fake/episodes")
         creator.confirm = False
         creator.save_text = False
         creator.translate = None
@@ -249,6 +250,7 @@ class TestAudiobookCreatorCoverage:
 
         creator = AudiobookCreator.__new__(AudiobookCreator)
         creator.scripts_path = Path("/fake/scripts")
+        creator.episodes_path = Path("/fake/episodes")
         creator.confirm = False
         creator.save_text = False
         creator.translate = None

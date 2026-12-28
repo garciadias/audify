@@ -1,3 +1,4 @@
+import logging
 import os
 from pathlib import Path
 
@@ -174,3 +175,32 @@ DEFAULT_ENGINE = "kokoro"
 # holds every Part, tagged track n/N, and metadata.json carries one chapter
 # list across all of them.
 MAX_PART_HOURS = 14.0
+
+
+def verbose_default() -> bool:
+    """Whether a caller that states no verbosity wants records on the console.
+
+    AUDIFY_VERBOSE is read here, with every other setting; audify never
+    writes it, so a run cannot leak it to subprocesses or to the next test.
+    """
+    return _get_config("AUDIFY_VERBOSE", "").strip().lower() in ("1", "true", "yes")
+
+
+def log_level_default() -> int:
+    """The level a caller that states none gets, from AUDIFY_LOG_LEVEL.
+
+    This is how a run asks for DEBUG (or for WARNING) without a code change.
+    A level name or a number is accepted; anything else is refused here,
+    where it is read, rather than silently becoming INFO.
+    """
+    requested = _get_config("AUDIFY_LOG_LEVEL", "").strip().upper()
+    if not requested:
+        return logging.INFO
+    if requested.isdigit():
+        return int(requested)
+    level = logging.getLevelName(requested)
+    if isinstance(level, int):
+        return level
+    raise ValueError(
+        f"AUDIFY_LOG_LEVEL={requested} is not a log level name or number"
+    )

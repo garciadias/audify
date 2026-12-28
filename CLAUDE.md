@@ -12,6 +12,7 @@ All task commands are defined in `pyproject.toml` under `[tool.taskipy.tasks]` a
 
 ```bash
 task test          # format + mypy + pytest with coverage + html report
+task integration-test  # socket-bound and docker-backed tests (deselected from task test)
 task format        # ruff check ./audify ./tests --fix
 task run book.epub # basic TTS conversion (python -m audify.start)
 task audiobook book.epub  # LLM-powered audiobook (python -m audify.create_audiobook)
@@ -55,7 +56,7 @@ mypy ./audify ./tests --ignore-missing-imports
 - Type checker: mypy
 - Python: 3.11–3.13
 - Package manager: uv
-- CI: GitHub Actions runs `uv run task test` on Python 3.11
+- CI: GitHub Actions runs `uv run task test` on Python 3.11, and `uv run task integration-test` in a separate job
 
 ## Modifying code
 

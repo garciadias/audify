@@ -137,12 +137,17 @@ def episode_tracks(
     if episodes_path is None:
         return []
     tracks: list[Track] = []
-    for mp3_file in sorted(Path(episodes_path).glob("episode_*.mp3")):
+    files = sorted(Path(episodes_path).glob("episode_*.mp3"))
+    for position, mp3_file in enumerate(files, start=1):
         try:
             number = int(mp3_file.stem.split("_")[1])
         except (IndexError, ValueError):
-            logger.warning(f"Skipping {mp3_file.name}: no Episode number in it")
-            continue
+            # Its audio still belongs in the book, so title it by position.
+            logger.warning(
+                f"{mp3_file.name} carries no episode number; "
+                f"using its position ({position}) instead."
+            )
+            number = position
         title = (
             chapter_titles[number - 1] if 0 < number <= len(chapter_titles) else None
         ) or f"Episode {number}"

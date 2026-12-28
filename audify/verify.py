@@ -179,16 +179,13 @@ class VerifyReport:
 # EPUB extraction
 # ---------------------------------------------------------------------------
 
-def extract_epub_chapters(
-    epub_path: str | Path, reader: Optional[EpubReader] = None
-) -> list[Chapter]:
-    """Extract chapters from an EPUB file using EpubReader.
+def extract_epub_chapters(reader: EpubReader) -> list[Chapter]:
+    """Extract chapters from an already parsed EPUB.
 
-    Pass an existing ``reader`` to avoid parsing the file a second time.
+    The reader owns the file, so the path is not passed again: naming it
+    twice would let a caller label one book's chapters with another's name.
     Returns a list of chapters in spine order (index starts from 1).
     """
-    if reader is None:
-        reader = EpubReader(Path(epub_path))
     raw_chapters = reader.get_chapters()  # type: list[str]
 
     chapters: list[Chapter] = []
@@ -199,16 +196,13 @@ def extract_epub_chapters(
     return chapters
 
 
-def extract_pdf_chapters(
-    pdf_path: str | Path, reader: Optional[PdfReader] = None
-) -> list[Chapter]:
-    """Extract content from a PDF file using PdfReader.
+def extract_pdf_chapters(reader: PdfReader) -> list[Chapter]:
+    """Extract content from an already parsed PDF.
 
-    Pass an existing ``reader`` to avoid parsing the file a second time.
-    Returns a single-chapter list since PdfReader doesn't have TOC-aware chapter splits.
+    The chapter is titled from the reader's own path, so that is the only
+    path this needs. Returns a single-chapter list since PdfReader doesn't
+    have TOC-aware chapter splits.
     """
-    if reader is None:
-        reader = PdfReader(Path(pdf_path))
     chapters: list[Chapter] = []
     chapters.append(Chapter(number=1, title=reader.path.stem, index=0))
     return chapters
@@ -406,26 +400,14 @@ def _parse_ffmetadata_from_bytes(data: bytes) -> list[Chapter]:
 # PDF word count for duration estimation
 # ---------------------------------------------------------------------------
 
-def _count_pdf_words(pdf_path: str | Path, reader: Optional[PdfReader] = None) -> int:
-    """Estimate word count from a PDF file.
-
-    Pass an existing ``reader`` to avoid parsing the file a second time.
-    """
-    if reader is None:
-        reader = PdfReader(Path(pdf_path))
+def _count_pdf_words(reader: PdfReader) -> int:
+    """Estimate word count from an already parsed PDF."""
     text = reader.cleaned_text
     return len(text.split())
 
 
-def _count_epub_words(
-    epub_path: str | Path, reader: Optional[EpubReader] = None
-) -> int:
-    """Estimate word count from an EPUB file by scanning chapter content.
-
-    Pass an existing ``reader`` to avoid parsing the file a second time.
-    """
-    if reader is None:
-        reader = EpubReader(Path(epub_path))
+def _count_epub_words(reader: EpubReader) -> int:
+    """Estimate word count from an EPUB by scanning its chapter content."""
     chapters = reader.get_chapters()
     total = 0
     for chapter_html in chapters:
@@ -437,19 +419,13 @@ def _count_epub_words(
 def _load_epub_source(epub_path: str | Path) -> tuple[list[Chapter], int]:
     """Parse an EPUB once and return its chapters and its word count."""
     reader = EpubReader(Path(epub_path))
-    return (
-        extract_epub_chapters(epub_path, reader),
-        _count_epub_words(epub_path, reader),
-    )
+    return extract_epub_chapters(reader), _count_epub_words(reader)
 
 
 def _load_pdf_source(pdf_path: str | Path) -> tuple[list[Chapter], int]:
     """Parse a PDF once and return its chapters and its word count."""
     reader = PdfReader(Path(pdf_path))
-    return (
-        extract_pdf_chapters(pdf_path, reader),
-        _count_pdf_words(pdf_path, reader),
-    )
+    return extract_pdf_chapters(reader), _count_pdf_words(reader)
 
 
 # ---------------------------------------------------------------------------

@@ -428,3 +428,30 @@ def test_the_direct_path_reads_the_override_in_its_work_directory(tmp_path):
     assert metadata.provenance["publisher"] == "override"
     # The override wrote pt-BR; the library holds one code per language.
     assert metadata.language == "pt"
+
+
+@pytest.mark.parametrize(
+    ("translate_to", "prompted_in"),
+    [("pt", "in Portuguese"), ("en", "in English"), (None, "in English")],
+)
+def test_rung_2_writes_in_the_language_of_the_rendition(
+    tmp_path, translate_to, prompted_in
+):
+    """A Translated rendition's blurb is in its target language, not the book's.
+
+    Translating an English book into English is no translation, so its
+    fields stay in English, as they do without --translate.
+    """
+    systems: list[str] = []
+
+    def generate(system: str, user: str) -> str:
+        systems.append(system)
+        return "{}"
+
+    resolve_book_metadata(
+        BookSource(ebook=_epub(tmp_path / "b.epub"), text=lambda: "Some text."),
+        Enrichment(infer=generate, translate_to=translate_to),
+    )
+
+    assert len(systems) == 1
+    assert prompted_in in systems[0]
