@@ -645,6 +645,31 @@ class TestGoogleTTSConfig:
             assert result is False
             mock_client.synthesize_speech.assert_not_called()
 
+    def test_synthesize_measures_the_guard_in_bytes(self, tmp_path):
+        """The guard counts bytes, which is the unit Google declares.
+
+        A two byte character fills the limit twice as fast as an ASCII one,
+        so this text is over the limit in bytes and well under it in
+        characters; an ASCII case alone passes either way.
+        """
+        google_cloud = Mock()
+        client = google_cloud.texttospeech.TextToSpeechClient.return_value
+
+        with patch.dict(
+            "sys.modules",
+            {"google.cloud": google_cloud, "google.oauth2": Mock()},
+        ):
+            config = GoogleTTSConfig()
+            assert config.limit_unit == "bytes"
+            long_text = "ç" * (config.max_text_length // 2 + 1)
+            assert len(long_text) < config.max_text_length
+            assert len(long_text.encode("utf-8")) > config.max_text_length
+
+            result = config.synthesize(long_text, tmp_path / "output.wav")
+
+            assert result is False
+            client.synthesize_speech.assert_not_called()
+
     @patch("time.sleep")
     @patch("audify.utils.api_config.GoogleTTSConfig._get_client")
     def test_synthesize_error(self, mock_get_client, mock_sleep, tmp_path):
@@ -678,9 +703,8 @@ class TestGoogleTTSConfig:
         ],
     )
     @patch("time.sleep")
-    @patch("audify.utils.api_config.GoogleTTSConfig._get_client")
     def test_synthesize_does_not_retry_a_permanent_error(
-        self, mock_get_client, mock_sleep, tmp_path, exception_name, status_code
+        self, mock_sleep, tmp_path, exception_name, status_code
     ):
         """A bad credential or a misspelled voice fails on the first call.
 
@@ -693,20 +717,20 @@ class TestGoogleTTSConfig:
         exception_class = getattr(google_api_exceptions, exception_name)
         assert exception_class.code == status_code
 
-        mock_client = Mock()
-        mock_client.synthesize_speech.side_effect = exception_class("rejected")
-        mock_get_client.return_value = mock_client
+        google_cloud = Mock()
+        client = google_cloud.texttospeech.TextToSpeechClient.return_value
+        client.synthesize_speech.side_effect = exception_class("rejected")
 
         with patch.dict(
             "sys.modules",
-            {"google.cloud": Mock(), "google.cloud.texttospeech": Mock()},
+            {"google.cloud": google_cloud, "google.oauth2": Mock()},
         ):
             config = GoogleTTSConfig()
 
             result = config.synthesize("Hello world", tmp_path / "output.wav")
 
             assert result is False
-            assert mock_client.synthesize_speech.call_count == 1
+            assert client.synthesize_speech.call_count == 1
             mock_sleep.assert_not_called()
 
     @pytest.mark.parametrize(
@@ -714,9 +738,8 @@ class TestGoogleTTSConfig:
         ["ServiceUnavailable", "ResourceExhausted", "DeadlineExceeded"],
     )
     @patch("time.sleep")
-    @patch("audify.utils.api_config.GoogleTTSConfig._get_client")
     def test_synthesize_still_retries_a_transient_error(
-        self, mock_get_client, mock_sleep, tmp_path, exception_name
+        self, mock_sleep, tmp_path, exception_name
     ):
         """The control for the case above: a blip keeps its retry budget."""
         from google.api_core import exceptions as google_api_exceptions
@@ -724,20 +747,20 @@ class TestGoogleTTSConfig:
         from audify.utils.api_config import _DEFAULT_MAX_RETRIES
 
         exception_class = getattr(google_api_exceptions, exception_name)
-        mock_client = Mock()
-        mock_client.synthesize_speech.side_effect = exception_class("try later")
-        mock_get_client.return_value = mock_client
+        google_cloud = Mock()
+        client = google_cloud.texttospeech.TextToSpeechClient.return_value
+        client.synthesize_speech.side_effect = exception_class("try later")
 
         with patch.dict(
             "sys.modules",
-            {"google.cloud": Mock(), "google.cloud.texttospeech": Mock()},
+            {"google.cloud": google_cloud, "google.oauth2": Mock()},
         ):
             config = GoogleTTSConfig()
 
             result = config.synthesize("Hello world", tmp_path / "output.wav")
 
             assert result is False
-            assert mock_client.synthesize_speech.call_count == _DEFAULT_MAX_RETRIES
+            assert client.synthesize_speech.call_count == _DEFAULT_MAX_RETRIES
 
 
 class TestGetTTSConfig:
