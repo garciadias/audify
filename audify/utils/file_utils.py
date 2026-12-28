@@ -14,7 +14,10 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-_MAX_WORK_NAME_BYTES = 120
+# One decision about how long a name written to disk may be. The Library
+# publisher caps its own folder and file names against the same value
+# (audify.library.publish.safe_name).
+MAX_FILESYSTEM_NAME_BYTES = 120
 _DOWNLOAD_SITE = re.compile(r"\b(?:z-?lib(?:rary)?|1lib)(?:\.?(?:sk|se|is|org))?\b")
 
 
@@ -61,18 +64,53 @@ def _bounded_work_name(slug: str, stem: str) -> str:
     """Disambiguate missing titles and titles that need clipping."""
     encoded = slug.encode("utf-8")
     # Use the stem while punctuation still separates adjacent site labels.
+    # Already-clean work names also reach this point, because
+    # adopt.find_old_outputs feeds the stem of a loose M4B back through
+    # clean_file_name, so a stem that is nothing but site labels is read as
+    # title-free whether it came from a download or from an earlier run.
     title = _DOWNLOAD_SITE.sub("", stem.lower().replace("_", " "))
     missing = not slug or not any(char.isalnum() for char in title)
-    if not missing and len(encoded) <= _MAX_WORK_NAME_BYTES:
+    if not missing and len(encoded) <= MAX_FILESYSTEM_NAME_BYTES:
         return slug
 
     digest = hashlib.sha1(stem.encode("utf-8"), usedforsecurity=False).hexdigest()[:10]
     if missing:
         return f"book_{digest}"
 
-    limit = _MAX_WORK_NAME_BYTES - len(digest) - 1
+    limit = MAX_FILESYSTEM_NAME_BYTES - len(digest) - 1
     prefix = encoded[:limit].decode("utf-8", "ignore").rstrip("_")
     return f"{prefix}_{digest}"
+
+
+def _legacy_ascii_name(lowered: str) -> str:
+    """The naming policy work folders created before Unicode support used."""
+    # Resume depends on the exact legacy treatment of Latin titles,
+    # including underscores on either side of a removed character.
+    cleaned = lowered.replace(" ", "_")
+
+    # Replace multiple underscores with single underscore
+    cleaned = re.sub(r"_+", "_", cleaned)
+
+    # Remove leading and trailing underscores
+    cleaned = cleaned.strip("_")
+
+    # Replace accented characters with simple equivalents
+    replacements = {
+        "àáâãäå": "a",
+        "èéêë": "e",
+        "ìíîï": "i",
+        "òóôõö": "o",
+        "ùúûü": "u",
+        "ñ": "n",
+        "ç": "c",
+    }
+
+    for accented, simple in replacements.items():
+        for char in accented:
+            cleaned = cleaned.replace(char, simple)
+
+    cleaned = re.sub(r"[^a-z0-9_]", "", cleaned)
+    return cleaned.strip("_")
 
 
 class PathManager:
@@ -165,43 +203,27 @@ class PathManager:
         """
         Build a non-empty work name for creation, resume and ebook matching.
 
+        Selects between two naming policies. A stem that carries a letter the
+        legacy cleaner cannot represent takes the Unicode policy
+        (``_unicode_slug``); everything else keeps the ASCII policy work
+        folders were created with (``_legacy_ascii_name``), so an
+        in-progress book resumes in the folder it already has. Either slug is
+        then bounded: a stem with no usable title becomes ``book_<digest>``,
+        and a name over ``MAX_FILESYSTEM_NAME_BYTES`` is clipped and suffixed
+        with a digest of the stem.
+
         Args:
             file_name: Original file_name
 
         Returns:
-            Cleaned file_name safe for filesystem use
+            Non-empty cleaned file_name safe for filesystem use
         """
         lowered = file_name.lower()
         if any(_is_non_latin(char) for char in lowered):
-            return _bounded_work_name(_unicode_slug(lowered), file_name)
-
-        # Resume depends on the exact legacy treatment of Latin titles,
-        # including underscores on either side of a removed character.
-        cleaned = lowered.replace(" ", "_")
-
-        # Replace multiple underscores with single underscore
-        cleaned = re.sub(r"_+", "_", cleaned)
-
-        # Remove leading and trailing underscores
-        cleaned = cleaned.strip("_")
-
-        # Replace accented characters with simple equivalents
-        replacements = {
-            "àáâãäå": "a",
-            "èéêë": "e",
-            "ìíîï": "i",
-            "òóôõö": "o",
-            "ùúûü": "u",
-            "ñ": "n",
-            "ç": "c",
-        }
-
-        for accented, simple in replacements.items():
-            for char in accented:
-                cleaned = cleaned.replace(char, simple)
-
-        cleaned = re.sub(r"[^a-z0-9_]", "", cleaned)
-        return _bounded_work_name(cleaned.strip("_"), file_name)
+            slug = _unicode_slug(lowered)
+        else:
+            slug = _legacy_ascii_name(lowered)
+        return _bounded_work_name(slug, file_name)
 
     @staticmethod
     def safe_remove_file(file_path: Path, missing_ok: bool = True) -> bool:
