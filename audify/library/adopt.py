@@ -112,7 +112,13 @@ def find_old_outputs(output_dir: Path) -> list[OldOutput]:
             and entry.suffix == ".m4b"
             and not entry.name.endswith(".tmp.m4b")
         ):
-            base, part = _base_and_part(get_file_name_title(entry.stem))
+            # Audify appends _partN after limiting the work name. Including it
+            # in that limit again would give each part a different digest.
+            base, part = _base_and_part(entry.stem)
+            if part:
+                base = get_file_name_title(base)
+            else:
+                base, part = _base_and_part(get_file_name_title(entry.stem))
             found.setdefault(base, []).append((part, entry, None))
         elif entry.is_dir() and not (entry / MANIFEST).exists():
             for m4b in sorted(entry.glob("*.m4b")):

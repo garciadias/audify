@@ -15,6 +15,7 @@ from audify.library.metadata import (
 from audify.utils.m4b_builder import escape_ffmetadata, write_metadata_header
 from tests.fixtures.audio import aac_track
 from tests.fixtures.books import Chapter, epub_metadata_book, make_epub
+from tests.fixtures.capabilities import needs_ffmpeg
 from tests.fixtures.creators import make_creator
 
 OPF = "http://www.idpf.org/2007/opf"
@@ -171,10 +172,7 @@ def test_header_writes_tags_before_chapters(tmp_path):
     assert "genre=G\n" in text
 
 
-@pytest.mark.skipif(
-    subprocess.run(["which", "ffmpeg"], capture_output=True).returncode != 0,
-    reason="ffmpeg not installed",
-)
+@needs_ffmpeg
 def test_tags_survive_into_m4b(tmp_path):
     """End to end through FFmpeg: the tags land in the M4B and ffprobe reads them."""
     from audify.utils.m4b_builder import assemble_m4b

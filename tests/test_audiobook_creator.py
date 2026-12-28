@@ -3,14 +3,24 @@
 Simplified tests for audify.audiobook_creator module focusing on testable components.
 """
 
+import json
+import shutil
 import tempfile
 from pathlib import Path
+from typing import Optional
 from unittest.mock import MagicMock, Mock, mock_open, patch
 
 import pytest
+from ebooklib import epub
 
-from audify.audiobook_creator import AudiobookCreator, LLMClient
+from audify.audiobook_creator import (
+    AudiobookCreator,
+    AudiobookEpubCreator,
+    DirectoryAudiobookCreator,
+    LLMClient,
+)
 from audify.readers.ebook import EpubReader
+from audify.utils.api_config import TTSAPIConfig
 from audify.utils.prompts import AUDIOBOOK_PROMPT
 
 
@@ -551,6 +561,61 @@ class TestAudiobookCreatorInitialization:
 class TestAudiobookCreatorSetupPaths:
     """Test the _setup_paths method."""
 
+    def test_non_latin_inputs_get_separate_work_and_m4b_paths(
+        self, tmp_path, test_epub_file
+    ):
+        output = tmp_path / "out"
+        book = tmp_path / "三体.epub"
+        shutil.copyfile(test_epub_file, book)
+        directory = tmp_path / "東京物語"
+        directory.mkdir()
+
+        with patch("audify.text_to_speech.BaseSynthesizer.__init__", return_value=None):
+            single = AudiobookCreator(path=book, output_dir=output)
+            batch = DirectoryAudiobookCreator(
+                directory_path=directory, output_dir=output
+            )
+
+        for creator, name in ((single, "三体"), (batch, "東京物語")):
+            work = output.resolve() / name
+            assert creator.audiobook_path == work
+            assert (work / "scripts").is_dir()
+            (work / "episodes" / "episode_001.mp3").touch()
+            with (
+                patch("audify.audiobook_creator.assemble_audio") as assemble,
+                patch.object(creator, "_publish_library_item", create=True),
+            ):
+                assemble.return_value.parts = ()
+                creator.create_m4b()
+            request = assemble.call_args.args[0]
+            assert (request.work_dir, request.name) == (work, name)
+
+    @pytest.mark.parametrize(
+        "titles",
+        [
+            # Devanagari vowel signs and Thai vowel marks are combining marks:
+            # the titles in each group differ only in them.
+            ("दान", "दिन", "दीन"),
+            ("กิน", "กัน"),
+        ],
+    )
+    def test_titles_that_differ_only_in_marks_get_separate_work_folders(
+        self, tmp_path, test_epub_file, titles
+    ):
+        output = tmp_path / "out"
+        with patch("audify.text_to_speech.BaseSynthesizer.__init__", return_value=None):
+            for title in titles:
+                book = tmp_path / f"{title}.epub"
+                shutil.copyfile(test_epub_file, book)
+                directory = tmp_path / "dirs" / title
+                directory.mkdir(parents=True)
+                single = AudiobookCreator(path=book, output_dir=output / "single")
+                batch = DirectoryAudiobookCreator(
+                    directory_path=directory, output_dir=output / "batch"
+                )
+                assert single.audiobook_path.name == title
+                assert batch.audiobook_path.name == title
+
     @patch("pathlib.Path.mkdir")
     @patch("pathlib.Path.exists", return_value=False)
     def test_setup_paths_creates_directories(self, mock_exists, mock_mkdir):
@@ -683,7 +748,10 @@ class TestAudiobookCreatorSynthesizeEpisode:
             )
 
             assert result == mp3_path
-            mock_announce.assert_called_once_with("Chapter One", wav_path)
+            # No title translator was built, so the helper still translates.
+            mock_announce.assert_called_once_with(
+                "Chapter One", wav_path, translate_title=True
+            )
 
     @patch("audify.audiobook_creator.AudiobookCreator.__init__", return_value=None)
     @patch("pathlib.Path.exists")
@@ -712,7 +780,9 @@ class TestAudiobookCreatorSynthesizeEpisode:
         ):
             creator.synthesize_episode("Script text", 1)
 
-            mock_announce.assert_called_once_with(None, wav_path)
+            mock_announce.assert_called_once_with(
+                None, wav_path, translate_title=True
+            )
 
     @patch("audify.audiobook_creator.AudiobookCreator.__init__", return_value=None)
     @patch("pathlib.Path.exists")
@@ -1054,6 +1124,7 @@ class TestAudiobookCreatorGenerateScript:
         creator.chapter_titles = []
         creator._task_prompt = "test prompt"
         creator._task_llm_params = {}
+        creator._requires_llm = True
 
         # Mock the reader and llm_client
         mock_reader = Mock()
@@ -1105,6 +1176,7 @@ class TestAudiobookCreatorGenerateScript:
         creator.translate = None
         creator.title = "Test Book"
         creator.chapter_titles = []
+        creator._requires_llm = True
 
         # Mock the reader with proper attributes
         mock_reader = Mock()
@@ -1173,6 +1245,7 @@ class TestAudiobookCreatorGenerateScript:
         creator._task_llm_params = {}
         creator.llm_model = None
         creator.llm_base_url = None
+        creator._requires_llm = True
 
         # Mock the reader and llm_client
         mock_reader = Mock()
@@ -1213,6 +1286,7 @@ class TestAudiobookCreatorGenerateScript:
         creator.chapter_titles = []
         creator._task_prompt = "test prompt"
         creator._task_llm_params = {}
+        creator._requires_llm = True
 
         # Mock the reader and llm_client
         mock_reader = Mock()
@@ -1744,3 +1818,198 @@ class TestM4bBuilderCoverage:
                         assemble_m4b(in_m4b, meta, out_m4b)
 
         mock_log.warning.assert_called()
+
+
+# --- Translated titles (--translate) ----------------------------------------
+
+
+def _chinese_epub(path: Path, declared: str = "zh") -> Path:
+    book = epub.EpubBook()
+    book.set_identifier("chandou")
+    book.set_title("缠斗")
+    book.set_language(declared)
+    book.add_author("翟东升")
+    chapters = []
+    for n, heading in enumerate(["第一章 变局与重构", "第二章 美国根源"], 1):
+        chapter = epub.EpubHtml(title=heading, file_name=f"c{n}.xhtml", lang="zh")
+        chapter.content = f"<h1>{heading}</h1><p>{'这是正文。' * 60}</p>"
+        book.add_item(chapter)
+        chapters.append(chapter)
+    book.toc = chapters
+    book.spine = chapters
+    book.add_item(epub.EpubNcx())
+    book.add_item(epub.EpubNav())
+    epub.write_epub(str(path), book)
+    return path
+
+
+def _fake_translate(sentence, model=None, src_lang=None, tgt_lang=None, **_):
+    return sentence if src_lang == tgt_lang else f"EN {sentence}"
+
+
+def _creator(
+    tmp_path: Path, translate: Optional[str], declared: str = "zh"
+) -> AudiobookEpubCreator:
+    with patch(
+        "audify.audiobook_creator.translate_text", side_effect=_fake_translate
+    ):
+        return AudiobookEpubCreator(
+            path=str(_chinese_epub(tmp_path / "chandou.epub", declared=declared)),
+            language="zh",
+            translate=translate,
+            llm_model="api:test/model",
+            confirm=False,
+            output_dir=str(tmp_path / "out"),
+            task="direct",
+        )
+
+
+class TestTranslatedTitles:
+    def test_the_book_title_is_translated_and_names_the_folder(self, tmp_path):
+        creator = _creator(tmp_path, "en")
+        meta = creator.book_metadata
+        assert meta.title == "EN 缠斗"
+        assert meta.language == "en"
+        assert meta.description.endswith("Original title: 缠斗")
+        assert meta.authors == ["翟东升"]
+        assert creator.item_folder_title == "EN 缠斗 [en]"
+
+    def test_published_chapter_titles_are_translated_once(self, tmp_path):
+        creator = _creator(tmp_path, "en")
+        creator.chapter_titles = ["第一章 变局与重构", "第二章 美国根源"]
+        with patch(
+            "audify.audiobook_creator.translate_text", side_effect=_fake_translate
+        ) as llm:
+            assert creator.published_chapter_titles() == [
+                "EN 第一章 变局与重构",
+                "EN 第二章 美国根源",
+            ]
+            assert creator.published_chapter_titles()[0] == "EN 第一章 变局与重构"
+        assert llm.call_count == 2
+        cache = creator.audiobook_path / "translations.en.json"
+        assert "第二章 美国根源" in json.loads(cache.read_text(encoding="utf-8"))[
+            "texts"
+        ]
+        # The list resume saves (chapter_titles.json) keeps the source titles.
+        assert creator.chapter_titles == ["第一章 变局与重构", "第二章 美国根源"]
+
+    @pytest.mark.parametrize("translate", [None, "zh"])
+    def test_nothing_is_translated_without_a_translation(self, tmp_path, translate):
+        creator = _creator(tmp_path, translate)
+        creator.chapter_titles = ["第一章 变局与重构"]
+        assert creator.book_metadata.title == "缠斗"
+        assert creator.item_folder_title == "缠斗"
+        assert "Original title" not in creator.book_metadata.description
+        assert creator.published_chapter_titles() == ["第一章 变局与重构"]
+        assert not (creator.audiobook_path / "translations.zh.json").exists()
+        assert not list(creator.audiobook_path.glob("translations.*.json"))
+
+    def test_an_override_title_wins(self, tmp_path):
+        out = tmp_path / "out"
+        _creator(tmp_path, "en")  # makes the work folder
+        (work,) = [p for p in out.iterdir() if p.is_dir()]
+        (work / "metadata.override.json").write_text(
+            json.dumps({"title": "Grappling"}), encoding="utf-8"
+        )
+        creator = _creator(tmp_path, "en")
+        assert creator.book_metadata.title == "Grappling"
+        assert creator.item_folder_title == "Grappling [en]"
+        assert "Original title" not in creator.book_metadata.description
+
+    def test_a_cache_that_cannot_be_written_does_not_abort_the_run(self, tmp_path):
+        """Construction translates the title; a write failure must not kill it."""
+        out = tmp_path / "out"
+        _creator(tmp_path, "en")  # makes the work folder
+        (work,) = [p for p in out.iterdir() if p.is_dir()]
+        (work / "translations.en.json").unlink(missing_ok=True)
+        (work / "translations.en.json.tmp").mkdir()  # the rename target is taken
+        creator = _creator(tmp_path, "en")
+        assert creator.book_metadata.title == "EN 缠斗"
+        assert creator.item_folder_title == "EN 缠斗 [en]"
+
+    @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
+    def test_the_announcement_speaks_the_translated_title_once(self, tmp_path):
+        creator = _creator(tmp_path, "en")
+        tts = _RecordingTTS()
+        creator._tts_config = tts
+        with (
+            patch(
+                "audify.audiobook_creator.translate_text",
+                side_effect=_fake_translate,
+            ),
+            patch(
+                "audify.audiobook_creator.translate_sentence",
+                side_effect=_fake_translate,
+            ),
+            patch(
+                "audify.text_to_speech.translate_sentence", side_effect=_fake_translate
+            ),
+        ):
+            # Pieces under 20 characters are dropped by the splitter (#83).
+            body = "这是一个足够长的测试句子，用来检查章节标题的朗读方式。" * 3
+            creator.synthesize_episode(body, 1, title="第一章 变局与重构")
+        assert "EN 第一章 变局与重构." in tts.texts
+        assert not [t for t in tts.texts if "EN EN" in t]
+        # What is spoken is what the chapter marker shows.
+        creator.chapter_titles = ["第一章 变局与重构"]
+        assert f"{creator.published_chapter_titles()[0]}." in tts.texts
+
+    @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
+    def test_a_mislabelled_ebook_still_announces_the_narration_language(
+        self, tmp_path
+    ):
+        """The OPF declares en while -l zh -t en translates: no title translator.
+
+        docs/usage.md invites exactly that input, so the announcement must
+        still follow the narration instead of staying in the source language.
+        """
+        creator = _creator(tmp_path, "en", declared="en")
+        assert creator.title_translator is None
+        tts = _RecordingTTS()
+        creator._tts_config = tts
+        with (
+            patch(
+                "audify.audiobook_creator.translate_text",
+                side_effect=_fake_translate,
+            ),
+            patch(
+                "audify.audiobook_creator.translate_sentence",
+                side_effect=_fake_translate,
+            ),
+            patch(
+                "audify.text_to_speech.translate_sentence", side_effect=_fake_translate
+            ),
+        ):
+            body = "这是一个足够长的测试句子，用来检查章节标题的朗读方式。" * 3
+            creator.synthesize_episode(body, 1, title="第一章 变局与重构")
+        assert "EN 第一章 变局与重构." in tts.texts
+        assert not [t for t in tts.texts if "EN EN" in t]
+
+
+class _RecordingTTS(TTSAPIConfig):
+    """A TTS provider that records what it is asked to say."""
+
+    def __init__(self):
+        super().__init__(voice="Zoey", language="en")
+        self.texts: list[str] = []
+
+    def synthesize(self, text: str, output_path: Path) -> bool:
+        import wave
+
+        self.texts.append(text)
+        with wave.open(str(output_path), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(24000)
+            w.writeframes(b"\x00\x00" * 2400)
+        return True
+
+    def get_available_voices(self) -> list[str]:
+        return ["Zoey"]
+
+    def is_available(self) -> bool:
+        return True
+
+    @property
+    def provider_name(self) -> str:
+        return "recording"

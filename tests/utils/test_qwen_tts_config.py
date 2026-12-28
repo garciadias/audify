@@ -1,5 +1,6 @@
 """Tests for Qwen TTS API configuration."""
 
+import logging
 import os
 import socket
 import subprocess
@@ -9,7 +10,11 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from audify.utils.api_config import _DEFAULT_MAX_RETRIES, QwenTTSConfig
+from audify.utils.api_config import (
+    _DEFAULT_MAX_RETRIES,
+    _HEALTH_MAX_RETRY_DELAY,
+    QwenTTSConfig,
+)
 
 
 def _free_port() -> int:
@@ -109,6 +114,25 @@ class TestQwenTTSConfig:
         assert config.is_available() is False
         assert mock_get.call_count == config.health_retries
 
+    @pytest.mark.parametrize("body", [None, [{"status": "healthy"}], "healthy"])
+    @patch("time.sleep")
+    @patch("audify.utils.api_config.requests.get")
+    def test_is_available_false_on_a_non_object_body(self, mock_get, mock_sleep, body):
+        """A JSON body that is not an object is an unusable answer.
+
+        A null, an array or a bare string parses, so reading the status off
+        it used to raise an AttributeError that escaped is_available instead
+        of answering False.
+        """
+        mock_response = Mock()
+        mock_response.status_code = 200
+        mock_response.json.return_value = body
+        mock_get.return_value = mock_response
+
+        config = QwenTTSConfig()
+        assert config.is_available() is False
+        assert mock_get.call_count == config.health_retries
+
     @patch("time.sleep")
     @patch("audify.utils.api_config.requests.get")
     def test_is_available_false_on_error(self, mock_get, mock_sleep):
@@ -127,11 +151,34 @@ class TestQwenTTSConfig:
         """Test is_available returns False on non-200 status."""
         mock_response = Mock()
         mock_response.status_code = 500
+        mock_response.text = ""
         mock_get.return_value = mock_response
 
         config = QwenTTSConfig()
         assert config.is_available() is False
         assert mock_get.call_count == config.health_retries
+
+    @pytest.mark.parametrize("status_code", [401, 404])
+    @patch("time.sleep")
+    @patch("audify.utils.api_config.requests.get")
+    def test_is_available_stops_on_a_permanent_status(
+        self, mock_get, mock_sleep, status_code
+    ):
+        """A wrong port (404) or a gated endpoint (401) is not retried.
+
+        Those answers will not change, so the probe gives the status to the
+        shared retry policy and gives up on the first attempt, where a 503
+        keeps retrying.
+        """
+        mock_response = Mock()
+        mock_response.status_code = status_code
+        mock_response.text = ""
+        mock_get.return_value = mock_response
+
+        config = QwenTTSConfig()
+        assert config.is_available() is False
+        assert mock_get.call_count == 1
+        mock_sleep.assert_not_called()
 
     @patch("time.sleep")
     @patch("audify.utils.api_config.requests.get")
@@ -145,6 +192,78 @@ class TestQwenTTSConfig:
         with pytest.raises(TypeError):
             config.is_available()
         assert mock_get.call_count == 1
+
+    @patch("time.sleep")
+    @patch("audify.utils.api_config.requests.get")
+    def test_health_probe_backoff_stays_under_its_ceiling(
+        self, mock_get, mock_sleep, monkeypatch
+    ):
+        """A raised QWEN_HEALTH_RETRIES costs seconds, not minutes.
+
+        The probe shares the synthesis retry helper, whose delay doubles on
+        every attempt, so it declares a ceiling of its own; without one, eight
+        attempts wait over a minute in front of a run the documentation tells
+        operators to make more resilient.
+        """
+        monkeypatch.setenv("QWEN_HEALTH_RETRIES", "8")
+        mock_response = Mock()
+        mock_response.status_code = 503
+        mock_get.return_value = mock_response
+
+        config = QwenTTSConfig()
+        assert config.health_retries == 8
+        assert config.is_available() is False
+
+        delays = [call.args[0] for call in mock_sleep.call_args_list]
+        assert len(delays) == 7
+        assert max(delays) <= _HEALTH_MAX_RETRY_DELAY
+        assert sum(delays) < 4 * _HEALTH_MAX_RETRY_DELAY * len(delays)
+
+    @patch("time.sleep")
+    @patch("audify.utils.api_config.requests.get")
+    def test_health_probe_survives_an_extreme_retry_count(
+        self, mock_get, mock_sleep, monkeypatch
+    ):
+        """A retry count past 1025 still answers False instead of raising.
+
+        The shared backoff doubles its delay once per attempt, so a count
+        high enough to push the doubling past the largest float made the
+        probe raise out of is_available rather than report the server as
+        unavailable.
+        """
+        import requests
+
+        monkeypatch.setenv("QWEN_HEALTH_RETRIES", "1026")
+        mock_get.side_effect = requests.ConnectionError("connection refused")
+
+        config = QwenTTSConfig()
+        assert config.health_retries == 1026
+        assert config.is_available() is False
+        assert mock_get.call_count == 1026
+
+        delays = [call.args[0] for call in mock_sleep.call_args_list]
+        assert len(delays) == 1025
+        assert max(delays) <= _HEALTH_MAX_RETRY_DELAY
+
+    @patch("time.sleep")
+    @patch("audify.utils.api_config.requests.get")
+    def test_health_probe_exhaustion_is_not_logged_as_an_error(
+        self, mock_get, mock_sleep, caplog
+    ):
+        """A failed preflight is an outcome the run is allowed to tolerate.
+
+        ``AUDIFY_STRICT_TTS_PREFLIGHT=0`` keeps going after it, so the summary
+        line is a warning rather than an error.
+        """
+        import requests
+
+        mock_get.side_effect = requests.ConnectionError("connection refused")
+
+        config = QwenTTSConfig()
+        with caplog.at_level(logging.DEBUG, logger="audify.utils.api_config"):
+            assert config.is_available() is False
+
+        assert [r.message for r in caplog.records if r.levelno >= logging.ERROR] == []
 
     def test_get_available_voices(self):
         """Test get_available_voices returns default voice list."""

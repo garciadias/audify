@@ -66,12 +66,19 @@ def make_creator(
         tts_config: pre-resolve the TTS configuration the provider would be
             asked for, instead of letting the first synthesis build it.
         **overrides: constructor keywords go to the constructor; every other
-            name is set on the finished creator as an attribute.
+            name is set on the finished creator as an attribute, and must be
+            one the creator already has, so a misspelled keyword is refused
+            instead of becoming a stray attribute.
 
     The constructor leaves the library root unset unless a test asks for one,
     because a run that publishes also enriches its metadata from the public
     catalogues. Tests that want the enrichment path set ``library_root``
     themselves and control the catalogue lookup.
+
+    Raises:
+        TypeError: an override is neither a constructor keyword nor an
+            attribute the finished creator has, so the test would have
+            configured nothing.
     """
     tmp_path = Path(tmp_path)
     kwargs: dict[str, Any] = {
@@ -95,5 +102,10 @@ def make_creator(
     if tts_config is not None:
         creator._tts_config = tts_config
     for name, value in attributes.items():
+        if not hasattr(creator, name):
+            raise TypeError(
+                f"{cls.__name__} has no attribute {name!r}: it is neither a "
+                "constructor keyword nor state the creator sets up itself"
+            )
         setattr(creator, name, value)
     return creator
