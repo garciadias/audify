@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Optional, Tuple
 
 from audify.utils.audio import AudioProcessor
+from audify.utils.narration import WORDS_PER_MINUTE, estimate_narration_seconds
 from audify.verify import AudiobookVerifier
 
 logger = logging.getLogger(__name__)
@@ -20,9 +21,6 @@ logger = logging.getLogger(__name__)
 
 class ChapterDurationChecker:
     """Check individual chapter duration against expected length."""
-
-    # Expected words per minute for audiobook narration
-    WORDS_PER_MINUTE = 75
 
     @staticmethod
     def estimate_duration(word_count: int) -> float:
@@ -34,8 +32,7 @@ class ChapterDurationChecker:
         Returns:
             Estimated duration in seconds
         """
-        minutes = max(word_count / ChapterDurationChecker.WORDS_PER_MINUTE, 0.5)
-        return minutes * 60
+        return estimate_narration_seconds(word_count, minimum_minutes=0.5)
 
     @staticmethod
     def get_actual_duration(audio_path: Path) -> float:
@@ -206,7 +203,7 @@ class VerificationPrompts:
             f"\n⚠️  WARNING: Episode {chapter_number} ({chapter_title}) "
             f"is shorter than expected\n"
             f"   Expected duration: "
-            f"~{ChapterDurationChecker.WORDS_PER_MINUTE} words/min\n"
+            f"~{WORDS_PER_MINUTE} words/min\n"
             f"   Actual ratio: {ratio:.1%}\n"
             f"\n"
             f"   Continue anyway? (y/N): "

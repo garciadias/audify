@@ -50,9 +50,12 @@ Extract text from source files:
 
 - `EpubReader` -- EPUB with chapter detection
 - `PdfReader` -- PDF documents
-- `TextReader` -- Plain text / Markdown
 
 Abstract interface: `audify/domain/reader.py`
+
+TXT and MD files do not go through a reader. `DirectoryAudiobookCreator`
+opens them inline (`_process_text_file`), so the `Reader` interface covers
+EPUB and PDF only.
 
 ### Task System (`audify/prompts/`)
 

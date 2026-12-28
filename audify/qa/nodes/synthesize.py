@@ -152,7 +152,7 @@ def _tts_batch_limit(creator: Any) -> tuple[Optional[int], str]:
     rather than always a count of characters.
     """
     try:
-        tts_config = creator._get_tts_config()
+        tts_config = creator.get_tts_config()
         return int(tts_config.max_text_length), str(tts_config.limit_unit)
     except Exception:
         return None, "chars"

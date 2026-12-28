@@ -241,7 +241,7 @@ class TestSelectionOutputFolder:
 
     def test_synthesize_only_names_the_selection_folder(self, tmp_path, caplog):
         creator = self._paths(tmp_path, [3, 5])
-        creator._verify_tts_provider_available = Mock()
+        creator.verify_tts_provider_available = Mock()
         with caplog.at_level(logging.ERROR):
             assert creator._synthesize_from_existing_scripts() == []
         assert "same --chapters value" in caplog.text

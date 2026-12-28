@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import ast
 import json
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from audify import qa as qa_package
 from audify.qa.graph import (
     _strip_mermaid_frontmatter,
     build_graph,
@@ -67,8 +69,8 @@ def _make_creator(tmp_path: Path, chapters: list[str] | None = None) -> MagicMoc
 
     creator.synthesize_episode.side_effect = _synth
 
-    creator._validate_chapters.return_value = None
-    creator._save_chapter_titles.return_value = None
+    creator.validate_chapters.return_value = None
+    creator.save_chapter_titles.return_value = None
     creator.create_m4b.return_value = None
     creator.progress = MagicMock()
 
@@ -223,13 +225,13 @@ class TestRunGraph:
 
 
 class TestPreflightGuard:
-    """`run_graph` invokes `_verify_tts_provider_available` before TTS modes."""
+    """`run_graph` invokes `verify_tts_provider_available` before TTS modes."""
 
     def test_full_mode_runs_preflight(self, tmp_path):
         creator = _make_creator(tmp_path)
         creator.mode = "full"
         run_graph(creator)
-        creator._verify_tts_provider_available.assert_called_once()
+        creator.verify_tts_provider_available.assert_called_once()
 
     def test_synthesize_mode_runs_preflight(self, tmp_path):
         scripts_path = tmp_path / "scripts"
@@ -238,20 +240,20 @@ class TestPreflightGuard:
         creator.mode = "synthesize"
         creator.scripts_path = scripts_path
         run_graph(creator)
-        creator._verify_tts_provider_available.assert_called_once()
+        creator.verify_tts_provider_available.assert_called_once()
 
     def test_process_mode_skips_preflight(self, tmp_path):
         """Process mode performs no TTS, so the preflight is unnecessary."""
         creator = _make_creator(tmp_path)
         creator.mode = "process"
         run_graph(creator)
-        creator._verify_tts_provider_available.assert_not_called()
+        creator.verify_tts_provider_available.assert_not_called()
 
     def test_preflight_failure_aborts_before_graph(self, tmp_path):
         """A failing preflight surfaces as an exception, never reaches read."""
         creator = _make_creator(tmp_path)
         creator.mode = "full"
-        creator._verify_tts_provider_available.side_effect = RuntimeError(
+        creator.verify_tts_provider_available.side_effect = RuntimeError(
             "TTS provider 'kokoro' is not available."
         )
         with pytest.raises(RuntimeError, match="not available"):
@@ -332,7 +334,7 @@ class TestRunGraphModeDispatch:
         creator = _make_creator(tmp_path)
         creator.mode = "synthesize"
         creator.scripts_path = scripts_path
-        creator._load_chapter_titles.return_value = ["Chapter 1", "Chapter 2"]
+        creator.load_chapter_titles.return_value = ["Chapter 1", "Chapter 2"]
 
         run_graph(creator)
 
@@ -519,7 +521,7 @@ class TestResynthesize:
         creator = MagicMock()
         creator.progress = MagicMock()
         creator.episodes_path = tmp_path
-        creator._get_tts_config.return_value.max_text_length = 4000
+        creator.get_tts_config.return_value.max_text_length = 4000
         return creator
 
     def test_skips_episode_without_script(self, tmp_path):
@@ -587,7 +589,7 @@ class TestResynthesize:
         from audify.qa.nodes.synthesize import _tts_batch_limit
 
         creator = MagicMock()
-        creator._get_tts_config.side_effect = RuntimeError("no config")
+        creator.get_tts_config.side_effect = RuntimeError("no config")
         assert _tts_batch_limit(creator) == (None, "chars")
 
     def test_tts_batch_limit_reports_the_provider_unit(self):
@@ -597,11 +599,11 @@ class TestResynthesize:
 
         creator = MagicMock()
         google = GoogleTTSConfig()
-        creator._get_tts_config.return_value = google
+        creator.get_tts_config.return_value = google
         assert _tts_batch_limit(creator) == (google.max_text_length, "bytes")
 
         kokoro = KokoroTTSConfig()
-        creator._get_tts_config.return_value = kokoro
+        creator.get_tts_config.return_value = kokoro
         assert _tts_batch_limit(creator) == (kokoro.max_text_length, "chars")
 
 
@@ -1033,13 +1035,13 @@ class _FidelityCreator:
         self.synth_titles: list[str | None] = []
         self.m4b_calls = 0
 
-    def _verify_tts_provider_available(self):
+    def verify_tts_provider_available(self):
         return None
 
-    def _load_chapter_titles(self):
+    def load_chapter_titles(self):
         return list(self._titles)
 
-    def _get_tts_config(self):
+    def get_tts_config(self):
         cfg = MagicMock()
         cfg.max_text_length = 4000
         return cfg
@@ -1407,7 +1409,7 @@ class _ScriptValidityCreator:
         self._chapters = chapters
         self._titles = [f"Chapter {i + 1}" for i in range(len(chapters))]
 
-    def _verify_tts_provider_available(self):
+    def verify_tts_provider_available(self):
         return None
 
 
@@ -1786,7 +1788,7 @@ class TestScriptValidityCycle:
         creator.reader.cleaned_text = "\n\n".join(["Chapter one text. " * 200])
         creator.generate_audiobook_script.side_effect = _gen_script
         creator.progress = MagicMock()
-        creator._verify_tts_provider_available.return_value = None
+        creator.verify_tts_provider_available.return_value = None
 
         # Add an LLM client that returns reroute for short scripts
         def _judge(text, prompt, language, temperature):
@@ -1807,8 +1809,8 @@ class TestScriptValidityCycle:
             return p
 
         creator.synthesize_episode.side_effect = _synth
-        creator._validate_chapters.return_value = None
-        creator._save_chapter_titles.return_value = None
+        creator.validate_chapters.return_value = None
+        creator.save_chapter_titles.return_value = None
         creator.create_m4b.return_value = None
 
         with patch("audify.readers.ebook.EpubReader"):
@@ -1860,8 +1862,8 @@ class TestScriptValidityCycle:
         creator.generate_audiobook_script.side_effect = _gen_script
         creator.llm_client = llm
         creator.progress = MagicMock()
-        creator._validate_chapters.return_value = None
-        creator._save_chapter_titles.return_value = None
+        creator.validate_chapters.return_value = None
+        creator.save_chapter_titles.return_value = None
         creator.create_m4b.return_value = None
         creator.synthesize_episode = MagicMock()  # Not called in process mode
 
@@ -2085,9 +2087,9 @@ class TestTextQualityCycle:
         (tmp_path / "dummy.pdf").write_bytes(b"%PDF-1.4 dummy")
         creator.generate_audiobook_script.side_effect = lambda c, n: f"Script for {n}"
         creator.progress = MagicMock()
-        creator._verify_tts_provider_available.return_value = None
-        creator._validate_chapters.return_value = None
-        creator._save_chapter_titles.return_value = None
+        creator.verify_tts_provider_available.return_value = None
+        creator.validate_chapters.return_value = None
+        creator.save_chapter_titles.return_value = None
         creator.create_m4b.return_value = None
         creator.synthesize_episode = MagicMock()
 
@@ -2128,9 +2130,9 @@ class TestTextQualityCycle:
         (tmp_path / "dummy.pdf").write_bytes(b"%PDF-1.4")
         creator.generate_audiobook_script.side_effect = lambda c, n: f"Script for {n}"
         creator.progress = MagicMock()
-        creator._verify_tts_provider_available.return_value = None
-        creator._validate_chapters.return_value = None
-        creator._save_chapter_titles.return_value = None
+        creator.verify_tts_provider_available.return_value = None
+        creator.validate_chapters.return_value = None
+        creator.save_chapter_titles.return_value = None
         creator.create_m4b.return_value = None
         creator.synthesize_episode = MagicMock()
 
@@ -2812,3 +2814,173 @@ class TestTextQualityEscalationExtraction:
 
         monkeypatch.setattr(builtins, "isinstance", _broken_isinstance)
         assert not _is_epub_reader(creator)
+
+
+def _is_private_name(name: str) -> bool:
+    """True for an underscore name that is creator state, so not a dunder.
+
+    ``creator.__dict__`` is Python's own protocol, not the creator's
+    internals, and the QA nodes read it deliberately.
+    """
+    return name.startswith("_") and not (
+        name.startswith("__") and name.endswith("__")
+    )
+
+
+def _creator_private_access(source: str) -> list[tuple[int, str]]:
+    """Return ``(line, attribute)`` for every creator private read in *source*.
+
+    Covers the three shapes the same regression takes: a direct
+    ``creator._thing``, an alias bound from ``state["creator"]`` under any
+    name, and a ``getattr(creator, "_thing")``.
+    """
+    tree = ast.parse(source)
+
+    def is_state_creator(node: ast.AST) -> bool:
+        return (
+            isinstance(node, ast.Subscript)
+            and isinstance(node.slice, ast.Constant)
+            and node.slice.value == "creator"
+        )
+
+    aliases = {"creator"}
+
+    def is_creator(node: ast.AST) -> bool:
+        return is_state_creator(node) or (
+            isinstance(node, ast.Name) and node.id in aliases
+        )
+
+    # Aliases can chain (``c = state["creator"]``, then ``d = c``), so grow
+    # the set until it stops changing instead of assuming source order.
+    while True:
+        before = set(aliases)
+        for node in ast.walk(tree):
+            targets: list[ast.expr] = []
+            value: ast.expr | None = None
+            if isinstance(node, ast.Assign):
+                targets, value = list(node.targets), node.value
+            elif isinstance(node, (ast.AnnAssign, ast.NamedExpr)):
+                targets, value = [node.target], node.value
+            if value is not None and is_creator(value):
+                aliases.update(t.id for t in targets if isinstance(t, ast.Name))
+        if aliases == before:
+            break
+
+    offenders: list[tuple[int, str]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute):
+            if is_creator(node.value) and _is_private_name(node.attr):
+                offenders.append((node.lineno, node.attr))
+        elif isinstance(node, ast.Call):
+            func = node.func
+            if (
+                isinstance(func, ast.Name)
+                and func.id == "getattr"
+                and len(node.args) >= 2
+                and is_creator(node.args[0])
+                and isinstance(node.args[1], ast.Constant)
+                and isinstance(node.args[1].value, str)
+                and _is_private_name(node.args[1].value)
+            ):
+                offenders.append((node.lineno, node.args[1].value))
+    return sorted(offenders)
+
+
+class TestCreatorInterfaceIsPublic:
+    """The graph drives the creator through public methods only (PIPE-16)."""
+
+    def test_no_private_creator_access_in_qa_package(self):
+        """Fail if any module under ``audify/qa/`` reads a creator private.
+
+        Promoting a method on ``AudiobookCreator`` is the fix; reaching into
+        its privates pins the creator's internals in place and breaks the
+        graph silently on a rename.
+        """
+        qa_root = Path(qa_package.__file__).parent
+        modules = sorted(qa_root.rglob("*.py"))
+        # Guard against a vacuous pass if the package ever moves.
+        assert len(modules) > 5, f"no QA modules found under {qa_root}"
+
+        offenders: list[str] = []
+        for module in modules:
+            rel = module.relative_to(qa_root)
+            source = module.read_text(encoding="utf-8")
+            for lineno, attr in _creator_private_access(source):
+                offenders.append(f"{rel}:{lineno}: creator.{attr}")
+
+        assert not offenders, (
+            "QA modules must call the creator's public interface; "
+            "promote the method on AudiobookCreator instead of calling "
+            "a private:\n" + "\n".join(offenders)
+        )
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            pytest.param(
+                'creator = state["creator"]\ncreator._load_chapter_titles()\n',
+                id="direct",
+            ),
+            pytest.param(
+                'state["creator"]._load_chapter_titles()\n',
+                id="subscript",
+            ),
+            pytest.param(
+                'c = state["creator"]\nc._load_chapter_titles()\n',
+                id="alias",
+            ),
+            pytest.param(
+                'c = state["creator"]\nd = c\nd._load_chapter_titles()\n',
+                id="chained-alias",
+            ),
+            pytest.param(
+                'creator = state["creator"]\n'
+                'getattr(creator, "_load_chapter_titles")()\n',
+                id="getattr",
+            ),
+            pytest.param(
+                'c = state["creator"]\ngetattr(c, "_tts_config", None)\n',
+                id="getattr-alias-default",
+            ),
+        ],
+    )
+    def test_guard_catches_every_private_access_shape(self, source):
+        """Each shape the regression can take is reported, not just the first.
+
+        The nodes already read the creator through ``getattr`` in a dozen
+        places, so a private read spelled that way is the likelier relapse.
+        """
+        assert _creator_private_access(source), (
+            f"guard missed a private creator read in:\n{source}"
+        )
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            pytest.param(
+                'creator = state["creator"]\ncreator.load_chapter_titles()\n',
+                id="public-method",
+            ),
+            pytest.param(
+                'creator = state["creator"]\ngetattr(creator, "mode", "full")\n',
+                id="public-getattr",
+            ),
+            pytest.param(
+                'creator = state["creator"]\n'
+                'getattr(creator, "__dict__", {}).get("wer_threshold")\n',
+                id="dunder-is-not-creator-state",
+            ),
+            pytest.param(
+                'creator = state["creator"]\n'
+                'type(getattr(creator, "reader", None)).__name__\n',
+                id="dunder-on-another-object",
+            ),
+            pytest.param(
+                'other = build()\nother._private()\n',
+                id="unrelated-object",
+            ),
+        ],
+    )
+    def test_guard_accepts_the_public_interface(self, source):
+        """The guard must not fire on the reads the nodes legitimately make."""
+        assert _creator_private_access(source) == [], source
