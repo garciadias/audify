@@ -50,7 +50,7 @@ from audify.library.translation import (
 )
 from audify.readers.ebook import EpubReader
 from audify.readers.pdf import PdfReader
-from audify.run_settings import CLI_DEFAULT_VOICE, PublishTo, RunSettings
+from audify.run_settings import PublishTo, RunSettings
 from audify.text_to_speech import BaseSynthesizer, TTSSynthesisError
 from audify.translate import translate_sentence, translate_text
 from audify.utils.api_config import (
@@ -74,7 +74,6 @@ from audify.utils.constants import (
     MAX_PART_HOURS,
     OLLAMA_API_BASE_URL,
     OLLAMA_DEFAULT_MODEL,
-    TTS_MODEL,
 )
 from audify.utils.logging_utils import get_logger
 from audify.utils.progress import ProgressIndicator
@@ -402,97 +401,48 @@ class AudiobookCreator(BaseSynthesizer):
 
     def __init__(
         self,
-        path: Optional[str | Path] = None,
-        language: Optional[str] = None,
-        voice: str = CLI_DEFAULT_VOICE,
-        model_name: str = TTS_MODEL,
-        translate: Optional[str] = None,
-        save_text: bool = True,  # Default to True for audiobook scripts
-        llm_base_url: str = OLLAMA_API_BASE_URL,
-        llm_model: str = OLLAMA_DEFAULT_MODEL,
-        max_chapters: Optional[int] = None,
-        confirm: bool = True,
-        output_dir: Optional[str | Path] = None,
-        tts_provider: Optional[str] = None,
-        llm_config: Optional[Union[OllamaAPIConfig, CommercialAPIConfig]] = None,
-        task: Optional[str] = None,
-        prompt_file: Optional[str | Path] = None,
-        mode: str = "full",
-        warn_stop: bool = False,
-        fidelity_check: bool = False,
-        library_root: Optional[str | Path] = None,
-        chapter_selection: Optional[list[int]] = None,
-        replace_item: bool = False,
         *,
-        settings: Optional[RunSettings] = None,
+        settings: RunSettings,
+        llm_config: Optional[Union[OllamaAPIConfig, CommercialAPIConfig]] = None,
     ):
-        """Build a creator from one settings value, or from the keywords.
+        """Build a creator from one settings value.
 
         Args:
             settings: everything this run was asked to do
                 (:class:`~audify.run_settings.RunSettings`), built once at the
-                entry point. It names the source, so *path* is not needed.
+                entry point. It names the source file, so nothing else about
+                the run is passed here.
             llm_config: a ready-made LLM configuration, used instead of
                 building one from the Script's model name. It is a
                 collaborator rather than a setting, so it is not part of
                 *settings*.
 
-        Every other keyword is the older way of saying one setting; they are
-        gathered into a settings value when none is given, and ignored when
-        one is. Each is described on
-        :meth:`~audify.run_settings.RunSettings.from_creator_keywords`.
+        Raises:
+            ValueError: the source is neither an EPUB nor a PDF, or its
+                language is neither given nor detectable.
         """
         self.reader: Union[EpubReader, PdfReader]
-        if settings is not None:
-            path = settings.source
-            # The reader is built with the Script's LLM, before the rest of
-            # the settings are read.
-            llm_base_url = settings.scripting.llm_base_url
-            llm_model = settings.scripting.llm_model
-        if path is None:
-            raise ValueError("A source file is required, as a path or in the settings.")
-        file_path = Path(path)
+        # The reader is built with the Script's LLM, before the rest of the
+        # settings are read.
+        llm_base_url = settings.scripting.llm_base_url
+        llm_model = settings.scripting.llm_model
+        file_path = Path(settings.source)
         if llm_config is None and llm_model:
             if llm_model.startswith("api:"):
                 llm_config = CommercialAPIConfig(model=llm_model[4:])
             else:
                 llm_config = OllamaAPIConfig(base_url=llm_base_url, model=llm_model)
         if file_path.suffix.lower() == ".epub":
-            self.reader = EpubReader(path, llm_config=llm_config)
+            self.reader = EpubReader(file_path, llm_config=llm_config)
             detected_language = self.reader.get_language()
             self.title = self.reader.title
         elif file_path.suffix.lower() == ".pdf":
-            self.reader = PdfReader(path)
+            self.reader = PdfReader(file_path)
             detected_language = "en"
             self.title = file_path.stem
         else:
             raise ValueError(f"Unsupported file format: {file_path.suffix}")
 
-        if settings is None:
-            settings = RunSettings.from_creator_keywords(
-                file_path,
-                work_dir=output_dir,
-                language=language,
-                voice=voice,
-                voice_model=model_name,
-                tts_provider=tts_provider,
-                translate=translate,
-                task=task,
-                prompt_file=prompt_file,
-                llm_base_url=llm_base_url,
-                llm_model=llm_model,
-                save_text=save_text,
-                mode=mode,
-                chapter_selection=chapter_selection,
-                max_chapters=max_chapters,
-                confirm=confirm,
-                warn_stop=warn_stop,
-                fidelity_check=fidelity_check,
-                library_root=library_root,
-                replace_item=replace_item,
-            )
-        # From here on the run reads its settings from the value, so a run
-        # behaves the same however it was built.
         self.settings = settings
         self.mode = settings.mode
 
@@ -558,7 +508,7 @@ class AudiobookCreator(BaseSynthesizer):
             save_text = True
 
         super().__init__(
-            path=path,
+            path=file_path,
             language=self.language,
             voice=settings.narration.voice,
             model_name=settings.narration.voice_model,
@@ -1627,8 +1577,8 @@ class AudiobookCreator(BaseSynthesizer):
 class AudiobookEpubCreator(AudiobookCreator):
     """Specialized audiobook creator for EPUB files."""
 
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
+    def __init__(self, **keywords: Any):
+        super().__init__(**keywords)
         if not hasattr(self.reader, "get_chapters"):
             raise ValueError("AudiobookEpubCreator requires an EPUB reader")
 
@@ -1730,70 +1680,28 @@ class DirectoryAudiobookCreator:
         """Set progress indicator."""
         self._progress = value
 
-    def __init__(
-        self,
-        directory_path: Optional[str | Path] = None,
-        language: str = "en",
-        voice: str = CLI_DEFAULT_VOICE,
-        model_name: str = TTS_MODEL,
-        translate: Optional[str] = None,
-        save_text: bool = True,
-        llm_base_url: str = OLLAMA_API_BASE_URL,
-        llm_model: str = OLLAMA_DEFAULT_MODEL,
-        confirm: bool = True,
-        output_dir: Optional[str | Path] = None,
-        tts_provider: Optional[str] = None,
-        task: Optional[str] = None,
-        prompt_file: Optional[str | Path] = None,
-        mode: str = "full",
-        warn_stop: bool = False,
-        *,
-        settings: Optional[RunSettings] = None,
-    ):
-        """Build a directory run from one settings value, or from the keywords.
+    def __init__(self, *, settings: RunSettings):
+        """Build a directory run from one settings value.
 
         Args:
             settings: everything this run was asked to do
                 (:class:`~audify.run_settings.RunSettings`). Its source is the
-                directory, so *directory_path* is not needed, and each file's
-                run is derived from it, so the whole directory is narrated by
-                one voice with one task.
+                directory, and each file's run is derived from it, so the
+                whole directory is narrated by one voice with one task.
 
-        Every other keyword is the older way of saying one setting; they are
-        gathered into a settings value when none is given.
+        Raises:
+            ValueError: the source is not a directory.
         """
-        if settings is not None:
-            directory_path = settings.source
-        if directory_path is None:
-            raise ValueError(
-                "A source directory is required, as a path or in the settings."
-            )
-        self.directory_path = Path(directory_path)
+        self.directory_path = Path(settings.source)
         if not self.directory_path.is_dir():
-            raise ValueError(f"Path is not a directory: {directory_path}")
+            raise ValueError(f"Path is not a directory: {self.directory_path}")
 
-        if settings is None:
-            settings = RunSettings.from_creator_keywords(
-                self.directory_path,
-                work_dir=output_dir,
-                language=language,
-                voice=voice,
-                voice_model=model_name,
-                tts_provider=tts_provider,
-                translate=translate,
-                task=task,
-                prompt_file=prompt_file,
-                llm_base_url=llm_base_url,
-                llm_model=llm_model,
-                save_text=save_text,
-                mode=mode,
-                confirm=confirm,
-                warn_stop=warn_stop,
-            )
         self.settings = settings
         self.mode = settings.mode
 
-        self.language = settings.narration.language or language
+        # A directory of articles carries no metadata to detect a language
+        # from, so a run that states none narrates in English.
+        self.language = settings.narration.language or "en"
         self.voice = settings.narration.voice
         self.model_name = settings.narration.voice_model
         self.translate = settings.narration.translate

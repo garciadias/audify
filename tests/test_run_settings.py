@@ -97,7 +97,7 @@ class TestDefaults:
         They pass the creator's own vocabulary, where ``confirm`` already
         means "ask", so nothing is inverted for them.
         """
-        from_keywords = RunSettings.from_creator_keywords(book, confirm=False)
+        from_keywords = RunSettings.from_options(book, confirm=False)
         from_cli = RunSettings.for_book(book, skip_confirmation=True)
 
         assert from_keywords == from_cli

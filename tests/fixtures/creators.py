@@ -12,6 +12,10 @@ and offline: the reader is a real reader over a tiny document under the test's
 own temporary directory, the LLM client is a double installed at the module
 boundary before the constructor can use it, and the TTS configuration stays
 lazy exactly as in production.
+
+A creator takes one :class:`~audify.run_settings.RunSettings`, so a test that
+wants a setting names it here and the builder puts it in that value; a test
+that wants the whole value its own way passes ``settings``.
 """
 
 import inspect
@@ -19,14 +23,15 @@ from pathlib import Path
 from typing import Any, Optional, Union
 from unittest.mock import MagicMock, patch
 
-from audify.audiobook_creator import AudiobookCreator
+from audify.audiobook_creator import AudiobookCreator, DirectoryAudiobookCreator
+from audify.run_settings import RunSettings
 from tests.fixtures.books import Chapter, make_epub
 
-# Which keywords go to the constructor; everything else is set on the finished
+# Which overrides name a run setting; everything else is set on the finished
 # object, which is how a test says "this run had already got that far".
-_INIT_KEYWORDS = frozenset(
-    inspect.signature(AudiobookCreator.__init__).parameters
-) - {"self", "path"}
+_SETTINGS_KEYWORDS = frozenset(
+    inspect.signature(RunSettings.from_options).parameters
+) - {"source"}
 
 DEFAULT_CHAPTER = Chapter(
     title="One",
@@ -49,6 +54,7 @@ def make_creator(
     *,
     cls: type = AudiobookCreator,
     source: Optional[Union[str, Path]] = None,
+    settings: Optional[RunSettings] = None,
     llm_client: Any = None,
     tts_config: Any = None,
     **overrides: Any,
@@ -60,44 +66,57 @@ def make_creator(
             output tree and the temporary directory all live under it.
         cls: AudiobookCreator or one of its subclasses.
         source: an existing EPUB or PDF. Defaults to :func:`tiny_epub`.
+        settings: the whole run settings value, for a test that builds it
+            through one of its adapters. The source and every other setting
+            then come from it, so no setting may be overridden as well.
         llm_client: the double that replaces LLMClient for the whole
             construction, so no run reaches a real endpoint. Defaults to a
             MagicMock.
         tts_config: pre-resolve the TTS configuration the provider would be
             asked for, instead of letting the first synthesis build it.
-        **overrides: constructor keywords go to the constructor; every other
-            name is set on the finished creator as an attribute, and must be
-            one the creator already has, so a misspelled keyword is refused
-            instead of becoming a stray attribute.
+        **overrides: a run setting (anything
+            :meth:`~audify.run_settings.RunSettings.from_options` names) goes
+            into the settings value; every other name is set on the finished
+            creator as an attribute, and must be one the creator already has,
+            so a misspelled setting is refused instead of becoming a stray
+            attribute.
 
-    The constructor leaves the library root unset unless a test asks for one,
-    because a run that publishes also enriches its metadata from the public
-    catalogues. Tests that want the enrichment path set ``library_root``
-    themselves and control the catalogue lookup.
+    The run publishes nothing unless a test asks for a library root, because a
+    run that publishes also enriches its metadata from the public catalogues.
+    Tests that want the enrichment path pass ``library_root`` and control the
+    catalogue lookup.
 
     Raises:
-        TypeError: an override is neither a constructor keyword nor an
-            attribute the finished creator has, so the test would have
-            configured nothing.
+        TypeError: an override is neither a run setting nor an attribute the
+            finished creator has, so the test would have configured nothing;
+            or a setting was named next to a whole ``settings`` value.
     """
     tmp_path = Path(tmp_path)
-    kwargs: dict[str, Any] = {
-        "output_dir": tmp_path / "output",
-        "confirm": False,
-    }
+    options: dict[str, Any] = {}
     attributes: dict[str, Any] = {}
     for name, value in overrides.items():
-        if name in _INIT_KEYWORDS:
-            kwargs[name] = value
+        if name in _SETTINGS_KEYWORDS:
+            options[name] = value
         else:
             attributes[name] = value
 
-    path = Path(source) if source is not None else tiny_epub(tmp_path)
+    if settings is None:
+        path = Path(source) if source is not None else tiny_epub(tmp_path)
+        options.setdefault("work_dir", tmp_path / "output")
+        options.setdefault("confirm", False)
+        settings = RunSettings.from_options(path, **options)
+    elif options:
+        named = ", ".join(sorted(options))
+        raise TypeError(
+            f"settings already says what this run is, so {named} cannot be "
+            "named as well: put it in the settings value"
+        )
+
     with patch(
         "audify.audiobook_creator.LLMClient",
         return_value=MagicMock() if llm_client is None else llm_client,
     ):
-        creator = cls(path=path, **kwargs)
+        creator = cls(settings=settings)
 
     if tts_config is not None:
         creator._tts_config = tts_config
@@ -105,7 +124,25 @@ def make_creator(
         if not hasattr(creator, name):
             raise TypeError(
                 f"{cls.__name__} has no attribute {name!r}: it is neither a "
-                "constructor keyword nor state the creator sets up itself"
+                "run setting nor state the creator sets up itself"
             )
         setattr(creator, name, value)
     return creator
+
+
+def make_directory_creator(
+    directory: Union[str, Path], **options: Any
+) -> DirectoryAudiobookCreator:
+    """Build a directory run through its real constructor.
+
+    Args:
+        directory: the folder of files to narrate.
+        **options: run settings, named as
+            :meth:`~audify.run_settings.RunSettings.from_options` names them
+            (``work_dir``, ``confirm``, ``mode``, ...). Defaults are the
+            defaults table's, as they are for a run started from an entry
+            point.
+    """
+    return DirectoryAudiobookCreator(
+        settings=RunSettings.from_options(directory, **options)
+    )

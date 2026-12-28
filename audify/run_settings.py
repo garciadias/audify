@@ -175,7 +175,7 @@ class RunSettings:
         """Settings for a book a person asked for on the command line.
 
         *keywords* are the settings themselves, named as
-        :meth:`from_creator_keywords` names them. The two parameters spelled
+        :meth:`from_options` names them. The two parameters spelled
         out here are the ones the command line words differently:
         ``--confirm/-y`` skips the question, so it is the negative of the
         ``confirm`` setting, and ``--graph`` chooses the pipeline rather than
@@ -203,7 +203,7 @@ class RunSettings:
                 "The fidelity check runs in the graph pipeline only; "
                 "ask for the graph as well."
             )
-        settings = cls.from_creator_keywords(
+        settings = cls.from_options(
             source_path,
             # The flag says "skip the question"; the run setting says "ask".
             # Inverted here and nowhere else.
@@ -246,7 +246,7 @@ class RunSettings:
                 raise ValueError(
                     "max_chapters applies to EPUB uploads only; a PDF is one chapter"
                 )
-        settings = cls.from_creator_keywords(
+        settings = cls.from_options(
             source_path,
             work_dir=work_dir,
             # The form's own voice default, which is not the command line's.
@@ -257,7 +257,7 @@ class RunSettings:
         return replace(settings, checks=replace(settings.checks, use_graph=use_graph))
 
     @classmethod
-    def from_creator_keywords(
+    def from_options(
         cls,
         source: str | Path,
         *,
@@ -281,15 +281,15 @@ class RunSettings:
         library_root: Optional[str | Path] = None,
         replace_item: bool = False,
     ) -> "RunSettings":
-        """Settings for a creator that was still built keyword by keyword.
+        """Settings named one option at a time, with the defaults filled in.
 
-        The creators accept one keyword per setting, and the entry points that
-        have not been moved yet still call them that way. This gathers those
-        keywords into the value, so a creator has one settings object however
-        it was built. It applies the invariants only: the rules that belong to
-        an entry point are checked by that entry point's adapter, because
-        these keywords never carried them. ``confirm`` here means "ask", as
-        the keyword does, not "skip the question" as the flag does.
+        This is the defaults table: one keyword per setting, the value every
+        entry point starts from and the only place a default is written down.
+        It applies the invariants only; the rules that belong to an entry
+        point are checked by that entry point's adapter, which is why
+        :meth:`for_book` and :meth:`for_upload` call this and add their own.
+        ``confirm`` here means "ask", not "skip the question" as the command
+        line flag does.
         """
         return cls(
             source=Path(source),
