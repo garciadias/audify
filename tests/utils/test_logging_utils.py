@@ -5,8 +5,11 @@ These exercise real loggers and real handlers. The previous suite mocked
 setup that discarded every INFO record stayed green (EDGE-19, bug B1).
 """
 
+import importlib
 import logging
 import os
+import pty
+import select
 import sys
 
 import pytest
@@ -15,16 +18,16 @@ from audify.utils.logging_utils import (
     LOGGER_NAME,
     configure_logging,
     get_logger,
-    setup_logging,
 )
+from audify.utils.progress import LINE_WIDTH
 
 
 @pytest.fixture
 def clean_logging():
     """Run with no handlers installed and restore the process state after.
 
-    The audify package configures logging on import, so without this the
-    tests would inherit (and then keep) the session's handlers.
+    The session's own handlers would otherwise be inherited (and then kept),
+    which hides what a call under test installed.
     """
     root_logger = logging.getLogger()
     audify_logger = logging.getLogger(LOGGER_NAME)
@@ -48,8 +51,8 @@ def _file_handlers(logger: logging.Logger) -> list[logging.Handler]:
     return [h for h in logger.handlers if isinstance(h, logging.FileHandler)]
 
 
-def _stream_handlers(logger: logging.Logger) -> list[logging.Handler]:
-    """Handlers writing to the current stdout, as configure_logging sees them.
+def _console_handlers(logger: logging.Logger) -> list[logging.Handler]:
+    """Handlers writing to the current stderr, where the spinner also writes.
 
     pytest attaches its own capture handlers to the root logger, so the
     test cannot simply count every StreamHandler.
@@ -59,7 +62,7 @@ def _stream_handlers(logger: logging.Logger) -> list[logging.Handler]:
         for h in logger.handlers
         if isinstance(h, logging.StreamHandler)
         and not isinstance(h, logging.FileHandler)
-        and getattr(h, "stream", None) is sys.stdout
+        and getattr(h, "stream", None) is sys.stderr
     ]
 
 
@@ -90,20 +93,60 @@ class TestConfigureLogging:
 
         assert logging.getLogger("audify.cli").isEnabledFor(logging.INFO)
 
-    def test_verbose_adds_a_stdout_handler_at_info(self, clean_logging, tmp_path):
-        """A verbose run also writes records to stdout."""
+    def test_verbose_adds_a_console_handler_at_info(self, clean_logging, tmp_path):
+        """A verbose run also writes records to the console, on stderr.
+
+        The progress spinner owns that stream, so records share a cursor
+        with it instead of being overwritten by the next frame.
+        """
         configure_logging(verbose=True, log_file=tmp_path / "audify.log")
 
-        stream_handlers = _stream_handlers(clean_logging)
-        assert len(stream_handlers) == 1
-        assert stream_handlers[0].level == logging.INFO
+        console_handlers = _console_handlers(clean_logging)
+        assert len(console_handlers) == 1
+        assert console_handlers[0].level == logging.INFO
 
-    def test_quiet_run_removes_the_stdout_handler(self, clean_logging, tmp_path):
+    def test_quiet_run_removes_the_console_handler(self, clean_logging, tmp_path):
         """A quiet run leaves the console free of log records."""
         configure_logging(verbose=True, log_file=tmp_path / "audify.log")
         configure_logging(verbose=False, log_file=tmp_path / "audify.log")
 
-        assert _stream_handlers(clean_logging) == []
+        assert _console_handlers(clean_logging) == []
+
+    def test_a_console_handler_of_the_caller_is_left_alone(
+        self, clean_logging, tmp_path
+    ):
+        """Only the handler this module installed is removed again."""
+        host_handler = logging.StreamHandler(sys.stderr)
+        clean_logging.addHandler(host_handler)
+
+        configure_logging(verbose=False, log_file=tmp_path / "audify.log")
+
+        assert host_handler in clean_logging.handlers
+
+    def test_a_record_clears_the_spinner_line_on_a_terminal(
+        self, clean_logging, tmp_path, monkeypatch
+    ):
+        """On a terminal, a record blanks the spinner's line before printing.
+
+        The spinner animates on stderr with a carriage return and no
+        newline, so without this the record lands beside the current frame
+        and the next frame paints over it.
+        """
+        read_fd, write_fd = pty.openpty()
+        terminal = os.fdopen(write_fd, "w")
+        monkeypatch.setattr(sys, "stderr", terminal)
+        try:
+            configure_logging(verbose=True, log_file=tmp_path / "audify.log")
+            logging.getLogger("audify.cli").info("chapter 1 script generated")
+            terminal.flush()
+            readable, _, _ = select.select([read_fd], [], [], 5)
+            written = os.read(read_fd, 4096).decode() if readable else ""
+        finally:
+            terminal.close()
+            os.close(read_fd)
+
+        assert written.startswith("\r" + " " * LINE_WIDTH + "\r")
+        assert "chapter 1 script generated" in written
 
     def test_repeated_calls_do_not_duplicate_handlers(self, clean_logging, tmp_path):
         """Entry points may configure logging more than once."""
@@ -111,16 +154,49 @@ class TestConfigureLogging:
         configure_logging(verbose=True, log_file=tmp_path / "audify.log")
 
         assert len(_file_handlers(clean_logging)) == 1
-        assert len(_stream_handlers(clean_logging)) == 1
+        assert len(_console_handlers(clean_logging)) == 1
 
-    def test_existing_file_handler_is_kept(self, clean_logging, tmp_path):
-        """A log file that is already open is not opened a second time."""
+    def test_open_log_file_is_kept_when_none_is_requested(
+        self, clean_logging, tmp_path, monkeypatch
+    ):
+        """With no file named, the caller's own log file stays in place."""
+        monkeypatch.chdir(tmp_path)
         existing = logging.FileHandler(tmp_path / "existing.log")
         clean_logging.addHandler(existing)
 
-        configure_logging(verbose=False, log_file=tmp_path / "audify.log")
+        configure_logging(verbose=False)
 
         assert _file_handlers(clean_logging) == [existing]
+        assert not (tmp_path / "audify.log").exists()
+
+    def test_requested_log_file_replaces_another_destination(
+        self, clean_logging, tmp_path
+    ):
+        """A named log file is the file that gets written.
+
+        The handler was previously installed only when no file handler was
+        open at all, so a caller that named a path got whichever file some
+        earlier call had opened.
+        """
+        clean_logging.addHandler(logging.FileHandler(tmp_path / "existing.log"))
+        requested = tmp_path / "chosen-by-caller.log"
+
+        configure_logging(verbose=False, log_file=requested)
+        logging.getLogger("audify.cli").info("chapter 1 synthesized")
+        for handler in _file_handlers(clean_logging):
+            handler.flush()
+
+        assert "chapter 1 synthesized" in requested.read_text()
+        assert "chapter 1 synthesized" not in (tmp_path / "existing.log").read_text()
+
+    def test_the_same_log_file_is_not_opened_twice(self, clean_logging, tmp_path):
+        """Naming the file that is already open changes nothing."""
+        configure_logging(verbose=False, log_file=tmp_path / "audify.log")
+        opened = _file_handlers(clean_logging)
+
+        configure_logging(verbose=False, log_file=tmp_path / "audify.log")
+
+        assert _file_handlers(clean_logging) == opened
 
     def test_verbosity_does_not_leak_into_the_environment(
         self, clean_logging, tmp_path, monkeypatch
@@ -140,44 +216,51 @@ class TestConfigureLogging:
 
         configure_logging(log_file=tmp_path / "audify.log")
 
-        assert len(_stream_handlers(clean_logging)) == 1
+        assert len(_console_handlers(clean_logging)) == 1
 
-    def test_custom_level_is_applied(self, clean_logging, tmp_path):
-        """The caller can ask for a level other than INFO."""
-        configure_logging(
-            verbose=False, log_file=tmp_path / "audify.log", level=logging.DEBUG
-        )
+    def test_requested_level_reaches_the_log_file(self, clean_logging, tmp_path):
+        """A DEBUG record lands in the file when DEBUG is what was asked for.
+
+        Asserting only ``isEnabledFor`` would pass while the record was
+        dropped by a handler or by an ancestor's level.
+        """
+        log_file = tmp_path / "audify.log"
+
+        configure_logging(verbose=False, log_file=log_file, level=logging.DEBUG)
+        logging.getLogger("audify.cli").debug("chapter 1 scored 0.42")
+        for handler in _file_handlers(clean_logging):
+            handler.flush()
+
+        assert "chapter 1 scored 0.42" in log_file.read_text()
+
+    def test_environment_supplies_the_default_level(
+        self, clean_logging, tmp_path, monkeypatch
+    ):
+        """An unstated level falls back to AUDIFY_LOG_LEVEL."""
+        monkeypatch.setenv("AUDIFY_LOG_LEVEL", "debug")
+
+        configure_logging(verbose=False, log_file=tmp_path / "audify.log")
 
         assert logging.getLogger("audify.cli").isEnabledFor(logging.DEBUG)
 
-
-class TestSetupLogging:
-    """The helper modules use to get their logger."""
-
-    def test_returns_logger_for_explicit_module_name(
+    def test_numeric_environment_level_is_accepted(
         self, clean_logging, tmp_path, monkeypatch
     ):
-        monkeypatch.chdir(tmp_path)
+        """AUDIFY_LOG_LEVEL also takes the numeric form logging uses."""
+        monkeypatch.setenv("AUDIFY_LOG_LEVEL", str(logging.WARNING))
 
-        logger = setup_logging(module_name="audify.test_module")
+        configure_logging(verbose=False, log_file=tmp_path / "audify.log")
 
-        assert logger.name == "audify.test_module"
+        assert not logging.getLogger("audify.cli").isEnabledFor(logging.INFO)
 
-    def test_detects_the_calling_module(self, clean_logging, tmp_path, monkeypatch):
-        monkeypatch.chdir(tmp_path)
+    def test_unknown_environment_level_is_refused(
+        self, clean_logging, tmp_path, monkeypatch
+    ):
+        """A level nobody can honour is reported, not silently ignored."""
+        monkeypatch.setenv("AUDIFY_LOG_LEVEL", "chatty")
 
-        logger = setup_logging()
-
-        assert logger.name == __name__
-
-    def test_configures_logging(self, clean_logging, tmp_path, monkeypatch):
-        """Importing a module is enough to get a usable log file."""
-        monkeypatch.chdir(tmp_path)
-
-        setup_logging(module_name="audify.test_module")
-
-        assert len(_file_handlers(clean_logging)) == 1
-        assert logging.getLogger("audify.test_module").isEnabledFor(logging.INFO)
+        with pytest.raises(ValueError, match="AUDIFY_LOG_LEVEL"):
+            configure_logging(verbose=False, log_file=tmp_path / "audify.log")
 
 
 class TestGetLogger:
@@ -188,3 +271,40 @@ class TestGetLogger:
 
     def test_detects_the_calling_module(self):
         assert get_logger().name == __name__
+
+    def test_installs_no_handlers(self, clean_logging, tmp_path, monkeypatch):
+        """Asking for a logger is not asking for a logging configuration."""
+        monkeypatch.chdir(tmp_path)
+        host_handler = logging.StreamHandler(sys.stdout)
+        clean_logging.addHandler(host_handler)
+
+        get_logger("audify.test_module")
+
+        assert host_handler in clean_logging.handlers
+        assert _file_handlers(clean_logging) == []
+        assert logging.getLogger(LOGGER_NAME).level == logging.NOTSET
+
+
+class TestImportSideEffects:
+    """What an audify import is allowed to do to the importing process."""
+
+    def test_importing_a_module_leaves_host_logging_alone(
+        self, clean_logging, tmp_path, monkeypatch
+    ):
+        """An embedding application keeps the handlers and level it chose.
+
+        Module level ``configure_logging()`` used to remove the host's
+        console handler, pin the ``audify`` logger at INFO (which makes the
+        package's own DEBUG records unreachable from the root logger) and
+        open ``audify.log`` in whatever directory the host started in.
+        """
+        monkeypatch.chdir(tmp_path)
+        host_handler = logging.StreamHandler(sys.stdout)
+        clean_logging.addHandler(host_handler)
+
+        importlib.reload(importlib.import_module("audify.prompts.manager"))
+
+        assert host_handler in clean_logging.handlers
+        assert _file_handlers(clean_logging) == []
+        assert logging.getLogger(LOGGER_NAME).level == logging.NOTSET
+        assert not (tmp_path / "audify.log").exists()

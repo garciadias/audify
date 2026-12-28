@@ -8,12 +8,15 @@ them with::
     uv run pytest -m integration tests/integration
 """
 
+from pathlib import Path
+
 import pytest
+
+DIRECTORY = Path(__file__).resolve().parent
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     """Mark every test collected from this directory as ``integration``."""
-    directory = __file__.rsplit("/", 1)[0]
     for item in items:
-        if str(item.fspath).startswith(directory):
+        if DIRECTORY in Path(item.path).resolve().parents:
             item.add_marker(pytest.mark.integration)
