@@ -7,7 +7,9 @@ with the pipeline mocked at the creator boundary, so that de-duplicating
 the branches can be shown not to change what a user sees.
 """
 
+import logging
 import os
+from collections.abc import Iterator
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -52,6 +54,25 @@ def no_leaked_spinner() -> None:
     progress._stop_all()
 
 
+@pytest.fixture
+def restored_log_handlers() -> Iterator[None]:
+    """Undo the handlers a verbose run installs on the root logger.
+
+    configure_logging adds its console handler to the root logger, which
+    is global, so without this a verbose case keeps writing into the
+    stdout this test captured long after the test has ended.
+    """
+    root_logger = logging.getLogger()
+    handlers_before = list(root_logger.handlers)
+
+    yield
+
+    added = [h for h in root_logger.handlers if h not in handlers_before]
+    root_logger.handlers[:] = handlers_before
+    for handler in added:
+        handler.close()
+
+
 def _book(tmp_path: Path) -> Path:
     book = tmp_path / "book.epub"
     book.write_text("epub bytes")
@@ -88,7 +109,8 @@ def _run_directory(args: list[str], creator: Mock) -> Result:
         return CliRunner().invoke(cli, args)
 
 
-def _settings_block(first_line: str, extra: list[str]) -> list[str]:
+def _settings_lines(first_line: str, extra: list[str]) -> list[str]:
+    """The settings lines themselves, without the rules framing them."""
     return [
         first_line,
         "Language: en",
@@ -97,8 +119,11 @@ def _settings_block(first_line: str, extra: list[str]) -> list[str]:
         "Task: audiobook",
         "Mode: full",
         *extra,
-        RULE,
     ]
+
+
+def _settings_block(first_line: str, extra: list[str]) -> list[str]:
+    return [*_settings_lines(first_line, extra), RULE]
 
 
 def _completion_block(output: Path, m4b: Path | None) -> list[str]:
@@ -106,6 +131,17 @@ def _completion_block(output: Path, m4b: Path | None) -> list[str]:
     if m4b is not None:
         lines.append(f"M4B file: {m4b}")
     lines.append(f"Output directory: {output}")
+    lines.append(RULE)
+    return lines
+
+
+def _mirrored_completion(
+    output: Path, m4b: Path | None, message: str
+) -> list[str]:
+    """The completion lines as the log mirrors them, in the log's order."""
+    lines = ["", RULE, message, f"Output directory: {output}"]
+    if m4b is not None:
+        lines.append(f"M4B file: {m4b}")
     lines.append(RULE)
     return lines
 
@@ -479,3 +515,73 @@ def test_missing_input_path_is_rejected(tmp_path: Path) -> None:
     assert result.exit_code == 1
     assert result.stdout == ""
     assert result.stderr == f"Error: Path '{missing}' does not exist.\n"
+
+
+def test_verbose_single_file_run_mirrors_the_whole_settings_block(
+    tmp_path: Path, restored_log_handlers: None
+) -> None:
+    """A verbose file run prints each block before its mirrored copy.
+
+    Under --verbose the log also reaches the console, so the console
+    carries every settings line twice: once echoed, once mirrored. The
+    assertion is on the mixed console stream, which keeps the order of
+    the two passes whichever stream the log handler writes to.
+    """
+    book = tmp_path / "book.pdf"
+    book.write_text("pdf bytes")
+    output = _output_with_m4b(tmp_path)
+    creator = Mock()
+    creator.synthesize.return_value = str(output)
+
+    result = _run_file([str(book), "--verbose", "--chapters", "3-5"], creator)
+
+    assert result.exit_code == 0
+    warning = "Warning: --chapters applies to EPUB only; ignored."
+    assert result.output == _expected(
+        [
+            RULE,
+            *_settings_block(f"Source file: {book}", [warning]),
+            *_settings_lines(f"Source file: {book}", [warning]),
+            *_completion_block(output, output / "book.m4b"),
+            *_mirrored_completion(
+                output, output / "book.m4b", "Audiobook creation complete!"
+            ),
+        ]
+    )
+
+
+def test_verbose_directory_run_mirrors_the_whole_settings_block(
+    tmp_path: Path, restored_log_handlers: None
+) -> None:
+    """A verbose directory run mirrors its header and its settings too."""
+    directory = _book_directory(tmp_path)
+    output = _output_with_m4b(tmp_path)
+    creator = Mock()
+    creator.synthesize.return_value = str(output)
+
+    result = _run_directory(
+        [str(directory), "--verbose", "--chapters", "2-4"], creator
+    )
+
+    assert result.exit_code == 0
+    warning = (
+        "Warning: --chapters applies to a single EPUB and is ignored "
+        "in directory mode."
+    )
+    header = "Directory Mode: Processing multiple files"
+    assert result.output == _expected(
+        [
+            RULE,
+            DIRECTORY_BANNER,
+            RULE,
+            *_settings_block(f"Source directory: {directory}", [warning]),
+            header,
+            *_settings_lines(f"Source directory: {directory}", [warning]),
+            *_completion_block(output, output / "book.m4b"),
+            *_mirrored_completion(
+                output,
+                output / "book.m4b",
+                "Directory audiobook creation complete!",
+            ),
+        ]
+    )
