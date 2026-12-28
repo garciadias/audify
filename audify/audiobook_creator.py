@@ -101,8 +101,14 @@ _DEFAULT_LLM_PARAMS: dict[str, Any] = {
 # prose without hitting the output cap.
 _MAX_WORDS_PER_LLM_CHUNK = 2500
 
-# Below this many words a chapter is treated as suspiciously short: too thin
-# to be worth an LLM pass, and worth flagging in the word-count table.
+# Below this many words the creator treats a chapter's own text as too thin
+# to be worth a generated script: it warns, narrates the cleaned text as it
+# stands, and marks the chapter SHORT in the word-count table. The QA graph
+# has a threshold of its own for a different question: its
+# SCRIPT_VALIDITY_MIN_WORDS, in audify/qa/nodes/script_validity.py, decides
+# whether a generated script is worth an LLM validity call. Same number
+# today, two knobs on purpose, so tuning LLM spend does not change which
+# chapters are warned about.
 _MIN_CHAPTER_WORDS = 200
 
 logger = get_logger(__name__)

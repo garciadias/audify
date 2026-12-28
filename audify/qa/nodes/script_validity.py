@@ -241,9 +241,12 @@ def _skip_judge_by_duration(script: str) -> bool:
     before TTS.
     """
     word_count = len(script.split())
-    # Skip the LLM judge if the script has at least 200 words — a summary
-    # is almost certainly shorter than this. Configurable via env var for
-    # tuning without code changes.
+    # This knob decides LLM spend and nothing else: a script of at least this
+    # many words is obviously a real narration, so it skips the judge, and a
+    # shorter one is paid for a judgement. The creator's own
+    # _MIN_CHAPTER_WORDS (audify/audiobook_creator.py) answers a different
+    # question, whether a chapter's source text is too thin to be worth a
+    # generated script at all. Same number today, two knobs on purpose.
     min_words = int(__import__("os").environ.get("SCRIPT_VALIDITY_MIN_WORDS", "200"))
     return word_count >= min_words
 
