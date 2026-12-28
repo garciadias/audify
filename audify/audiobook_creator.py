@@ -116,6 +116,23 @@ def _env_flag(name: str, default: bool = False) -> bool:
     return raw.strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _episode_number(mp3_file: Path, fallback: int) -> int:
+    """The number in ``episode_<n>.mp3``, or *fallback* when it has none.
+
+    Chapter titles and markers are keyed by the episode number, not by the
+    position of the file in the folder listing, so a run that lost an episode
+    does not move every later chapter onto the previous chapter's title.
+    """
+    try:
+        return int(mp3_file.stem.split("_")[1])
+    except (IndexError, ValueError):
+        logger.warning(
+            f"{mp3_file.name} carries no episode number; "
+            f"using its position ({fallback}) instead."
+        )
+        return fallback
+
+
 def clean_text_for_audiobook(text: str) -> str:
     """Remove references, citations, and academic formatting from text."""
     text = str(text)
@@ -1720,14 +1737,21 @@ class AudiobookCreator(BaseSynthesizer):
                 track(episode_mp3_files, description="Combining Episodes")
             ):
                 try:
+                    # Parsed before the audio is appended, so a file without a
+                    # number keeps its chapter entry and its offset.
+                    episode_number = _episode_number(mp3_file, i + 1)
                     audio = AudioSegment.from_mp3(mp3_file)
                     combined_audio += audio
                     duration_s = len(audio) / 1000.0
                     current_start_time_ms = self._log_episode_metadata(
-                        i + 1,
+                        episode_number,
                         current_start_time_ms,
                         duration_s,
-                        chapter_title=titles[i] if i < len(titles) else None,
+                        chapter_title=(
+                            titles[episode_number - 1]
+                            if 0 < episode_number <= len(titles)
+                            else None
+                        ),
                     )
                 except CouldntDecodeError:
                     logger.error(

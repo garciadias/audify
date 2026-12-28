@@ -13,6 +13,7 @@ from unittest.mock import MagicMock, Mock, mock_open, patch
 
 import pytest
 from ebooklib import epub
+from pydub import AudioSegment
 
 from audify.audiobook_creator import (
     AudiobookCreator,
@@ -2416,6 +2417,63 @@ class TestTranslatedTitles:
             creator.synthesize_episode(body, 1, title="第一章 变局与重构")
         assert "EN 第一章 变局与重构." in tts.texts
         assert not [t for t in tts.texts if "EN EN" in t]
+
+
+def _chapter_entries(metadata_path: Path) -> list[tuple[int, str]]:
+    """(start in ms, title) of every chapter entry in an FFmpeg metadata file."""
+    blocks = metadata_path.read_text(encoding="utf-8").split("[CHAPTER]")[1:]
+    entries = []
+    for block in blocks:
+        fields = dict(
+            line.split("=", 1) for line in block.strip().splitlines() if "=" in line
+        )
+        entries.append((int(fields["START"]), fields["title"]))
+    return entries
+
+
+def _single_m4b_chapters(
+    creator: AudiobookEpubCreator, numbers: list[str], titles: list[str]
+) -> list[tuple[int, str]]:
+    """Combine one second episodes named *numbers* and read back the markers."""
+    creator.chapter_titles = titles
+    creator.temp_m4b_path = creator.audiobook_path / "book.tmp.m4b"
+    creator.final_m4b_path = creator.audiobook_path / "book.m4b"
+    creator._initialize_metadata_file()
+    episodes = []
+    for number in numbers:
+        path = creator.episodes_path / f"episode_{number}.mp3"
+        AudioSegment.silent(duration=1000).export(str(path), format="mp3")
+        episodes.append(path)
+    creator._create_single_m4b(sorted(episodes))
+    return _chapter_entries(creator.metadata_path)
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
+class TestSingleM4bChapterTitles:
+    """Chapter titles follow the episode number, not the position in the folder."""
+
+    def test_a_missing_episode_does_not_shift_the_later_titles(self, tmp_path):
+        """Episode 2 failed, so only 001 and 003 were written."""
+        creator = _creator(tmp_path, None)
+        entries = _single_m4b_chapters(
+            creator, ["001", "003"], ["One", "Two", "Three"]
+        )
+        assert [title for _, title in entries] == ["One", "Three"]
+
+    def test_a_complete_run_titles_every_episode(self, tmp_path):
+        creator = _creator(tmp_path, None)
+        entries = _single_m4b_chapters(
+            creator, ["001", "002", "003"], ["One", "Two", "Three"]
+        )
+        assert [title for _, title in entries] == ["One", "Two", "Three"]
+
+    def test_a_file_without_a_number_keeps_its_entry_and_its_offset(self, tmp_path):
+        """A stray episode_.mp3 sorts first; its audio is counted either way."""
+        creator = _creator(tmp_path, None)
+        entries = _single_m4b_chapters(creator, ["", "001"], ["One", "Two"])
+        assert len(entries) == 2
+        # The second entry starts after the stray file, not at zero.
+        assert entries[1][0] >= 1000
 
 
 class _RecordingTTS(TTSAPIConfig):
