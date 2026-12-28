@@ -378,12 +378,7 @@ class AudiobookCreator(BaseSynthesizer):
 
     # Class-level default so tests that bypass __init__ still have a valid mode.
     mode: str = "full"
-    # Number of M4B parts in the current run; None until a long book is split.
-    _chunk_count: Optional[int] = None
-    # Finished M4B files (one, or every Part) and the published Library item.
-    m4b_outputs: List[Path] = []
     library_root: Optional[Path] = None
-    published_item: Optional[Path] = None
 
     def __init_progress(self) -> None:
         """Initialize progress indicator if not already done."""
@@ -521,6 +516,12 @@ class AudiobookCreator(BaseSynthesizer):
         else:
             self.cover_image_path = None
         self.chapter_titles: List[str] = []
+        # Run state. Nothing is produced or published until create_m4b runs:
+        # the number of Parts a long book was split into, the finished M4B
+        # files (one, or every Part) and the Library item they were published as.
+        self._chunk_count: Optional[int] = None
+        self.m4b_outputs: List[Path] = []
+        self.published_item: Optional[Path] = None
         self.book_metadata = self._build_book_metadata()
 
     def _build_book_metadata(self) -> BookMetadata:
@@ -755,16 +756,14 @@ class AudiobookCreator(BaseSynthesizer):
         logger.info(f"Chapter {chapter_number} title: {chapter_title}")
 
         # Check if episode MP3 already exists - if so, skip script generation
-        episodes_path = getattr(self, "episodes_path", None)
-        if episodes_path is not None:
-            episode_mp3_path = episodes_path / f"episode_{chapter_number:03d}.mp3"
-            if episode_mp3_path.exists():
-                logger.info(
-                    f"Episode {chapter_number} MP3 already exists, "
-                    "skipping script generation."
-                )
-                self.chapter_titles.append(chapter_title)
-                return ""
+        episode_mp3_path = self.episodes_path / f"episode_{chapter_number:03d}.mp3"
+        if episode_mp3_path.exists():
+            logger.info(
+                f"Episode {chapter_number} MP3 already exists, "
+                "skipping script generation."
+            )
+            self.chapter_titles.append(chapter_title)
+            return ""
 
         script_path = self.scripts_path / f"episode_{chapter_number:03d}_script.txt"
         if script_path.exists() and not self.confirm:
@@ -786,7 +785,7 @@ class AudiobookCreator(BaseSynthesizer):
             f"Cleaned length: {len(cleaned_text.split())} words"
         )
 
-        if getattr(self, "_requires_llm", True) is False:
+        if not self._requires_llm:
             logger.info(
                 f"Skipping LLM for task '{self.task_name}', "
                 "using cleaned text directly"
@@ -1719,7 +1718,7 @@ class AudiobookCreator(BaseSynthesizer):
             self.temp_m4b_path,
             self.metadata_path,
             self.final_m4b_path,
-            getattr(self, "cover_image_path", None),
+            self.cover_image_path,
         )
         logger.info(f"M4B audiobook created: {self.final_m4b_path}")
 

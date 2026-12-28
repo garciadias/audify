@@ -221,6 +221,7 @@ class TestAudiobookCreatorCoverage:
 
         creator = AudiobookCreator.__new__(AudiobookCreator)
         creator.scripts_path = Path("/fake/scripts")
+        creator.episodes_path = Path("/fake/episodes")
         creator.confirm = False
         creator.save_text = False
         creator.translate = None
@@ -249,6 +250,7 @@ class TestAudiobookCreatorCoverage:
 
         creator = AudiobookCreator.__new__(AudiobookCreator)
         creator.scripts_path = Path("/fake/scripts")
+        creator.episodes_path = Path("/fake/episodes")
         creator.confirm = False
         creator.save_text = False
         creator.translate = None
@@ -314,6 +316,7 @@ class TestAudiobookCreatorCoverage:
         creator = AudiobookCreator.__new__(AudiobookCreator)
         creator.chapter_titles = []
         creator.metadata_path = Path("/fake/chapters.txt")
+        creator.cover_image_path = None
 
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp_m4b = Path(tmpdir) / "test.tmp.m4b"
