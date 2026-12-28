@@ -2254,11 +2254,11 @@ class TestM4bBuilderCoverage:
 # --- Translated titles (--translate) ----------------------------------------
 
 
-def _chinese_epub(path: Path) -> Path:
+def _chinese_epub(path: Path, declared: str = "zh") -> Path:
     book = epub.EpubBook()
     book.set_identifier("chandou")
     book.set_title("缠斗")
-    book.set_language("zh")
+    book.set_language(declared)
     book.add_author("翟东升")
     chapters = []
     for n, heading in enumerate(["第一章 变局与重构", "第二章 美国根源"], 1):
@@ -2278,12 +2278,14 @@ def _fake_translate(sentence, model=None, src_lang=None, tgt_lang=None, **_):
     return sentence if src_lang == tgt_lang else f"EN {sentence}"
 
 
-def _creator(tmp_path: Path, translate: Optional[str]) -> AudiobookEpubCreator:
+def _creator(
+    tmp_path: Path, translate: Optional[str], declared: str = "zh"
+) -> AudiobookEpubCreator:
     with patch(
-        "audify.audiobook_creator.translate_sentence", side_effect=_fake_translate
+        "audify.audiobook_creator.translate_text", side_effect=_fake_translate
     ):
         return AudiobookEpubCreator(
-            path=str(_chinese_epub(tmp_path / "chandou.epub")),
+            path=str(_chinese_epub(tmp_path / "chandou.epub", declared=declared)),
             language="zh",
             translate=translate,
             llm_model="api:test/model",
@@ -2307,7 +2309,7 @@ class TestTranslatedTitles:
         creator = _creator(tmp_path, "en")
         creator.chapter_titles = ["第一章 变局与重构", "第二章 美国根源"]
         with patch(
-            "audify.audiobook_creator.translate_sentence", side_effect=_fake_translate
+            "audify.audiobook_creator.translate_text", side_effect=_fake_translate
         ) as llm:
             assert creator.published_chapter_titles() == [
                 "EN 第一章 变局与重构",
@@ -2351,6 +2353,10 @@ class TestTranslatedTitles:
         tts = _RecordingTTS()
         creator._tts_config = tts
         with (
+            patch(
+                "audify.audiobook_creator.translate_text",
+                side_effect=_fake_translate,
+            ),
             patch(
                 "audify.audiobook_creator.translate_sentence",
                 side_effect=_fake_translate,

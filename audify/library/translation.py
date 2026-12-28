@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Callable, Sequence
 
 from audify.library.metadata import BookMetadata
+from audify.translate import TranslationError
 
 logger = logging.getLogger(__name__)
 
@@ -38,9 +39,11 @@ class TitleTranslator:
     """Translate short texts once per book, through a cache file.
 
     *translate* sends one text to the LLM and returns its translation; it
-    returns the text unchanged (or nothing) when the LLM fails, as
-    ``translate_sentence`` does. Such a result is returned but not cached, so
-    the next run asks again instead of keeping the untranslated text.
+    raises ``TranslationError`` when the LLM cannot, as ``translate_text``
+    does. Every result is cached, including one equal to the source text (a
+    numeral, a proper noun, a heading already in the target language). Only a
+    real error is left uncached, so the next run asks again instead of keeping
+    the untranslated text for good.
     """
 
     def __init__(self, cache_path: Path, translate: Callable[[str], str]):
@@ -76,9 +79,13 @@ class TitleTranslator:
             return text
         if text in self._texts:
             return self._texts[text]
-        translated = (self._translate(text) or "").strip()
-        if not translated or translated == text.strip():
-            logger.warning(f"No translation for {text!r}; keeping it as is.")
+        try:
+            translated = self._translate(text).strip()
+        except TranslationError as e:
+            logger.warning(f"No translation for {text!r}: {e}. Keeping it as is.")
+            return text
+        if not translated:
+            logger.warning(f"Empty translation for {text!r}; keeping it as is.")
             return text
         self._texts[text] = translated
         self._save()

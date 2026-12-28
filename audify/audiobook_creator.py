@@ -50,7 +50,7 @@ from audify.library.translation import (
 from audify.readers.ebook import EpubReader
 from audify.readers.pdf import PdfReader
 from audify.text_to_speech import BaseSynthesizer, TTSSynthesisError
-from audify.translate import translate_sentence
+from audify.translate import translate_sentence, translate_text
 from audify.utils.api_config import (
     CommercialAPIConfig,
     KokoroTTSConfig,
@@ -608,7 +608,7 @@ class AudiobookCreator(BaseSynthesizer):
         source = self.language
 
         def translate(text: str) -> str:
-            return translate_sentence(
+            return translate_text(
                 text,
                 model=self.llm_model,
                 src_lang=source,

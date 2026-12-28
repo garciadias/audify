@@ -8,18 +8,22 @@ from audify.library.translation import (
     translate_metadata,
     translation_cache_path,
 )
+from audify.translate import TranslationError
 
 
 class FakeLLM:
     """The translation boundary: records each text it is asked to translate."""
 
-    def __init__(self, replies: dict[str, str] | None = None):
+    def __init__(self, replies: dict[str, str | TranslationError] | None = None):
         self.calls: list[str] = []
-        self.replies = replies or {}
+        self.replies: dict[str, str | TranslationError] = replies or {}
 
     def __call__(self, text: str) -> str:
         self.calls.append(text)
-        return self.replies.get(text, f"EN {text}")
+        reply = self.replies.get(text, f"EN {text}")
+        if isinstance(reply, TranslationError):
+            raise reply
+        return reply
 
 
 def _cache(path) -> dict:
@@ -57,13 +61,34 @@ def test_an_edited_cache_entry_is_used_as_written(tmp_path):
     assert llm.calls == []
 
 
-@pytest.mark.parametrize("reply", ["", "   ", "第一章"])
-def test_a_failed_translation_keeps_the_source_and_is_not_cached(tmp_path, reply):
-    """translate_sentence returns the source text when the LLM fails."""
+def test_a_translation_error_keeps_the_source_and_is_not_cached(tmp_path):
+    """An unusable LLM must not pin the untranslated text in the cache."""
+    path = translation_cache_path(tmp_path, "en")
+    llm = FakeLLM({"第一章": TranslationError("Ollama is unreachable")})
+    assert TitleTranslator(path, llm).translate("第一章") == "第一章"
+    assert not path.exists() or "第一章" not in _cache(path)
+    # The next run asks again instead of keeping the source text for good.
+    assert TitleTranslator(path, FakeLLM()).translate("第一章") == "EN 第一章"
+
+
+@pytest.mark.parametrize("reply", ["", "   "])
+def test_an_empty_reply_keeps_the_source_and_is_not_cached(tmp_path, reply):
     path = translation_cache_path(tmp_path, "en")
     llm = FakeLLM({"第一章": reply})
     assert TitleTranslator(path, llm).translate("第一章") == "第一章"
     assert not path.exists() or "第一章" not in _cache(path)
+
+
+@pytest.mark.parametrize("title", ["1", "Kafka", "III"])
+def test_a_title_that_translates_to_itself_is_asked_once(tmp_path, title):
+    """Numerals, proper nouns and headings already in the target language."""
+    path = translation_cache_path(tmp_path, "en")
+    llm = FakeLLM({title: title})
+    assert TitleTranslator(path, llm).translate_all([title, title]) == [title, title]
+    # Resumes, synthesize-only runs and re-publishes make no further calls.
+    assert TitleTranslator(path, llm).translate(title) == title
+    assert llm.calls == [title]
+    assert _cache(path) == {title: title}
 
 
 def test_a_corrupt_cache_is_ignored_with_a_warning(tmp_path, caplog):
