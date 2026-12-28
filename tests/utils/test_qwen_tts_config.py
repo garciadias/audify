@@ -221,6 +221,32 @@ class TestQwenTTSConfig:
 
     @patch("time.sleep")
     @patch("audify.utils.api_config.requests.get")
+    def test_health_probe_survives_an_extreme_retry_count(
+        self, mock_get, mock_sleep, monkeypatch
+    ):
+        """A retry count past 1025 still answers False instead of raising.
+
+        The shared backoff doubles its delay once per attempt, so a count
+        high enough to push the doubling past the largest float made the
+        probe raise out of is_available rather than report the server as
+        unavailable.
+        """
+        import requests
+
+        monkeypatch.setenv("QWEN_HEALTH_RETRIES", "1026")
+        mock_get.side_effect = requests.ConnectionError("connection refused")
+
+        config = QwenTTSConfig()
+        assert config.health_retries == 1026
+        assert config.is_available() is False
+        assert mock_get.call_count == 1026
+
+        delays = [call.args[0] for call in mock_sleep.call_args_list]
+        assert len(delays) == 1025
+        assert max(delays) <= _HEALTH_MAX_RETRY_DELAY
+
+    @patch("time.sleep")
+    @patch("audify.utils.api_config.requests.get")
     def test_health_probe_exhaustion_is_not_logged_as_an_error(
         self, mock_get, mock_sleep, caplog
     ):

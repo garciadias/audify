@@ -6,6 +6,7 @@ across different modules that interact with external APIs.
 """
 
 import logging
+import math
 import os
 import random
 import re
@@ -264,8 +265,22 @@ def _is_retriable_botocore_client_error(exc: BaseException) -> bool:
 def _compute_backoff_delay(
     retry_delay: float, attempt: int, max_delay: float = _MAX_RETRY_DELAY
 ) -> float:
-    """Compute exponential backoff delay with jitter, capped at *max_delay*."""
-    exponential = retry_delay * (2 ** (attempt - 1))
+    """Compute exponential backoff delay with jitter, capped at *max_delay*.
+
+    The doubling stops as soon as it reaches *max_delay* rather than being
+    computed in full and capped afterwards. The exponent is an attempt
+    number and the retry count is a setting (``QWEN_HEALTH_RETRIES``), so
+    past attempt 1025 the doubled delay no longer fits in a float and
+    growing it first raised ``OverflowError`` in place of a sleep at the
+    ceiling.
+    """
+    if retry_delay <= 0:
+        return 0.0
+    doublings_to_ceiling = math.ceil(
+        math.log2(max(max_delay, retry_delay) / retry_delay)
+    )
+    doublings = min(max(attempt - 1, 0), doublings_to_ceiling)
+    exponential = retry_delay * (2**doublings)
     jitter = random.uniform(0, retry_delay)
     return min(exponential + jitter, max_delay)
 
