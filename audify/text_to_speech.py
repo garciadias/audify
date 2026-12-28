@@ -37,7 +37,7 @@ from audify.utils.constants import (
     TTS_API_BASE_URL,
     TTS_MODEL,
 )
-from audify.utils.logging_utils import setup_logging
+from audify.utils.logging_utils import get_logger
 from audify.utils.m4b_builder import (
     append_chapter_metadata,
     assemble_m4b,
@@ -50,7 +50,7 @@ from audify.utils.text import (
 )
 
 # Configure logging
-logger = setup_logging(module_name=__name__)
+logger = get_logger(__name__)
 
 # Maximum fraction of sentences that may fail before the pipeline aborts.
 _MAX_BATCH_FAILURE_RATE = 0.05
@@ -448,12 +448,15 @@ class BaseSynthesizer:
         title: Optional[str],
         output_wav_path: Path,
         pause_ms: int = CHAPTER_TITLE_PAUSE_MS,
+        translate_title: bool = True,
     ) -> None:
         """Prepend a spoken *title* followed by a short pause to *output_wav_path*.
 
         Announcing the chapter title (and pausing briefly afterwards) tells the
         listener a new chapter has started. When translation is enabled the
-        title is translated so the announcement matches the narration language.
+        title is translated so the announcement matches the narration language,
+        unless *translate_title* is False because the caller passes a title
+        that is already translated.
 
         Best-effort: any synthesis or audio-processing failure is logged and
         leaves the already-synthesized chapter audio untouched.
@@ -468,7 +471,7 @@ class BaseSynthesizer:
             )
             return
 
-        if self.translate and self.language:
+        if translate_title and self.translate and self.language:
             try:
                 announcement = translate_sentence(
                     sentence=announcement,
@@ -985,6 +988,7 @@ class VoiceSamplesSynthesizer:
         """Get available models and voices from Kokoro API."""
         from audify.utils.api_config import (
             KokoroTTSConfig,
+            ProviderRequestError,
             _retry_request,
             parse_voice_list,
         )
@@ -1016,7 +1020,7 @@ class VoiceSamplesSynthesizer:
                 _fetch,
                 api_name=f"Kokoro API ({TTS_API_BASE_URL})",
             )
-        except RuntimeError:
+        except ProviderRequestError:
             return [], []
 
     def _create_sample_for_combination(

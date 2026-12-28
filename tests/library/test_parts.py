@@ -3,6 +3,8 @@
 import pytest
 
 from audify.library.adopt import read_chapters
+from audify.library.assembly import chapter_marks, episode_tracks
+from audify.utils.constants import MAX_PART_HOURS
 from tests.fixtures.audio import aac_track, m4b_tags, silent_mp3
 from tests.fixtures.capabilities import needs_ffmpeg
 from tests.fixtures.creators import make_creator
@@ -15,6 +17,17 @@ def _episodes(tmp_path, *durations):
     for number, seconds in enumerate(durations, start=1):
         silent_mp3(episodes / f"episode_{number:03d}.mp3", seconds)
     return episodes
+
+
+def test_the_published_split_threshold_is_fourteen_hours():
+    """Pin the threshold, because six user-facing strings restate it.
+
+    audify/text_to_speech.py and audify/audiobook_creator.py write "14 hours"
+    into log lines and messages rather than deriving it from the constant, so
+    moving MAX_PART_HOURS without this test leaves those strings wrong and
+    nothing else notices.
+    """
+    assert MAX_PART_HOURS == 14.0
 
 
 @needs_ffmpeg
@@ -152,3 +165,23 @@ def test_reusing_a_temporary_m4b_keeps_the_chapter_marks(tmp_path):
 
     m4b = creator.audiobook_path / f"{creator.file_name}.m4b"
     assert [mark.title for mark in read_chapters(m4b)] == ["Opening", "Ending"]
+
+
+@needs_ffmpeg
+def test_an_episode_without_a_number_keeps_its_audio_and_its_chapter(tmp_path):
+    """A stray episode_.mp3 sorts first: it is titled by its position.
+
+    Its audio is part of the book, so it keeps a chapter entry and the next
+    chapter starts after it, not at zero.
+    """
+    episodes = tmp_path / "episodes"
+    episodes.mkdir()
+    silent_mp3(episodes / "episode_.mp3", 1)
+    silent_mp3(episodes / "episode_001.mp3", 1)
+
+    tracks = episode_tracks(episodes, ["One", "Two"])
+    marks = chapter_marks(tracks)
+
+    assert [track.title for track in tracks] == ["One", "One"]
+    assert len(marks) == 2
+    assert marks[1].start >= 1.0

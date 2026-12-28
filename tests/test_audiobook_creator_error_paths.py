@@ -40,6 +40,7 @@ class TestAudiobookCreatorScriptSaveIOError:
         creator = AudiobookCreator.__new__(AudiobookCreator)
         creator.save_text = True
         creator.scripts_path = Path("/proc/nonexistent")
+        creator.episodes_path = Path("/proc/nonexistent")
         creator.language = "en"
         creator.translate = None
         creator.confirm = False
@@ -47,6 +48,7 @@ class TestAudiobookCreatorScriptSaveIOError:
         creator.llm_client.generate_script.return_value = "Generated script"
         creator._task_prompt = "test prompt"
         creator._task_llm_params = {}
+        creator._requires_llm = True
         creator.chapter_titles = []
         # Use a real EpubReader spec so isinstance works
         creator.reader = Mock(spec=EpubReader)

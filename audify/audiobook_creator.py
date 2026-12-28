@@ -49,10 +49,15 @@ from audify.library.rendition import (
     apply_rendition,
     translation_target,
 )
+from audify.library.translation import (
+    TitleTranslator,
+    translate_metadata,
+    translation_cache_path,
+)
 from audify.readers.ebook import EpubReader
 from audify.readers.pdf import PdfReader
 from audify.text_to_speech import BaseSynthesizer, TTSSynthesisError
-from audify.translate import translate_sentence
+from audify.translate import translate_sentence, translate_text
 from audify.utils.api_config import (
     CommercialAPIConfig,
     KokoroTTSConfig,
@@ -77,7 +82,7 @@ from audify.utils.constants import (
     OUTPUT_BASE_DIR,
     TTS_MODEL,
 )
-from audify.utils.logging_utils import setup_logging
+from audify.utils.logging_utils import get_logger
 from audify.utils.progress import ProgressIndicator
 from audify.utils.prompts import AUDIOBOOK_PROMPT
 from audify.utils.text import break_text_into_sentences, clean_text, get_file_name_title
@@ -106,7 +111,7 @@ _MAX_WORDS_PER_LLM_CHUNK = 2500
 # to be worth an LLM pass, and worth flagging in the word-count table.
 _MIN_CHAPTER_WORDS = 200
 
-logger = setup_logging(module_name=__name__)
+logger = get_logger(__name__)
 
 
 def _env_flag(name: str, default: bool = False) -> bool:
@@ -380,10 +385,10 @@ class AudiobookCreator(BaseSynthesizer):
 
     # Class-level default so tests that bypass __init__ still have a valid mode.
     mode: str = "full"
-    # Finished M4B files (one, or every Part) and the published Library item.
-    m4b_outputs: List[Path] = []
     library_root: Optional[Path] = None
-    published_item: Optional[Path] = None
+    # Translates the title and chapter titles of a Translated rendition;
+    # None when the run is not translated (set by _build_book_metadata).
+    title_translator: Optional[TitleTranslator] = None
 
     def __init_progress(self) -> None:
         """Initialize progress indicator if not already done."""
@@ -521,6 +526,12 @@ class AudiobookCreator(BaseSynthesizer):
         else:
             self.cover_image_path = None
         self.chapter_titles: List[str] = []
+        # Run state. Nothing is produced or published until create_m4b runs:
+        # the number of Parts a long book was split into, the finished M4B
+        # files (one, or every Part) and the Library item they were published as.
+        self._chunk_count: Optional[int] = None
+        self.m4b_outputs: List[Path] = []
+        self.published_item: Optional[Path] = None
         self.book_metadata = self._build_book_metadata()
 
     def _build_book_metadata(self) -> BookMetadata:
@@ -560,10 +571,14 @@ class AudiobookCreator(BaseSynthesizer):
         self._enrich_from_catalogues(metadata)
         # One code per language in the library, whichever source set it.
         metadata.language = normalize_language(metadata.language)
-        self._infer_from_text(metadata)
         self.translation_target = translation_target(
             getattr(self, "translate", None), metadata.language
         )
+        self.title_translator = self._make_title_translator()
+        # Inferred fields are written in the language the item is in.
+        self._infer_from_text(metadata, language=self.translation_target)
+        if self.title_translator is not None:
+            translate_metadata(metadata, self.title_translator)
         rendition = apply_rendition(
             metadata,
             task=self.task_name,
@@ -591,11 +606,45 @@ class AudiobookCreator(BaseSynthesizer):
                 self.cover_image_path = cover
                 metadata.provenance["cover"] = records[0].source
 
-    def _infer_from_text(self, metadata: BookMetadata) -> None:
+    def _make_title_translator(self) -> Optional[TitleTranslator]:
+        """The title translator of a Translated rendition, or None."""
+        target = self.translation_target
+        if not target:
+            return None
+        source = self.language
+
+        def translate(text: str) -> str:
+            return translate_text(
+                text,
+                model=self.llm_model,
+                src_lang=source,
+                tgt_lang=target,
+                base_url=self.llm_base_url,
+            )
+
+        return TitleTranslator(
+            translation_cache_path(self.audiobook_path, target), translate
+        )
+
+    def published_chapter_titles(self) -> List[str]:
+        """The chapter titles as the listener sees and hears them.
+
+        ``chapter_titles`` keeps the book's own titles (what resume saves);
+        a Translated rendition shows and announces them translated.
+        """
+        titles = getattr(self, "chapter_titles", [])  # empty before a run
+        if self.title_translator is None:
+            return list(titles)
+        return self.title_translator.translate_all(titles)
+
+    def _infer_from_text(
+        self, metadata: BookMetadata, language: Optional[str] = None
+    ) -> None:
         """Rung 2 of Metadata enrichment: Text-derivable fields from the LLM.
 
         Runs after the catalogues, for runs that publish to a library, and
-        never fails the run.
+        never fails the run. *language* is the output language when it is
+        not the book's own (a Translated rendition).
         """
         llm_client = self.llm_client
         if self.library_root is None or not lookup_enabled() or llm_client is None:
@@ -618,7 +667,7 @@ class AudiobookCreator(BaseSynthesizer):
                 **_DEFAULT_LLM_PARAMS,
             )
 
-        infer_text_fields(metadata, text, generate)
+        infer_text_fields(metadata, text, generate, language=language)
 
     def _book_tags(
         self, track: Optional[int] = None, total_tracks: Optional[int] = None
@@ -668,7 +717,10 @@ class AudiobookCreator(BaseSynthesizer):
             logger.info(f"Creating output base directory: {self.output_base_dir}")
             self.output_base_dir.mkdir(parents=True, exist_ok=True)
 
-        folder_safe_name = re.sub(r"[^\w\s-]", "", file_name_base.stem).strip()
+        # file_name_base is already a cleaned work name. Filtering it again
+        # with \w would drop the combining marks it keeps (Devanagari and Thai
+        # vowel signs), so titles that differ only in them would share a folder.
+        folder_safe_name = file_name_base.stem
         folder_safe_name += selection_folder_suffix(
             getattr(self, "chapter_selection", None)
         )
@@ -755,16 +807,14 @@ class AudiobookCreator(BaseSynthesizer):
         logger.info(f"Chapter {chapter_number} title: {chapter_title}")
 
         # Check if episode MP3 already exists - if so, skip script generation
-        episodes_path = getattr(self, "episodes_path", None)
-        if episodes_path is not None:
-            episode_mp3_path = episodes_path / f"episode_{chapter_number:03d}.mp3"
-            if episode_mp3_path.exists():
-                logger.info(
-                    f"Episode {chapter_number} MP3 already exists, "
-                    "skipping script generation."
-                )
-                self.chapter_titles.append(chapter_title)
-                return ""
+        episode_mp3_path = self.episodes_path / f"episode_{chapter_number:03d}.mp3"
+        if episode_mp3_path.exists():
+            logger.info(
+                f"Episode {chapter_number} MP3 already exists, "
+                "skipping script generation."
+            )
+            self.chapter_titles.append(chapter_title)
+            return ""
 
         script_path = self.scripts_path / f"episode_{chapter_number:03d}_script.txt"
         if script_path.exists() and not self.confirm:
@@ -786,7 +836,7 @@ class AudiobookCreator(BaseSynthesizer):
             f"Cleaned length: {len(cleaned_text.split())} words"
         )
 
-        if getattr(self, "_requires_llm", True) is False:
+        if not self._requires_llm:
             logger.info(
                 f"Skipping LLM for task '{self.task_name}', "
                 "using cleaned text directly"
@@ -915,8 +965,18 @@ class AudiobookCreator(BaseSynthesizer):
                 sentences, episode_wav_path, max_text_length=max_text_length
             )
             # Announce the chapter title (with a short pause) so the listener
-            # knows a new chapter has started.
-            self._prepend_title_announcement(title, episode_wav_path)
+            # knows a new chapter has started. A Translated rendition
+            # announces the title its chapter marker shows; when no title
+            # translator was built (the ebook's declared language already
+            # matches --translate) the helper still translates it, so the
+            # announcement never falls behind the narration.
+            if title and self.title_translator is not None:
+                title = self.title_translator.translate(title)
+            self._prepend_title_announcement(
+                title,
+                episode_wav_path,
+                translate_title=self.title_translator is None,
+            )
             return self._convert_to_mp3(episode_wav_path)
         except Exception as e:
             logger.error(
@@ -1390,7 +1450,7 @@ class AudiobookCreator(BaseSynthesizer):
 
     def _episode_tracks(self) -> List[Track]:
         """The Episodes of this run, each with the chapter it narrates."""
-        return episode_tracks(self.episodes_path, self.chapter_titles)
+        return episode_tracks(self.episodes_path, self.published_chapter_titles())
 
     def create_m4b(self) -> None:
         """Assembles the Episodes into the finished audio, then publishes it."""
@@ -1705,7 +1765,8 @@ class DirectoryAudiobookCreator:
             logger.info(f"Creating output base directory: {self.output_base_dir}")
             self.output_base_dir.mkdir(parents=True, exist_ok=True)
 
-        folder_safe_name = re.sub(r"[^\w\s-]", "", file_name_base.stem).strip()
+        # Already a cleaned work name; see AudiobookCreator._setup_paths.
+        folder_safe_name = file_name_base.stem
         self.audiobook_path = self.output_base_dir / folder_safe_name
         self.audiobook_path.mkdir(parents=True, exist_ok=True)
         self.scripts_path = self.audiobook_path / "scripts"

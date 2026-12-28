@@ -28,8 +28,8 @@ directory, processes all supported files inside it.
 | `--tts-provider` | `-tp`  | TTS provider: `kokoro`, `openai`, `aws`, `google`, `qwen`           | `kokoro`            |
 | `--voice`        | `-v`   | Voice name or ID for the selected TTS provider                      | `af_bella`          |
 | `--voice-model`  | `-vm`  | Model name sent to the Kokoro-compatible speech API (`phonon` for Ollama's Phonon) | `TTS_MODEL` or `kokoro` |
-| `--language`     | `-l`   | Language code for synthesized audio                                 | `en`                |
-| `--translate`    | `-t`   | Translate text to this language before synthesis                    |                     |
+| `--language`     | `-l`   | Language the book is written in (also the audio's, without `--translate`) | `en`          |
+| `--translate`    | `-t`   | Translate text to this language; for a single book the title and chapter titles too (not for a directory) |                     |
 | `--llm-model`    | `-m`   | LLM model name. Prefix with `api:` for cloud (e.g. `api:openai/gpt-4o`) | `magistral:24b` |
 | `--llm-base-url` |        | Base URL for local Ollama API                                       | `http://localhost:11434` |
 | `--max-chapters` | `-mc`  | Maximum chapters to process (EPUB only)                             |                     |
@@ -40,7 +40,7 @@ directory, processes all supported files inside it.
 | `--warn-stop`    | `-ws`  | Prompt before continuing when a [verification check](verification.md) finds a short episode or a chapter mismatch | |
 | `--process-only` |        | Only extract text and generate scripts (no TTS). Use `--synthesize-only` later to produce audio. |  |
 | `--synthesize-only` |     | Skip extraction/script generation; synthesise audio from previously saved scripts (requires a prior `--process-only` run). | |
-| `--verbose`      |        | Show detailed log output                                            |                     |
+| `--verbose`      |        | Also show log records on the console (they always go to `audify.log`) |                   |
 
 ### Info / listing options
 
