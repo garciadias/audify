@@ -91,6 +91,39 @@ def test_a_title_that_translates_to_itself_is_asked_once(tmp_path, title):
     assert _cache(path) == {title: title}
 
 
+@pytest.mark.parametrize("value", ["", "   ", None, 7, []])
+def test_a_cache_entry_that_is_not_usable_text_is_a_miss(tmp_path, value, caplog):
+    """An entry emptied by hand must not blank the title it names."""
+    path = translation_cache_path(tmp_path, "en")
+    path.write_text(
+        json.dumps({"version": 1, "texts": {"缠斗": value}}), encoding="utf-8"
+    )
+    llm = FakeLLM()
+    with caplog.at_level("WARNING"):
+        translator = TitleTranslator(path, llm)
+    assert translator.translate("缠斗") == "EN 缠斗"
+    assert llm.calls == ["缠斗"]
+    assert _cache(path) == {"缠斗": "EN 缠斗"}
+    assert any(
+        "Ignoring 1 unusable entries" in r.getMessage() for r in caplog.records
+    )
+
+
+def test_an_unusable_entry_does_not_blank_the_published_title(tmp_path):
+    """The emptied entry reaches the title, the folder name and metadata.json."""
+    path = translation_cache_path(tmp_path, "en")
+    path.write_text(
+        json.dumps({"version": 1, "texts": {"缠斗": "", "第一章": None}}),
+        encoding="utf-8",
+    )
+    meta = BookMetadata(title="缠斗", description="简介")
+    meta.mark("ebook", ["title", "description"])
+    translator = TitleTranslator(path, FakeLLM())
+    translate_metadata(meta, translator)
+    assert meta.title == "EN 缠斗"
+    assert translator.translate("第一章") == "EN 第一章"
+
+
 def test_a_corrupt_cache_is_ignored_with_a_warning(tmp_path, caplog):
     path = translation_cache_path(tmp_path, "en")
     path.write_text("{not json", encoding="utf-8")

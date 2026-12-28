@@ -63,7 +63,17 @@ class TitleTranslator:
         if not isinstance(texts, dict):
             logger.warning(f"Ignoring {self.cache_path}: no texts mapping")
             return {}
-        return {str(k): str(v) for k, v in texts.items()}
+        # The file is advertised for hand editing, so an entry someone
+        # emptied, or set to null, is a miss to be asked again. Keeping it
+        # would blank the published title and name the folder after nothing.
+        usable = {k: v for k, v in texts.items() if isinstance(v, str) and v.strip()}
+        dropped = len(texts) - len(usable)
+        if dropped:
+            logger.warning(
+                f"Ignoring {dropped} unusable entries in {self.cache_path}: "
+                "a translation has to be a text that is not empty."
+            )
+        return usable
 
     def _save(self) -> None:
         payload = {"version": CACHE_VERSION, "texts": self._texts}
