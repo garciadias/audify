@@ -12,6 +12,7 @@ All task commands are defined in `pyproject.toml` under `[tool.taskipy.tasks]` a
 
 ```bash
 task test          # format + mypy + pytest with coverage + html report
+task integration-test  # socket-bound and docker-backed tests (deselected from task test)
 task format        # ruff check ./audify ./tests --fix
 task run book.epub # basic TTS conversion (python -m audify.start)
 task audiobook book.epub  # LLM-powered audiobook (python -m audify.create_audiobook)
@@ -34,8 +35,8 @@ mypy ./audify ./tests --ignore-missing-imports
 
 **Pipeline:** CLI → Creator → Synthesizer → Reader
 
-- **Readers** (`audify/readers/`): Extract text from EPUB, PDF, TXT via abstract `Reader` interface in `audify/domain/reader.py`
-- **AudiobookCreator** (`audify/audiobook_creator.py`): Orchestrates LLM script generation. `LLMClient` routes to Ollama or commercial APIs based on `api:` model prefix (e.g., `api:deepseek/deepseek-chat`). Subclasses: `AudiobookEpubCreator`, `AudiobookPdfCreator`, `DirectoryAudiobookCreator`
+- **Readers** (`audify/readers/`): Extract text from EPUB and PDF via the abstract `Reader` interface in `audify/domain/reader.py`; TXT and MD input is read inline by `DirectoryAudiobookCreator._process_text_file`
+- **AudiobookCreator** (`audify/audiobook_creator.py`): Orchestrates LLM script generation. `LLMClient` routes to Ollama or commercial APIs based on `api:` model prefix (e.g., `api:deepseek/deepseek-chat`). Subclasses: `AudiobookEpubCreator`, `AudiobookPdfCreator`; `DirectoryAudiobookCreator` is a separate class that builds one creator per input file
 - **Synthesizers** (`audify/text_to_speech.py`): Convert text to speech via Kokoro API. Base class `BaseSynthesizer` with format-specific subclasses
 - **Audio processing** (`audify/utils/audio.py`): Combines episodes, adds chapter markers, embeds covers, produces M4B
 
@@ -53,7 +54,7 @@ mypy ./audify ./tests --ignore-missing-imports
 - Type checker: mypy
 - Python: 3.11–3.13
 - Package manager: uv
-- CI: GitHub Actions runs `uv run task test` on Python 3.11
+- CI: GitHub Actions runs `uv run task test` on Python 3.11, and `uv run task integration-test` in a separate job
 
 ## Modifying code
 

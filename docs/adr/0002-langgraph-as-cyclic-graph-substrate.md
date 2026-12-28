@@ -47,7 +47,7 @@ deferred to the cyclic-detector PRs, not reimplemented inside the skeleton:
 Three legacy behaviours are *not* Quality Checks and are wired into the
 skeleton as ordinary infrastructure rather than deferred:
 
-- **TTS preflight** (`_verify_tts_provider_available`) — runs in `run_graph`
+- **TTS preflight** (`verify_tts_provider_available`) — runs in `run_graph`
   before invoking the compiled graph, conditioned on `creator.mode != "process"`.
 - **TOC preview + confirm prompt** — encapsulated in `confirm_node`, which sits
   between `read` and `script_gen` in the `full` and `process` graphs. An abort

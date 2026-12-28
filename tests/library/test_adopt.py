@@ -16,6 +16,7 @@ from audify.utils.m4b_builder import (
     assemble_m4b,
     write_metadata_header,
 )
+from audify.utils.text import get_file_name_title
 from tests.fixtures.capabilities import needs_ffmpeg
 
 
@@ -143,6 +144,17 @@ def test_find_old_outputs_groups_parts_and_loose_files(tmp_path):
     }
 
 
+def test_loose_parts_share_one_long_work_name(tmp_path):
+    name = "三" * 40  # 120 bytes before adding the part number
+    parts = [tmp_path / f"{name}_part{n}.m4b" for n in (1, 2)]
+    for path in parts:
+        path.touch()
+
+    [output] = find_old_outputs(tmp_path)
+    assert output.name == name
+    assert output.audio == parts
+
+
 def test_ebook_matching(tmp_path):
     _epub(tmp_path / "x" / "Book One.epub", "Book One", "A", "same")
     _epub(tmp_path / "y" / "Book One.epub", "Book One (fixed)", "A", "same")
@@ -154,6 +166,40 @@ def test_ebook_matching(tmp_path):
     assert note == ""  # two copies, one Book key: fine
     assert match_ebook("twin", index)[1].startswith("unmatched (ambiguous")
     assert match_ebook("nothing", index) == (None, "unmatched")
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("parts", [0, 2])
+def test_a_loose_m4b_of_a_long_mixed_title_finds_its_ebook(tmp_path, parts):
+    """The M4B is named with the work name the creator gave the book."""
+    books = tmp_path / "books"
+    out = tmp_path / "out"
+    stem = "Die weiße Rose " + "a" * 110 + " 三体"
+    _epub(books / f"{stem}.epub", "Die weiße Rose", "Author", text="rose")
+    work_name = get_file_name_title(stem)
+    names = [f"{work_name}_part{n}" for n in range(1, parts + 1)] or [work_name]
+    for name in names:
+        _m4b(out / f"{name}.m4b", [("One", 1)])
+
+    plans = adopt(out, tmp_path / "lib", [books], apply=False, echo=lambda _: None)
+    assert [(p.output.name, p.ebook) for p in plans] == [
+        (work_name, books / f"{stem}.epub")
+    ]
+
+
+@needs_ffmpeg
+def test_adopt_pairs_each_cjk_output_with_its_own_ebook(tmp_path):
+    books = tmp_path / "books"
+    out = tmp_path / "out"
+    titles = ["三体", "東京物語"]
+    for title in titles:
+        _epub(books / f"{title}.epub", title, "Author", text=title)
+        _m4b(out / title / f"{title}.m4b", [("One", 1)])
+
+    plans = adopt(out, tmp_path / "lib", [books], apply=False, echo=lambda _: None)
+    assert {p.output.name: p.ebook for p in plans} == {
+        title: books / f"{title}.epub" for title in titles
+    }
 
 
 @needs_ffmpeg

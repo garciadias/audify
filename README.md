@@ -202,6 +202,28 @@ task audiobook "book.epub" --voice af_bella --language en
 task audiobook "book.epub" --translate pt
 ```
 
+### Translating a book
+
+`--language` (`-l`) is the language the book is written in and `--translate`
+(`-t`) the language to narrate it in. A Chinese book narrated in English:
+
+```bash
+audify book.epub -T direct -l zh -t en -v Zoey -vm phonon:40m-en \
+    -m api:deepseek/deepseek-chat
+```
+
+The text, the book's title, subtitle and description, and every chapter title
+are translated with the `-m` model, so the player shows the chapters in the
+language it speaks. The author names are kept, and the description ends with
+the book's original title. Each title is translated once and kept in
+`translations.<lang>.json` in the book's work folder, so re-runs use it
+without calling the model. Correct a translation by editing that file between
+runs, not during one: the next run shows it in the chapter markers, in
+`metadata.json` and in the item folder name. The title spoken at the start of
+an episode is already part of that episode's audio, so delete the matching
+`episodes/episode_NNN.mp3` and run again to have it announced anew. A
+`metadata.override.json` value wins over any translation.
+
 ### Task System (Audiobook Styles)
 
 Choose different transformation styles using the `--task` option or provide custom prompts:
@@ -489,6 +511,26 @@ data/output/
         └── [book_name].m4b         # Final M4B audiobook
 ```
 
+Work folders and M4B names keep non-Latin letters, so `三体.epub` and
+`Война и мир.epub` resume in `三体/` and `война_и_мир/` respectively.
+Vowel signs and vocalisation marks stay attached to their letter, so
+Devanagari, Thai, vocalised Arabic and pointed Hebrew titles keep their
+own folders too.
+Names longer than 120 UTF-8 bytes are shortened and end in a hash of the
+original stem. A stem with no usable title, such as punctuation alone or
+just a recognized download-site label, gets a stable `book_<hash>` name.
+A book already in progress under a work folder whose name is longer than
+120 bytes (long download-style stems reach that easily) is re-created
+under the shortened name on the next run, and the old folder stays behind
+with its finished episodes; rename it (or move its episodes) before that
+run if you want the book to resume rather than start over.
+The same applies to a stem that mixes non-Latin and Latin words, such as
+`三体 Evo.epub`: earlier versions dropped the non-Latin letters and wrote to
+`evo/`, and the book now uses `三体_evo/`, so rename the old folder (or move
+its episodes) before the next run.
+If an older run wrote episodes directly under the output root or into a
+shared folder, check which book they belong to before moving them.
+
 **Directory audiobook output:**
 
 ```text
@@ -717,7 +759,7 @@ Audify uses a flexible multi-provider architecture supporting both local and clo
                │
 ┌──────────────▼───────────────────┐
 │   Audify CLI / Python API        │
-│ • EPUB/PDF/TXT Reader            │
+│ • EPUB/PDF Reader, inline TXT/MD │
 │ • LLM Script Generation          │
 │ • Audio Combine & M4B Assembly   │
 └──────┬───────────────────────────┘

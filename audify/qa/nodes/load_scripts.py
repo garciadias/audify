@@ -31,7 +31,7 @@ def load_scripts_node(state: GraphState) -> dict:
             "chapter_titles": [],
         }
 
-    chapter_titles = creator._load_chapter_titles()
+    chapter_titles = creator.load_chapter_titles()
     chapter_scripts: list[tuple[int, str]] = []
 
     for script_file in script_files:

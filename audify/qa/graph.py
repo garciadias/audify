@@ -178,12 +178,12 @@ def run_graph(creator: "AudiobookCreator") -> Path:
     creator.progress.set_phase("Starting pipeline")
 
     # Preflight guard: matches the legacy
-    # ``_verify_tts_provider_available`` calls in
+    # ``verify_tts_provider_available`` calls in
     # ``create_audiobook_series`` and ``_synthesize_from_existing_scripts``.
     # Skipped for ``"process"`` since no TTS happens.
     if mode != "process":
         creator.progress.set_phase("Verifying TTS provider")
-        creator._verify_tts_provider_available()
+        creator.verify_tts_provider_available()
 
     graph = build_graph(mode)
 

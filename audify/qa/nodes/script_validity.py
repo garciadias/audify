@@ -5,10 +5,12 @@ this node evaluates each generated script with a cheap pre-filter followed by
 an LLM judge. It answers: *did the script faithfully represent the source
 chapter, or did the LLM produce a summary, refusal, or error message?*
 
-**Pre-filter** — the duration ratio from ``ChapterDurationChecker`` (expected
-seconds from word count vs actual audio when available; on the first pass
-before synthesis we compare against a rough expected-narration-length
-heuristic). Scripts with a healthy ratio skip the LLM call entirely.
+**Pre-filter**: a minimum word count. A script of at least
+``SCRIPT_VALIDITY_MIN_WORDS`` words (200 by default, read from the
+environment) is long enough to be a real narration and skips the LLM call
+entirely; shorter ones fall through to the judge. The duration ratio that
+weighs expected narration seconds against rendered audio belongs to
+``fidelity_node``, which runs once the audio exists.
 
 **LLM judge** — for suspiciously short scripts, call a lightweight LLM with a
 structured prompt. Returns a JSON verdict: ``pass``, ``reroute``, or
@@ -34,13 +36,6 @@ from audify.qa.nodes.report import MAX_BUDGET_PER_CYCLE
 from audify.qa.state import CycleId, FlagEntry, GraphState
 
 logger = logging.getLogger(__name__)
-
-# Detection thresholds (overridable via creator attributes of the same name).
-DURATION_RATIO_THRESHOLD = 0.5
-"""Scripts shorter than 50% of expected narration length trigger the LLM judge."""
-
-# Duration estimate basis — matches audify/verify.py's narration heuristic.
-WORDS_PER_MINUTE = 75
 
 # Judge prompt — XML-tagged, matching the conventions from commit ce3f191.
 # The judge evaluates both content faithfulness and policy compliance.
@@ -231,13 +226,13 @@ def script_validity_route(state: GraphState) -> str:
 
 
 def _skip_judge_by_duration(script: str) -> bool:
-    """Cheap pre-filter: does the script's expected duration look healthy?
+    """Cheap pre-filter: is the script long enough to skip the LLM judge?
 
     On the first pass (no audio yet), there is no actual duration to compare
-    against. This pre-filter is deliberately generous — it only short-circuits
-    the LLM judge when the script is long enough to *obviously* be a real
-    narration (several thousand words). Suspiciously-short scripts fall through
-    to the LLM judge.
+    against, so the filter is a minimum word count and nothing more. It is
+    deliberately generous: it only short-circuits the LLM judge when the
+    script is long enough to *obviously* be a real narration.
+    Suspiciously-short scripts fall through to the LLM judge.
 
     The duration-ratio pre-filter that compares actual vs expected (from
     ``verify.py``) is used in the *second* pass (during re-synthesis of a
