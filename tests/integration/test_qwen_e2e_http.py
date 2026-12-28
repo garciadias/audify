@@ -15,11 +15,11 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
-from ebooklib import epub
 
 from audify.audiobook_creator import AudiobookEpubCreator
 from audify.utils.api_config import QwenTTSConfig
 from tests.fixtures.audio import wav_bytes
+from tests.fixtures.books import Chapter, make_epub
 
 WAV_BYTES = wav_bytes()
 
@@ -148,20 +148,16 @@ def flaky_qwen_server():
 
 def _create_test_epub(path: Path, num_chapters: int = 2) -> Path:
     """Create a minimal EPUB for testing."""
-    book = epub.EpubBook()
-    book.set_identifier("test-qwen-e2e")
-    book.set_title("E2E Test Book")
-    book.set_language("en")
-    book.add_author("Test Author")
-
-    chapters = []
-    for i in range(1, num_chapters + 1):
-        ch = epub.EpubHtml(
-            title=f"Chapter {i}",
-            file_name=f"chapter{i}.xhtml",
-            lang="en",
-        )
-        ch.content = f"""<html><head><title>Chapter {i}</title></head>
+    return make_epub(
+        path / "test_e2e.epub",
+        identifier="test-qwen-e2e",
+        title="E2E Test Book",
+        language="en",
+        authors=["Test Author"],
+        chapters=[
+            Chapter(
+                title=f"Chapter {i}",
+                content=f"""<html><head><title>Chapter {i}</title></head>
 <body>
 <h1>Chapter {i}</h1>
 <p>This is the content of chapter {i}. It has enough text for the
@@ -169,18 +165,13 @@ audiobook creator to process it properly. The quick brown fox jumps
 over the lazy dog.</p>
 <p>Here is a second paragraph with more text to ensure the script
 generation has meaningful content to work with during testing.</p>
-</body></html>"""
-        book.add_item(ch)
-        chapters.append(ch)
-
-    book.toc = chapters
-    book.add_item(epub.EpubNcx())
-    book.add_item(epub.EpubNav())
-    book.spine = ["nav"] + chapters
-
-    epub_path = path / "test_e2e.epub"
-    epub.write_epub(str(epub_path), book, {})
-    return epub_path
+</body></html>""",
+                file_name=f"chapter{i}.xhtml",
+            )
+            for i in range(1, num_chapters + 1)
+        ],
+        nav_in_spine=True,
+    )
 
 
 # ---------------------------------------------------------------------------

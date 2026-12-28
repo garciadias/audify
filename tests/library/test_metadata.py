@@ -13,37 +13,16 @@ from audify.library.metadata import (
     narrator_label,
 )
 from audify.utils.m4b_builder import escape_ffmetadata, write_metadata_header
+from tests.fixtures.audio import aac_track
+from tests.fixtures.books import Chapter, epub_metadata_book, make_epub
+from tests.fixtures.capabilities import needs_ffmpeg
+from tests.fixtures.creators import make_creator
 
 OPF = "http://www.idpf.org/2007/opf"
 
-
-def _book(**fields) -> epub.EpubBook:
-    book = epub.EpubBook()
-    book.set_identifier(fields.get("identifier", "urn:uuid:1234"))
-    if "title" in fields:
-        book.set_title(fields["title"])
-    if "language" in fields:
-        book.set_language(fields["language"])
-    for author in fields.get("authors", []):
-        book.add_author(author)
-    for name in ("date", "publisher", "description"):
-        if name in fields:
-            book.add_metadata("DC", name, fields[name])
-    for subject in fields.get("subjects", []):
-        book.add_metadata("DC", "subject", subject)
-    if "isbn" in fields:
-        book.add_metadata("DC", "identifier", fields["isbn"], {"id": "isbn"})
-    if "series" in fields:
-        book.add_metadata(
-            None, "meta", "", {"name": "calibre:series", "content": fields["series"]}
-        )
-        book.add_metadata(
-            None,
-            "meta",
-            "",
-            {"name": "calibre:series_index", "content": fields["series_index"]},
-        )
-    return book
+ONE_CHAPTER = Chapter(
+    title="One", content="<h1>One</h1><p>Text.</p>", file_name="one.xhtml"
+)
 
 
 def _round_trip(book: epub.EpubBook, tmp_path: Path) -> epub.EpubBook:
@@ -62,7 +41,8 @@ def _round_trip(book: epub.EpubBook, tmp_path: Path) -> epub.EpubBook:
 
 def test_full_opf_maps_to_book_metadata(tmp_path):
     book = _round_trip(
-        _book(
+        epub_metadata_book(
+            identifier="urn:uuid:1234",
             title="A Ordem do Capital",
             language="pt",
             authors=["Clara E. Mattei"],
@@ -91,7 +71,9 @@ def test_full_opf_maps_to_book_metadata(tmp_path):
 
 
 def test_missing_fields_stay_empty(tmp_path):
-    book = _round_trip(_book(title="Only a title", language="en"), tmp_path)
+    book = _round_trip(
+        epub_metadata_book(title="Only a title", language="en"), tmp_path
+    )
     meta = book_metadata_from_epub(book)
 
     assert meta.authors == []
@@ -104,7 +86,7 @@ def test_missing_fields_stay_empty(tmp_path):
 
 
 def test_uuid_identifier_is_not_an_isbn(tmp_path):
-    book = _round_trip(_book(title="T", language="en"), tmp_path)
+    book = _round_trip(epub_metadata_book(title="T", language="en"), tmp_path)
     assert book_metadata_from_epub(book).isbn == ""
 
 
@@ -190,35 +172,12 @@ def test_header_writes_tags_before_chapters(tmp_path):
     assert "genre=G\n" in text
 
 
-@pytest.mark.skipif(
-    subprocess.run(["which", "ffmpeg"], capture_output=True).returncode != 0,
-    reason="ffmpeg not installed",
-)
+@needs_ffmpeg
 def test_tags_survive_into_m4b(tmp_path):
     """End to end through FFmpeg: the tags land in the M4B and ffprobe reads them."""
     from audify.utils.m4b_builder import assemble_m4b
 
-    raw = tmp_path / "in.tmp.m4b"
-    subprocess.run(
-        [
-            "ffmpeg",
-            "-loglevel",
-            "error",
-            "-y",
-            "-f",
-            "lavfi",
-            "-i",
-            "anullsrc=r=22050:cl=mono",
-            "-t",
-            "1",
-            "-c:a",
-            "aac",
-            "-f",
-            "mp4",
-            str(raw),
-        ],
-        check=True,
-    )
+    raw = aac_track(tmp_path / "in.tmp.m4b", seconds=1)
     meta = BookMetadata(
         title="Título; com = sinais",
         authors=["Clara E. Mattei"],
@@ -254,32 +213,21 @@ def test_tags_survive_into_m4b(tmp_path):
 
 def test_creator_builds_tags_from_a_real_epub(tmp_path):
     """The audiobook creator turns the Source ebook's OPF into M4B tags."""
-    from audify.audiobook_creator import AudiobookCreator
-    from audify.readers.ebook import EpubReader
-
-    book = _book(
+    path = make_epub(
+        tmp_path / "book.epub",
         title="Everything Is Illuminated",
         language="en",
         authors=["Jonathan Safran Foer"],
         date="2002",
+        chapters=[ONE_CHAPTER],
     )
-    chapter = epub.EpubHtml(title="One", file_name="one.xhtml", lang="en")
-    chapter.content = "<h1>One</h1><p>Text.</p>"
-    book.add_item(chapter)
-    book.toc = [chapter]
-    book.spine = [chapter]
-    book.add_item(epub.EpubNcx())
-    book.add_item(epub.EpubNav())
-    path = tmp_path / "book.epub"
-    epub.write_epub(str(path), book)
 
-    creator = object.__new__(AudiobookCreator)
-    creator.reader = EpubReader(path)
-    creator.title = creator.reader.title
-    creator.language = "en"
-    creator.tts_provider = "kokoro"
-    creator.speaker = "af_bella"
-    creator.book_metadata = creator._build_book_metadata()
+    creator = make_creator(
+        tmp_path,
+        source=path,
+        voice="af_bella",
+        tts_provider="kokoro",
+    )
 
     tags = creator._book_tags(track=2, total_tracks=3)
     assert tags["title"] == "Everything Is Illuminated"
@@ -292,7 +240,7 @@ def test_creator_builds_tags_from_a_real_epub(tmp_path):
 def test_authors_drop_separators_and_non_author_roles():
     from audify.library.metadata import OPF_NS, _authors
 
-    book = epub.EpubBook()
+    book = epub_metadata_book()
     book.add_author("Clara E. Mattei;", role="aut", uid="c1")
     book.add_author("A. Translator", role="trl", uid="c2")  # EPUB 3 refines
     book.add_author("Ann One; Bob Two", uid="c3")
@@ -323,15 +271,13 @@ def test_authors_drop_separators_and_non_author_roles():
 def test_author_names_are_tidied(raw, expected):
     from audify.library.metadata import _authors
 
-    book = epub.EpubBook()
-    book.add_author(raw)
-    assert _authors(book) == expected
+    assert _authors(epub_metadata_book(authors=[raw])) == expected
 
 
 def test_editors_stand_in_when_there_is_no_author():
     from audify.library.metadata import OPF_NS, _authors
 
-    book = epub.EpubBook()
+    book = epub_metadata_book()
     book.add_metadata("DC", "creator", "E. Ditor", {"{%s}role" % OPF_NS: "edt"})
     book.add_author("A. Translator", role="trl", uid="t1")
     assert _authors(book) == ["E. Ditor"]
@@ -360,33 +306,35 @@ def test_language_is_one_code_per_language(raw, expected):
 
 
 def test_epub_language_is_normalised(tmp_path):
-    book = _round_trip(_book(title="T", language="en-US"), tmp_path)
+    book = _round_trip(epub_metadata_book(title="T", language="en-US"), tmp_path)
     assert book_metadata_from_epub(book).language == "en"
 
 
 def test_creator_narrator_names_phonon_behind_the_kokoro_api(tmp_path):
-    from audify.audiobook_creator import AudiobookCreator
-    from audify.readers.ebook import EpubReader
+    path = make_epub(
+        tmp_path / "book.epub",
+        title="T",
+        language="pt-BR",
+        authors=["Crosby, Alfred W. (frw)"],
+        chapters=[
+            Chapter(
+                title="One",
+                content="<h1>Um</h1><p>Texto.</p>",
+                file_name="one.xhtml",
+                lang="pt",
+            )
+        ],
+    )
 
-    book = _book(title="T", language="pt-BR", authors=["Crosby, Alfred W. (frw)"])
-    path = tmp_path / "book.epub"
-    chapter = epub.EpubHtml(title="One", file_name="one.xhtml", lang="pt")
-    chapter.content = "<h1>Um</h1><p>Texto.</p>"
-    book.add_item(chapter)
-    book.toc = [chapter]
-    book.spine = [chapter]
-    book.add_item(epub.EpubNcx())
-    book.add_item(epub.EpubNav())
-    epub.write_epub(str(path), book)
-
-    creator = object.__new__(AudiobookCreator)
-    creator.reader = EpubReader(path)
-    creator.title = creator.reader.title
-    creator.language = "pt"
-    creator.tts_provider = "kokoro"
-    creator.speaker = "Isadora"
-    creator.model_name = "phonon:40m-pt"
-    meta = creator._build_book_metadata()
+    creator = make_creator(
+        tmp_path,
+        source=path,
+        language="pt",
+        voice="Isadora",
+        tts_provider="kokoro",
+        model_name="phonon:40m-pt",
+    )
+    meta = creator.book_metadata
     assert meta.narrators == ["Phonon (Isadora)"]
     assert meta.authors == ["Alfred W. Crosby"]
     assert meta.language == "pt"
@@ -409,9 +357,7 @@ def test_creator_narrator_names_phonon_behind_the_kokoro_api(tmp_path):
 def test_sort_forms_and_suffixes_stay_one_author(raw, expected):
     from audify.library.metadata import _authors
 
-    book = epub.EpubBook()
-    book.add_author(raw)
-    assert _authors(book) == expected
+    assert _authors(epub_metadata_book(authors=[raw])) == expected
 
 
 @pytest.mark.parametrize(

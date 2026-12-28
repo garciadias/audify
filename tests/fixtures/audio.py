@@ -1,9 +1,24 @@
-"""Synthetic audio payloads shared by the TTS tests."""
+"""Synthetic audio payloads shared by the TTS and assembly tests.
+
+The builders that shell out to FFmpeg belong behind
+``tests.fixtures.capabilities.needs_ffmpeg``; they are gathered here so
+every test that needs "an MP3 of N seconds" or "an M4B with chapters"
+produces the same file instead of a slightly different one.
+"""
 
 import io
+import subprocess
 import wave
+from pathlib import Path
+from typing import Sequence, Union
 
 import numpy as np
+
+from audify.utils.m4b_builder import (
+    append_chapter_metadata,
+    assemble_m4b,
+    write_metadata_header,
+)
 
 
 def wav_bytes(duration_s: float = 0.3, sample_rate: int = 24000) -> bytes:
@@ -19,3 +34,69 @@ def wav_bytes(duration_s: float = 0.3, sample_rate: int = 24000) -> bytes:
         wf.setframerate(sample_rate)
         wf.writeframes(samples.tobytes())
     return buf.getvalue()
+
+
+def _ffmpeg(
+    source: str, seconds: float, codec: str, path: Path, container: str = ""
+) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            source,
+            "-t",
+            str(seconds),
+            "-c:a",
+            codec,
+            *(["-f", container] if container else []),
+            str(path),
+        ],
+        check=True,
+    )
+    return path
+
+
+def silent_mp3(path: Union[str, Path], seconds: float) -> Path:
+    """An MP3 of *seconds* of silence, for duration arithmetic."""
+    return _ffmpeg("anullsrc=r=22050:cl=mono", seconds, "libmp3lame", Path(path))
+
+
+def aac_track(
+    path: Union[str, Path], seconds: float = 1.0, tone: bool = False
+) -> Path:
+    """An untagged AAC track in an MP4 container, as the synthesizer leaves it.
+
+    Set *tone* for an audible 440 Hz sine instead of silence, which ffprobe
+    reports with a slightly more realistic bit rate.
+    """
+    source = "sine=f=440" if tone else "anullsrc=r=22050:cl=mono"
+    return _ffmpeg(source, seconds, "aac", Path(path), container="mp4")
+
+
+def make_m4b(
+    path: Union[str, Path], chapters: Sequence[tuple[str, float]]
+) -> Path:
+    """An untagged M4B carrying *chapters*, as runs before Library items made.
+
+    Each chapter is a ``(title, seconds)`` pair; the track is one continuous
+    tone as long as every chapter together.
+    """
+    path = Path(path)
+    raw = aac_track(
+        path.with_suffix(".raw.m4a"), sum(d for _, d in chapters), tone=True
+    )
+    metadata = path.with_suffix(".txt")
+    write_metadata_header(metadata, {})
+    start_ms = 0
+    for title, duration in chapters:
+        start_ms = append_chapter_metadata(metadata, title, start_ms, duration)
+    assemble_m4b(raw, metadata, path)
+    raw.unlink(missing_ok=True)
+    metadata.unlink(missing_ok=True)
+    return path

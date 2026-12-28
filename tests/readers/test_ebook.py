@@ -8,6 +8,7 @@ from ebooklib import ITEM_COVER, ITEM_DOCUMENT, ITEM_IMAGE
 from ebooklib.epub import Link
 
 from audify.readers.ebook import EpubReader
+from tests.fixtures.books import Chapter, make_epub
 
 
 @pytest.fixture
@@ -1719,25 +1720,22 @@ class TestTocChapterTitles:
     BODY = "<p>" + "Plenty of chapter text to pass the validity check. " * 5 + "</p>"
 
     def _epub(self, tmp_path, chapters):
-        from ebooklib import epub
-
-        book = epub.EpubBook()
-        book.set_identifier("urn:uuid:toc-titles")
-        book.set_title("TOC Titles")
-        book.set_language("en")
-        items, links = [], []
-        for i, (heading_html, toc_label) in enumerate(chapters, 1):
-            item = epub.EpubHtml(title=f"c{i}", file_name=f"c{i}.xhtml", lang="en")
-            item.content = f"<html><body>{heading_html}{self.BODY}</body></html>"
-            book.add_item(item)
-            items.append(item)
-            links.append(epub.Link(f"c{i}.xhtml", toc_label, f"c{i}"))
-        book.toc = links
-        book.spine = items
-        book.add_item(epub.EpubNcx())
-        book.add_item(epub.EpubNav())
-        path = tmp_path / "toc.epub"
-        epub.write_epub(str(path), book)
+        path = make_epub(
+            tmp_path / "toc.epub",
+            identifier="urn:uuid:toc-titles",
+            title="TOC Titles",
+            language="en",
+            chapters=[
+                Chapter(
+                    title=f"c{i}",
+                    content=f"<html><body>{heading_html}{self.BODY}</body></html>",
+                    file_name=f"c{i}.xhtml",
+                    toc_label=toc_label,
+                )
+                for i, (heading_html, toc_label) in enumerate(chapters, 1)
+            ],
+            toc="links",
+        )
         return EpubReader(path)
 
     def test_toc_label_names_a_numbered_chapter(self, tmp_path):

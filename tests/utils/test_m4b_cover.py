@@ -17,6 +17,7 @@ from audify.utils.m4b_builder import (
     assemble_m4b,
     build_ffmpeg_command,
 )
+from tests.fixtures.audio import aac_track
 
 
 def _ffmpeg_decodes_webp() -> bool:
@@ -182,12 +183,7 @@ class TestWebpCoverEndToEnd:
         _write_webp(cover)
         assert _is_mp4_embeddable_cover(cover) is False
 
-        temp_m4b = tmp_path / "temp.m4b"
-        subprocess.run(
-            ["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "sine=d=1",
-             "-c:a", "aac", "-y", str(temp_m4b)],
-            check=True,
-        )
+        temp_m4b = aac_track(tmp_path / "temp.m4b", seconds=1, tone=True)
         metadata = tmp_path / "metadata.txt"
         metadata.write_text(";FFMETADATA1\ntitle=Test\n")
         final = tmp_path / "final.m4b"

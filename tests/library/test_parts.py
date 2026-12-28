@@ -1,35 +1,11 @@
 """Tests for long books: ordered Parts and one continuous chapter list."""
 
-import subprocess
-from pathlib import Path
-
 import pytest
 
-from audify.audiobook_creator import AudiobookCreator
 from audify.utils.constants import MAX_PART_HOURS
+from tests.fixtures.audio import silent_mp3
 from tests.fixtures.capabilities import needs_ffmpeg
-
-
-def _mp3(path: Path, seconds: float) -> Path:
-    subprocess.run(
-        [
-            "ffmpeg",
-            "-loglevel",
-            "error",
-            "-y",
-            "-f",
-            "lavfi",
-            "-i",
-            "anullsrc=r=22050:cl=mono",
-            "-t",
-            str(seconds),
-            "-c:a",
-            "libmp3lame",
-            str(path),
-        ],
-        check=True,
-    )
-    return path
+from tests.fixtures.creators import make_creator
 
 
 def test_the_published_split_threshold_is_fourteen_hours():
@@ -47,13 +23,15 @@ def test_the_published_split_threshold_is_fourteen_hours():
 def test_chapter_list_runs_continuously_across_episodes(tmp_path):
     episodes = tmp_path / "episodes"
     episodes.mkdir()
-    _mp3(episodes / "episode_001.mp3", 2)
-    _mp3(episodes / "episode_002.mp3", 3)
-    _mp3(episodes / "episode_003.mp3", 1)
+    silent_mp3(episodes / "episode_001.mp3", 2)
+    silent_mp3(episodes / "episode_002.mp3", 3)
+    silent_mp3(episodes / "episode_003.mp3", 1)
 
-    creator = object.__new__(AudiobookCreator)
-    creator.episodes_path = episodes
-    creator.chapter_titles = ["Prologue", "", "Epilogue"]
+    creator = make_creator(
+        tmp_path,
+        episodes_path=episodes,
+        chapter_titles=["Prologue", "", "Epilogue"],
+    )
 
     marks = creator._whole_book_chapters()
 
@@ -65,6 +43,5 @@ def test_chapter_list_runs_continuously_across_episodes(tmp_path):
 
 
 def test_no_episodes_means_no_chapter_list(tmp_path):
-    creator = object.__new__(AudiobookCreator)
-    creator.episodes_path = tmp_path / "missing"
+    creator = make_creator(tmp_path, episodes_path=tmp_path / "missing")
     assert creator._whole_book_chapters() == []

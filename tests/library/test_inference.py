@@ -4,12 +4,11 @@ import json
 from pathlib import Path
 from unittest.mock import MagicMock
 
-from ebooklib import epub
-
-from audify.audiobook_creator import AudiobookCreator
 from audify.library.inference import TEXT_DERIVABLE_FIELDS, infer_text_fields
 from audify.library.metadata import METADATA_FIELDS, BookMetadata
 from audify.library.override import apply_override
+from tests.fixtures.books import Chapter, make_epub
+from tests.fixtures.creators import make_creator
 
 TEXT = "THE GLASS SEA\nA Novel of the North\n\nChapter 1. The ice came early."
 
@@ -126,50 +125,51 @@ def test_no_text_means_no_call():
 
 
 def _epub(path: Path) -> Path:
-    book = epub.EpubBook()
-    book.set_identifier("x")
-    book.set_title("The Glass Sea")
-    book.set_language("en")
-    chapter = epub.EpubHtml(title="One", file_name="one.xhtml", lang="en")
-    chapter.content = "<h1>One</h1><p>The ice came early.</p>"
-    book.add_item(chapter)
-    book.spine = [chapter]
-    book.add_item(epub.EpubNcx())
-    book.add_item(epub.EpubNav())
-    epub.write_epub(str(path), book)
-    return path
+    return make_epub(
+        path,
+        identifier="x",
+        title="The Glass Sea",
+        language="en",
+        chapters=[
+            Chapter(
+                title="One",
+                content="<h1>One</h1><p>The ice came early.</p>",
+                file_name="one.xhtml",
+            )
+        ],
+        toc=None,
+    )
 
 
 def test_creator_runs_rung_2_only_when_publishing(tmp_path, monkeypatch):
-    from audify.readers.ebook import EpubReader
-
     monkeypatch.setenv("AUDIFY_METADATA_LOOKUP", "1")
-    creator = object.__new__(AudiobookCreator)
-    creator.reader = EpubReader(_epub(tmp_path / "b.epub"))
-    creator.llm_client = MagicMock()
-    creator.llm_client.config.generate.return_value = REPLY
+    llm_client = MagicMock()
+    llm_client.config.generate.return_value = REPLY
+    creator = make_creator(
+        tmp_path, source=_epub(tmp_path / "b.epub"), llm_client=llm_client
+    )
     creator.library_root = tmp_path / "lib"
 
     meta = BookMetadata(title="The Glass Sea")
     creator._infer_from_text(meta)
     assert meta.provenance["description"] == "llm"
-    user_prompt = creator.llm_client.config.generate.call_args.kwargs["user_prompt"]
+    user_prompt = llm_client.config.generate.call_args.kwargs["user_prompt"]
     assert "The ice came early." in user_prompt
 
     creator.library_root = None
-    creator.llm_client.config.generate.reset_mock()
+    llm_client.config.generate.reset_mock()
     creator._infer_from_text(BookMetadata(title="T"))
-    creator.llm_client.config.generate.assert_not_called()
+    llm_client.config.generate.assert_not_called()
 
 
 def test_creator_without_book_text_skips(tmp_path, monkeypatch):
     monkeypatch.setenv("AUDIFY_METADATA_LOOKUP", "1")
-    creator = object.__new__(AudiobookCreator)
+    llm_client = MagicMock()
+    creator = make_creator(tmp_path, llm_client=llm_client)
     creator.reader = object()  # no .book
-    creator.llm_client = MagicMock()
     creator.library_root = tmp_path
     creator._infer_from_text(BookMetadata(title="T"))
-    creator.llm_client.config.generate.assert_not_called()
+    llm_client.config.generate.assert_not_called()
 
 
 def test_the_description_is_asked_for_in_the_books_language():

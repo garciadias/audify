@@ -6,7 +6,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from ebooklib import epub
 
 from audify.library.identity import (
     KEY_VERSION,
@@ -16,23 +15,23 @@ from audify.library.identity import (
 )
 from audify.library.metadata import BookMetadata
 from audify.library.publish import MANIFEST, find_library_item, publish_library_item
+from tests.fixtures.books import Chapter, make_epub
 
 
 def _write_epub(path: Path, title: str, author: str, text: str) -> Path:
-    book = epub.EpubBook()
-    book.set_identifier("urn:uuid:fixed")
-    book.set_title(title)
-    book.set_language("en")
-    book.add_author(author)
-    chapter = epub.EpubHtml(title="One", file_name="one.xhtml", lang="en")
-    chapter.content = f"<h1>One</h1><p>{text}</p>"
-    book.add_item(chapter)
-    book.toc = [chapter]
-    book.spine = ["nav", chapter]
-    book.add_item(epub.EpubNcx())
-    book.add_item(epub.EpubNav())
-    epub.write_epub(str(path), book)
-    return path
+    return make_epub(
+        path,
+        identifier="urn:uuid:fixed",
+        title=title,
+        language="en",
+        authors=[author],
+        chapters=[
+            Chapter(
+                title="One", content=f"<h1>One</h1><p>{text}</p>", file_name="one.xhtml"
+            )
+        ],
+        nav_in_spine=True,
+    )
 
 
 def _file(path: Path, content: bytes) -> Path:

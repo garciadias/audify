@@ -22,6 +22,7 @@ from audify.qa.nodes.synthesize import synthesize_node
 from audify.readers.pdf import PdfReader
 from audify.utils.api_config import LLMAuthenticationError
 from audify.utils.text import format_title_announcement
+from tests.fixtures.books import Chapter, make_epub, write_pdf
 
 
 def _make_creator(tmp_path: Path, chapters: list[str] | None = None) -> MagicMock:
@@ -2424,52 +2425,48 @@ def _write_test_epub(tmp_path: Path) -> Path:
     """Build a minimal two-chapter EPUB fixture with a nested TOC."""
     from ebooklib import epub
 
-    book = epub.EpubBook()
-    book.set_identifier("test-epub-escalation")
-    book.set_title("Escalation Test Book")
-    book.set_language("en")
-
-    c1 = epub.EpubHtml(title="Chapter 1", file_name="chap_01.xhtml", lang="en")
-    c1.content = (
-        "<html><body><h1>Chapter 1</h1>"
-        "<p>First chapter body text for escalation.</p>"
-        "<script>var skipped = true;</script>"
-        "<style>p { color: red; }</style>"
-        "</body></html>"
+    return make_epub(
+        tmp_path / "escalation_test.epub",
+        identifier="test-epub-escalation",
+        title="Escalation Test Book",
+        language="en",
+        chapters=[
+            Chapter(
+                title="Chapter 1",
+                content=(
+                    "<html><body><h1>Chapter 1</h1>"
+                    "<p>First chapter body text for escalation.</p>"
+                    "<script>var skipped = true;</script>"
+                    "<style>p { color: red; }</style>"
+                    "</body></html>"
+                ),
+                file_name="chap_01.xhtml",
+            ),
+            Chapter(
+                title="Chapter 2",
+                content=(
+                    "<html><body><h1>Chapter 2</h1>"
+                    "<p>Second chapter body text for escalation.</p></body></html>"
+                ),
+                file_name="chap_02.xhtml",
+            ),
+        ],
+        # Nested TOC: flat link + (section, [link]) tuple to exercise both
+        # branches of the TOC walker.
+        toc=(
+            epub.Link("chap_01.xhtml", "Chapter 1", "ch1"),
+            (epub.Section("Part 1"), [epub.Link("chap_02.xhtml", "Chapter 2", "ch2")]),
+        ),
+        nav_in_spine=True,
     )
-    c2 = epub.EpubHtml(title="Chapter 2", file_name="chap_02.xhtml", lang="en")
-    c2.content = (
-        "<html><body><h1>Chapter 2</h1>"
-        "<p>Second chapter body text for escalation.</p></body></html>"
-    )
-    book.add_item(c1)
-    book.add_item(c2)
-    # Nested TOC: flat link + (section, [link]) tuple to exercise both
-    # branches of the TOC walker.
-    book.toc = (
-        epub.Link("chap_01.xhtml", "Chapter 1", "ch1"),
-        (epub.Section("Part 1"), [epub.Link("chap_02.xhtml", "Chapter 2", "ch2")]),
-    )
-    book.add_item(epub.EpubNcx())
-    book.add_item(epub.EpubNav())
-    book.spine = ["nav", c1, c2]
-
-    path = tmp_path / "escalation_test.epub"
-    epub.write_epub(str(path), book)
-    return path
 
 
 def _write_test_pdf(tmp_path: Path) -> Path:
     """Build a minimal one-page PDF fixture with real text."""
-    import fitz  # PyMuPDF
-
-    doc = fitz.open()
-    page = doc.new_page()
-    page.insert_text((72, 72), "Sorted extraction sample text for escalation.")
-    path = tmp_path / "escalation_test.pdf"
-    doc.save(str(path))
-    doc.close()
-    return path
+    return write_pdf(
+        tmp_path / "escalation_test.pdf",
+        ["Sorted extraction sample text for escalation."],
+    )
 
 
 class TestTextQualityEscalationExtraction:

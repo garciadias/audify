@@ -598,9 +598,9 @@ class EpubSynthesizer(BaseSynthesizer):
             self.reader.book,
             narrators=[
                 narrator_label(
-                    getattr(self, "tts_provider", ""),
-                    getattr(self, "speaker", None),
-                    model=getattr(self, "model_name", None),
+                    self.tts_provider,
+                    self.speaker,
+                    model=self.model_name,
                 )
             ],
         )

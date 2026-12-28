@@ -1205,6 +1205,7 @@ class TestAudiobookCreatorGenerateScript:
         creator.chapter_titles = []
         creator._task_prompt = "test prompt"
         creator._task_llm_params = {}
+        creator._requires_llm = True
 
         # Mock the reader and llm_client
         mock_reader = Mock()
@@ -1256,6 +1257,7 @@ class TestAudiobookCreatorGenerateScript:
         creator.translate = None
         creator.title = "Test Book"
         creator.chapter_titles = []
+        creator._requires_llm = True
 
         # Mock the reader with proper attributes
         mock_reader = Mock()
@@ -1324,6 +1326,7 @@ class TestAudiobookCreatorGenerateScript:
         creator._task_llm_params = {}
         creator.llm_model = None
         creator.llm_base_url = None
+        creator._requires_llm = True
 
         # Mock the reader and llm_client
         mock_reader = Mock()
@@ -1364,6 +1367,7 @@ class TestAudiobookCreatorGenerateScript:
         creator.chapter_titles = []
         creator._task_prompt = "test prompt"
         creator._task_llm_params = {}
+        creator._requires_llm = True
 
         # Mock the reader and llm_client
         mock_reader = Mock()
@@ -1478,6 +1482,7 @@ class TestAudiobookCreatorM4BCreation:
         creator.episodes_path = Path("/fake/episodes")
         creator.audiobook_path = Path("/fake/audiobook")
         creator.file_name = "test"
+        creator.m4b_outputs = []
 
         # Mock episode files
         episode_files = [Path("/fake/episode_001.mp3"), Path("/fake/episode_002.mp3")]
@@ -1613,6 +1618,7 @@ class TestAudiobookCreatorM4BCreation:
         creator.metadata_path = Path("/fake/metadata.txt")
         creator.final_m4b_path = Path("/fake/final.m4b")
         creator.chapter_titles = ["Chapter 1", "Chapter 2"]
+        creator.cover_image_path = None
 
         episode_files = [Path("/fake/episode_001.mp3"), Path("/fake/episode_002.mp3")]
 
@@ -1684,6 +1690,7 @@ class TestAudiobookCreatorM4BCreation:
         creator.metadata_path = Path("/fake/metadata.txt")
         creator.final_m4b_path = Path("/fake/final.m4b")
         creator.chapter_titles = []
+        creator.cover_image_path = None
 
         episode_files = [Path("/fake/episode_001.mp3")]
 
@@ -1719,6 +1726,7 @@ class TestAudiobookCreatorM4BCreation:
         creator.metadata_path = Path("/fake/metadata.txt")
         creator.final_m4b_path = Path("/fake/final.m4b")
         creator.chapter_titles = []
+        creator.cover_image_path = None
 
         episode_files = [Path("/fake/episode_001.mp3")]
 
@@ -1823,6 +1831,7 @@ class TestAudiobookCreatorM4BCreation:
         creator = AudiobookCreator.__new__(AudiobookCreator)
         creator.audiobook_path = Path("/fake/audiobook")
         creator.chapter_titles = ["Chapter 1", "Chapter 2"]
+        creator._chunk_count = None
 
         chunk_files = [
             Path("/fake/episode_001.mp3"),
