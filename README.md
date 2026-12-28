@@ -491,9 +491,17 @@ data/output/
 
 Work folders and M4B names keep non-Latin letters, so `三体.epub` and
 `Война и мир.epub` resume in `三体/` and `война_и_мир/` respectively.
+Vowel signs and vocalisation marks stay attached to their letter, so
+Devanagari, Thai, vocalised Arabic and pointed Hebrew titles keep their
+own folders too.
 Names longer than 120 UTF-8 bytes are shortened and end in a hash of the
 original stem. A stem with no usable title, such as punctuation alone or
 just a recognized download-site label, gets a stable `book_<hash>` name.
+A book already in progress under a work folder whose name is longer than
+120 bytes (long download-style stems reach that easily) is re-created
+under the shortened name on the next run, and the old folder stays behind
+with its finished episodes; rename it (or move its episodes) before that
+run if you want the book to resume rather than start over.
 If an older run wrote episodes directly under the output root or into a
 shared folder, check which book they belong to before moving them.
 
