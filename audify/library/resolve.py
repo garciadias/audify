@@ -4,8 +4,11 @@ CONTEXT.md fixes the precedence (Metadata override, then Source ebook, then
 catalogue, then LLM), the policy of each rung (fill gaps only; a factual
 field stays empty rather than be invented; every filled field records its
 provenance) and the shape of the result (one ISO 639-1 language code,
-display-name authors, a non-empty title, a cover that is only ever found,
-never generated).
+display-name authors, a title taken from the file name when no source has
+one, a cover that is only ever found, never generated). A title the override
+cleared on purpose is the one field that stays empty: the override wins over
+every source, including the file name, and publish names such an item after
+its Source ebook instead.
 
 One module implements each source: :mod:`audify.library.metadata` reads the
 Source ebook, :mod:`audify.library.override` a person's corrections,
@@ -152,8 +155,13 @@ def _apply_override(metadata: BookMetadata, work_dir: Optional[Path]) -> None:
 
 
 def _fill_gaps(metadata: BookMetadata, source: BookSource) -> None:
-    """The title and the language the caller supplies when nothing else does."""
-    if not metadata.title:
+    """The title and the language the caller supplies when nothing else does.
+
+    A title the override cleared keeps its ``override`` provenance and is
+    left empty: clearing a wrong title is how a person says the book has
+    none, so refilling it from the file name would ignore them.
+    """
+    if not metadata.title and metadata.provenance.get("title") != "override":
         title = source.fallback_title.strip()
         # A caller's fallback can be a stand-in from data already on disk (an
         # old work folder named "missing title", a PDF generator's

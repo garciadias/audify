@@ -667,6 +667,14 @@ Small local models can get details of a blurb wrong, so review fields marked
 `llm` in `.audify.json` and correct them in the override. Set
 `AUDIFY_METADATA_LOOKUP=0` to turn both lookups off.
 
+A title cleared with `null` stays cleared: it is not refilled from the file
+name, and the library item's title field stays empty. Such an item is named
+after the source ebook's file instead (`the_wandering_earth/`,
+`the_wandering_earth.m4b`), with the rendition's own suffix kept
+(`the_wandering_earth [pt]`), and `Untitled` only when the run has no ebook
+at all. The work folder is unaffected: it is still named after the title the
+ebook itself declares, so clearing a title does not start a new run.
+
 Accepted fields: `title`, `subtitle`, `authors`, `narrators`, `series`,
 `genres`, `tags`, `published_date`, `publisher`, `description`, `isbn`,
 `language`.

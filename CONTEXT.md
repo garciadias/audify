@@ -163,7 +163,10 @@ without conditional edges.
   source. It is the place to correct a book: edits made in the audiobook
   server's UI are overwritten by the next Re-publish, because the server ranks
   `metadata.json` highest. The precedence is override > Source ebook >
-  catalogue > LLM.
+  catalogue > LLM. A field set to `null` or `""` is cleared on purpose and
+  stays cleared, the title included: a Library item may therefore carry no
+  title, and it is then named after its Source ebook's file (`Untitled` only
+  when the run has no ebook).
 - **Book metadata:** the single record of a book's identity (title, subtitle,
   authors, narrators, series and position, genres, published date, publisher,
   description, ISBN, language). Every **metadata carrier** is generated from

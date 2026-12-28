@@ -348,6 +348,21 @@ def test_a_titleless_epub_is_titled_from_its_file_name(tmp_path):
     assert creator.book_metadata.provenance["title"] == "filename"
 
 
+def test_an_override_that_clears_the_title_keeps_it_cleared(tmp_path):
+    """Clearing a wrong title is how a person says the book has none.
+
+    The file-name fallback used to refill it, so a deliberate clear looked
+    ignored. Publish names such an item after its Source ebook instead.
+    """
+    source = _epub(tmp_path / "the_wandering_earth.epub")
+    work = _write_override(tmp_path / "work", {"title": None})
+
+    resolved = resolve_book_metadata(BookSource(ebook=source, work_dir=work))
+
+    assert resolved.metadata.title == ""
+    assert resolved.metadata.provenance["title"] == "override"
+
+
 def _old_output(tmp_path: Path, work_name: str = "a_ordem_do_capital") -> OldOutput:
     work = tmp_path / "output" / work_name
     work.mkdir(parents=True, exist_ok=True)
