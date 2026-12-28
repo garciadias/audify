@@ -226,7 +226,11 @@ without conditional edges.
   rendition of the same book.
 - **Work directory:** where a run keeps its working files (Scripts, episodes,
   TTS batches, temporary M4B parts). It is never synced and never scanned by
-  the audiobook server. A temporary M4B (`.tmp.m4b`) is deleted as soon as the
+  the audiobook server. A book's folder inside it is named after the book's
+  own title, cleaned for the filesystem, whichever command made it, so one
+  book has one folder, one set of Scripts and one Metadata override. A book
+  whose Source ebook declares no title is named after its file.
+  A temporary M4B (`.tmp.m4b`) is deleted as soon as the
   book or the Part it belongs to is assembled, and also when FFmpeg refuses
   it, so no run can pick one up: a file encoded from another run's track list
   carries no record of that list, and assembly re-encodes instead of reusing

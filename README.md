@@ -529,23 +529,42 @@ prints the path of the log it left behind. The REST API keeps a log file of its
 own (`AUDIFY_API_LOG_FILE`). See
 [docs/configuration.md](docs/configuration.md#where-the-log-file-is).
 
-Work folders and M4B names keep non-Latin letters, so `三体.epub` and
-`Война и мир.epub` resume in `三体/` and `война_и_мир/` respectively.
+A book's work folder is named after the book's own title, cleaned for the
+filesystem, whichever command made it; a book whose ebook declares no title
+is named after its file, and a directory run is named after the directory.
+`audify convert` used to name the folder after the ebook's file name, so a
+book narrated both ways had two work folders and a `metadata.override.json`
+that applied to one of them. A `convert` book in progress whose file name
+differs from its title (a download names the file its own way) is therefore
+re-created under the title's name on the next run, so rename the old folder
+(or move its episodes) first if you want it to resume.
+Work folders and M4B names keep non-Latin letters, so a book titled `三体`
+or `Война и мир` works in `三体/` and `война_и_мир/` respectively.
 Vowel signs and vocalisation marks stay attached to their letter, so
 Devanagari, Thai, vocalised Arabic and pointed Hebrew titles keep their
 own folders too.
 Names longer than 120 UTF-8 bytes are shortened and end in a hash of the
-original stem. A stem with no usable title, such as punctuation alone or
-just a recognized download-site label, gets a stable `book_<hash>` name.
+name they were made from. A name with no usable title in it, such as
+punctuation alone or just a recognized download-site label, gets a stable
+`book_<hash>` name.
 A book already in progress under a work folder whose name is longer than
 120 bytes (long download-style stems reach that easily) is re-created
 under the shortened name on the next run, and the old folder stays behind
 with its finished episodes; rename it (or move its episodes) before that
 run if you want the book to resume rather than start over.
-The same applies to a stem that mixes non-Latin and Latin words, such as
-`三体 Evo.epub`: earlier versions dropped the non-Latin letters and wrote to
+The same applies to a name that mixes non-Latin and Latin words, such as
+`三体 Evo`: earlier versions dropped the non-Latin letters and wrote to
 `evo/`, and the book now uses `三体_evo/`, so rename the old folder (or move
 its episodes) before the next run.
+A separator between two words, such as the dash in `Guerra e Paz - Liev
+Tolstoi`, used to leave two underscores in the name
+(`guerra_e_paz__liev_tolstoi/`) and now leaves one
+(`guerra_e_paz_liev_tolstoi/`), because the separator is removed before the
+underscores are collapsed. A name made that way is now the name its own
+stem cleans to, which is what lets `publish --adopt` pair a loose M4B with
+its ebook. Any book in progress in a folder with two underscores in a row
+is re-created under the single-underscore name, so rename the old folder
+(or move its episodes) before the next run.
 If an older run wrote episodes directly under the output root or into a
 shared folder, check which book they belong to before moving them.
 
@@ -624,8 +643,8 @@ audify compare ~/Documents/Books/book.epub \
 Do not fix a book in the Audiobookshelf web UI: the next re-run rewrites
 `metadata.json` and overwrites that edit. Put corrections in
 `metadata.override.json` inside the book's folder in the work directory
-(next to `scripts/`), then re-run. Override values win over the ebook and every
-lookup, and `null` clears a wrong value:
+(next to `scripts/`, named after the book's title), then re-run. Override
+values win over the ebook and every lookup, and `null` clears a wrong value:
 
 ```json
 {
@@ -667,10 +686,14 @@ audify publish --adopt --apply --output data/output --library-root ~/Audiobooks 
     --ebooks ~/Documents/Books --narrator "Kokoro (af_bella)"
 ```
 
-Each old output is paired with the ebook whose file name it was made from
-(`_part1`, `_part2`, ... become Parts of one book). A `--chapters` run
-(`<book>_chapters_<selection>/`) is paired with its book's ebook too, but
-it never replaces a book that already has a Library item, and when a full
+Each old output is paired with the ebook whose cleaned file name matches the
+output's folder name (`_part1`, `_part2`, ... become Parts of one book).
+Folders named after a title that differs from the ebook's file name, which
+is what a run writes today, are reported without an ebook: rename such a
+folder to the ebook's cleaned file name before applying if you want them
+paired. A `--chapters` run (`<book>_chapters_<selection>/`) is paired with
+its book's ebook too, but it never replaces a book that already has a
+Library item, and when a full
 run and a selection of one book sit side by side, only the first is adopted;
 the other is reported as `SKIP` and keeps its M4B. The item records the
 selection read from the folder name. That is a best guess: `--max-chapters`
