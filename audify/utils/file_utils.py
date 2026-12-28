@@ -80,12 +80,6 @@ def _legacy_ascii_name(lowered: str) -> str:
     # including underscores on either side of a removed character.
     cleaned = lowered.replace(" ", "_")
 
-    # Replace multiple underscores with single underscore
-    cleaned = re.sub(r"_+", "_", cleaned)
-
-    # Remove leading and trailing underscores
-    cleaned = cleaned.strip("_")
-
     # Replace accented characters with simple equivalents
     replacements = {
         "àáâãäå": "a",
@@ -102,6 +96,14 @@ def _legacy_ascii_name(lowered: str) -> str:
             cleaned = cleaned.replace(char, simple)
 
     cleaned = re.sub(r"[^a-z0-9_]", "", cleaned)
+
+    # Collapse after the deletion, never before it: a separator between two
+    # words ("Guerra e Paz - Liev Tolstoi") is removed between the
+    # underscores that stood for its spaces, and collapsing first would leave
+    # the two behind. The name would then clean to a different name, and
+    # adopt, which cleans the stem of a loose M4B, would look for the book
+    # under a name no run ever wrote.
+    cleaned = re.sub(r"_+", "_", cleaned)
     return cleaned.strip("_")
 
 
@@ -121,7 +123,7 @@ class PathManager:
         then bounded: a stem with no usable title becomes ``book_<digest>``,
         and a name over ``MAX_FILESYSTEM_NAME_BYTES`` is clipped and suffixed
         with a digest of the stem (taken in NFC, so a decomposed copy of the
-        same title gets the same name). A name the Unicode policy returns
+        same title gets the same name). Either policy returns a name that
         cleans to itself, which adopt relies on for loose M4Bs.
 
         Args:
@@ -140,5 +142,5 @@ class PathManager:
             # keep a Latin one the ASCII policy removes (ß). Cleaning that name
             # again, as adopt does for a loose M4B, would then take the ASCII
             # policy and give a different name, so give it that form now.
-            name = re.sub(r"_+", "_", _legacy_ascii_name(name))
+            name = _legacy_ascii_name(name)
         return name

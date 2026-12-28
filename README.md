@@ -528,6 +528,15 @@ The same applies to a stem that mixes non-Latin and Latin words, such as
 `三体 Evo.epub`: earlier versions dropped the non-Latin letters and wrote to
 `evo/`, and the book now uses `三体_evo/`, so rename the old folder (or move
 its episodes) before the next run.
+A separator between two words, such as the dash in `Guerra e Paz - Liev
+Tolstoi`, used to leave two underscores in the name
+(`guerra_e_paz__liev_tolstoi/`) and now leaves one
+(`guerra_e_paz_liev_tolstoi/`), because the separator is removed before the
+underscores are collapsed. A name made that way is now the name its own
+stem cleans to, which is what lets `publish --adopt` pair a loose M4B with
+its ebook. Any book in progress in a folder with two underscores in a row
+is re-created under the single-underscore name, so rename the old folder
+(or move its episodes) before the next run.
 If an older run wrote episodes directly under the output root or into a
 shared folder, check which book they belong to before moving them.
 

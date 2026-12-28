@@ -56,7 +56,16 @@ class TestPathManager:
                 "A Ordem do Capital (Clara E. Mattei)",
                 "a_ordem_do_capital_clara_e_mattei",
             ),
-            ("Guerra e Paz – Liev Tolstói", "guerra_e_paz__liev_tolstoi"),
+            # A word separator the cleaner removes leaves one underscore, not
+            # two, so cleaning the name again gives the same name.
+            ("Guerra e Paz – Liev Tolstói", "guerra_e_paz_liev_tolstoi"),
+            ("O Capital - Volume I (Karl Marx)", "o_capital_volume_i_karl_marx"),
+            ("1984 — George Orwell", "1984_george_orwell"),
+            (
+                "Sapiens: Uma Breve História da Humanidade – Yuval Noah Harari",
+                "sapiens_uma_breve_historia_da_humanidade_yuval_noah_harari",
+            ),
+            ("Vigiar e Punir / Michel Foucault", "vigiar_e_punir_michel_foucault"),
             ("Die weiße Rose", "die_weie_rose"),
             ("三体", "三体"),
             ("Война и мир", "война_и_мир"),
@@ -68,8 +77,8 @@ class TestPathManager:
             ("💫", "book_4ece1c94c9"),
             ("(z-library.sk, 1lib.sk, z-lib.sk)", "book_33e3b73d91"),
             # Ordinal indicators, superscripts and fractions fold to ASCII,
-            # so they stay on the legacy path and keep their current folder.
-            ("Capítulo 1º - O Começo", "capitulo_1__o_comeco"),
+            # so they take the legacy policy rather than the Unicode one.
+            ("Capítulo 1º - O Começo", "capitulo_1_o_comeco"),
             ("Historia de España (Vol. 2º)", "historia_de_espana_vol_2"),
             ("Half a Yellow Sun ½", "half_a_yellow_sun"),
             # MICRO SIGN folds to Greek mu, so this one does change name.
@@ -187,6 +196,33 @@ class TestPathManager:
         A long mixed title can lose every non-Latin letter when it is clipped
         while keeping a Latin letter the ASCII policy removes (ß); the clipped
         name has to be in the form the ASCII policy would give it.
+        """
+        name = PathManager.clean_file_name(title)
+
+        assert PathManager.clean_file_name(name) == name
+        assert len(name.encode("utf-8")) <= MAX_FILESYSTEM_NAME_BYTES
+
+    @pytest.mark.parametrize(
+        "title",
+        [
+            "Guerra e Paz – Liev Tolstói",
+            "O Capital - Volume I (Karl Marx)",
+            "Capítulo 1º - O Começo",
+            "Historia de España (Vol. 2º)",
+            "A Ordem do Capital (Clara E. Mattei)",
+            "Die weiße Rose",
+            "!@#$%^&*()",
+            "A Ordem do Capital: Como os Economistas Esqueceram o Fascismo "
+            "e Como Podemos Recuperá-lo (Clara E. Mattei) "
+            "(z-library.sk, 1lib.sk, z-lib.sk)",
+        ],
+    )
+    def test_a_legacy_work_name_cleans_to_itself(self, title):
+        """Adopt cleans the stem of a loose M4B again; it must get the same name.
+
+        A separator the ASCII policy removes used to leave two underscores
+        where the name it produced has one, so the M4B of such a book was
+        looked for under a name no run had ever written.
         """
         name = PathManager.clean_file_name(title)
 
