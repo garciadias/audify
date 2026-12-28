@@ -356,6 +356,29 @@ class TestSourceParsedOnce:
         assert mock_reader_cls.call_count == 1
         assert verifier._word_count == 3
 
+    @patch("audify.verify.extract_chapters_from_m4b")
+    @patch("audify.verify.PdfReader")
+    def test_pdf_source_is_parsed_once(self, mock_reader_cls, mock_audio):
+        """Chapter extraction and the word count share one PdfReader.
+
+        The chapter is titled from the reader's own path, so the reader is
+        the only thing the extraction needs.
+        """
+        reader = mock_reader_cls.return_value
+        reader.path = Path("/test/book.pdf")
+        reader.cleaned_text = "one two three four"
+        mock_audio.return_value = [Chapter(1, "book", 0)]
+
+        with patch("pathlib.Path.exists", return_value=True):
+            verifier = AudiobookVerifier(
+                Path("/test/book.pdf"),
+                Path("/test/audio.m4b"),
+            )
+
+        assert mock_reader_cls.call_count == 1
+        assert verifier._word_count == 4
+        assert [chapter.title for chapter in verifier._raw_chapters] == ["book"]
+
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

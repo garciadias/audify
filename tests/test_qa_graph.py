@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+import ast
 import json
-import re
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -586,12 +586,26 @@ class TestResynthesize:
         with pytest.raises(RuntimeError):
             synthesize_node(state)
 
-    def test_tts_base_length_returns_none_on_error(self):
-        from audify.qa.nodes.synthesize import _tts_base_length
+    def test_tts_batch_limit_falls_back_on_error(self):
+        from audify.qa.nodes.synthesize import _tts_batch_limit
 
         creator = MagicMock()
         creator.get_tts_config.side_effect = RuntimeError("no config")
-        assert _tts_base_length(creator) is None
+        assert _tts_batch_limit(creator) == (None, "chars")
+
+    def test_tts_batch_limit_reports_the_provider_unit(self):
+        """Google and AWS measure their batch limit in bytes, not characters."""
+        from audify.qa.nodes.synthesize import _tts_batch_limit
+        from audify.utils.api_config import GoogleTTSConfig, KokoroTTSConfig
+
+        creator = MagicMock()
+        google = GoogleTTSConfig()
+        creator.get_tts_config.return_value = google
+        assert _tts_batch_limit(creator) == (google.max_text_length, "bytes")
+
+        kokoro = KokoroTTSConfig()
+        creator.get_tts_config.return_value = kokoro
+        assert _tts_batch_limit(creator) == (kokoro.max_text_length, "chars")
 
 
 class TestReportNode:
@@ -2799,14 +2813,78 @@ class TestTextQualityEscalationExtraction:
         assert not _is_epub_reader(creator)
 
 
+def _is_private_name(name: str) -> bool:
+    """True for an underscore name that is creator state, so not a dunder.
+
+    ``creator.__dict__`` is Python's own protocol, not the creator's
+    internals, and the QA nodes read it deliberately.
+    """
+    return name.startswith("_") and not (
+        name.startswith("__") and name.endswith("__")
+    )
+
+
+def _creator_private_access(source: str) -> list[tuple[int, str]]:
+    """Return ``(line, attribute)`` for every creator private read in *source*.
+
+    Covers the three shapes the same regression takes: a direct
+    ``creator._thing``, an alias bound from ``state["creator"]`` under any
+    name, and a ``getattr(creator, "_thing")``.
+    """
+    tree = ast.parse(source)
+
+    def is_state_creator(node: ast.AST) -> bool:
+        return (
+            isinstance(node, ast.Subscript)
+            and isinstance(node.slice, ast.Constant)
+            and node.slice.value == "creator"
+        )
+
+    aliases = {"creator"}
+
+    def is_creator(node: ast.AST) -> bool:
+        return is_state_creator(node) or (
+            isinstance(node, ast.Name) and node.id in aliases
+        )
+
+    # Aliases can chain (``c = state["creator"]``, then ``d = c``), so grow
+    # the set until it stops changing instead of assuming source order.
+    while True:
+        before = set(aliases)
+        for node in ast.walk(tree):
+            targets: list[ast.expr] = []
+            value: ast.expr | None = None
+            if isinstance(node, ast.Assign):
+                targets, value = list(node.targets), node.value
+            elif isinstance(node, (ast.AnnAssign, ast.NamedExpr)):
+                targets, value = [node.target], node.value
+            if value is not None and is_creator(value):
+                aliases.update(t.id for t in targets if isinstance(t, ast.Name))
+        if aliases == before:
+            break
+
+    offenders: list[tuple[int, str]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute):
+            if is_creator(node.value) and _is_private_name(node.attr):
+                offenders.append((node.lineno, node.attr))
+        elif isinstance(node, ast.Call):
+            func = node.func
+            if (
+                isinstance(func, ast.Name)
+                and func.id == "getattr"
+                and len(node.args) >= 2
+                and is_creator(node.args[0])
+                and isinstance(node.args[1], ast.Constant)
+                and isinstance(node.args[1].value, str)
+                and _is_private_name(node.args[1].value)
+            ):
+                offenders.append((node.lineno, node.args[1].value))
+    return sorted(offenders)
+
+
 class TestCreatorInterfaceIsPublic:
     """The graph drives the creator through public methods only (PIPE-16)."""
-
-    #: ``creator._thing`` and ``state["creator"]._thing``.
-    _PRIVATE_ACCESS = (
-        re.compile(r"\bcreator\s*\.\s*_"),
-        re.compile(r"\[\s*[\"']creator[\"']\s*\]\s*\.\s*_"),
-    )
 
     def test_no_private_creator_access_in_qa_package(self):
         """Fail if any module under ``audify/qa/`` reads a creator private.
@@ -2822,14 +2900,84 @@ class TestCreatorInterfaceIsPublic:
 
         offenders: list[str] = []
         for module in modules:
-            lines = module.read_text(encoding="utf-8").splitlines()
-            for lineno, line in enumerate(lines, 1):
-                if any(p.search(line) for p in self._PRIVATE_ACCESS):
-                    rel = module.relative_to(qa_root)
-                    offenders.append(f"{rel}:{lineno}: {line.strip()}")
+            rel = module.relative_to(qa_root)
+            source = module.read_text(encoding="utf-8")
+            for lineno, attr in _creator_private_access(source):
+                offenders.append(f"{rel}:{lineno}: creator.{attr}")
 
         assert not offenders, (
             "QA modules must call the creator's public interface; "
             "promote the method on AudiobookCreator instead of calling "
             "a private:\n" + "\n".join(offenders)
         )
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            pytest.param(
+                'creator = state["creator"]\ncreator._load_chapter_titles()\n',
+                id="direct",
+            ),
+            pytest.param(
+                'state["creator"]._load_chapter_titles()\n',
+                id="subscript",
+            ),
+            pytest.param(
+                'c = state["creator"]\nc._load_chapter_titles()\n',
+                id="alias",
+            ),
+            pytest.param(
+                'c = state["creator"]\nd = c\nd._load_chapter_titles()\n',
+                id="chained-alias",
+            ),
+            pytest.param(
+                'creator = state["creator"]\n'
+                'getattr(creator, "_load_chapter_titles")()\n',
+                id="getattr",
+            ),
+            pytest.param(
+                'c = state["creator"]\ngetattr(c, "_tts_config", None)\n',
+                id="getattr-alias-default",
+            ),
+        ],
+    )
+    def test_guard_catches_every_private_access_shape(self, source):
+        """Each shape the regression can take is reported, not just the first.
+
+        The nodes already read the creator through ``getattr`` in a dozen
+        places, so a private read spelled that way is the likelier relapse.
+        """
+        assert _creator_private_access(source), (
+            f"guard missed a private creator read in:\n{source}"
+        )
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            pytest.param(
+                'creator = state["creator"]\ncreator.load_chapter_titles()\n',
+                id="public-method",
+            ),
+            pytest.param(
+                'creator = state["creator"]\ngetattr(creator, "mode", "full")\n',
+                id="public-getattr",
+            ),
+            pytest.param(
+                'creator = state["creator"]\n'
+                'getattr(creator, "__dict__", {}).get("wer_threshold")\n',
+                id="dunder-is-not-creator-state",
+            ),
+            pytest.param(
+                'creator = state["creator"]\n'
+                'type(getattr(creator, "reader", None)).__name__\n',
+                id="dunder-on-another-object",
+            ),
+            pytest.param(
+                'other = build()\nother._private()\n',
+                id="unrelated-object",
+            ),
+        ],
+    )
+    def test_guard_accepts_the_public_interface(self, source):
+        """The guard must not fire on the reads the nodes legitimately make."""
+        assert _creator_private_access(source) == [], source

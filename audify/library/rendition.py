@@ -6,8 +6,9 @@
 * A Derived work (``podcast``, ``summary``, ``lecture``, ``meditation``, or any
   other task) is its own item titled ``Title (Task)``, tagged with the task,
   with no ebook, so it never merges into the book's item.
-* A Translated rendition keeps the ebook's title, takes the target language,
-  is tagged ``translated-from-<lang>``, and lives in ``Title [<lang>]``.
+* A Translated rendition takes the target language, is tagged
+  ``translated-from-<lang>``, and lives in ``Title [<lang>]``. Its title
+  arrives here already translated (see ``audify.library.translation``).
 
 See CONTEXT.md, "Library delivery".
 """

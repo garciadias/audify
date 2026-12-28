@@ -191,10 +191,18 @@ without conditional edges.
   voice", which every rendition is).
 - **Translated rendition:** a Book rendition whose audio is in a different
   language from its Source ebook (`--translate`). Its language field is the
-  translation target. Its title stays the ebook's title (no machine-translated
-  title is invented). It still holds the Source ebook, and it carries the tag
-  `translated-from-<lang>`. It lives in its own folder, `Title [<lang>]`, so it
-  never merges with an untranslated rendition of the same book.
+  translation target, and what the listener reads is in that language too: the
+  title, subtitle, description and chapter titles are translated (the authors
+  are not), and the description ends with `Original title: <title>` so the
+  book stays findable by its own name. Each title is translated once and kept
+  in the work directory's `translations.<lang>.json`, where it can be
+  corrected between runs; an override wins over it. A corrected entry reaches
+  the markers and the metadata on the next run, while an announcement already
+  synthesized into an episode changes only when that episode is deleted and
+  made again. It still holds the Source ebook, and it carries the tag
+  `translated-from-<lang>`. It lives in its own folder,
+  `<translated title> [<lang>]`, so it never merges with an untranslated
+  rendition of the same book.
 - **Work directory:** where a run keeps its working files (Scripts, episodes,
   TTS batches, temporary M4B parts). It is never synced and never scanned by
   the audiobook server.

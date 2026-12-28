@@ -32,12 +32,46 @@ class TestNarrationHeuristic:
         assert estimate_narration_seconds(10, minimum_minutes=0.5) == 30
         assert estimate_narration_seconds(10, minimum_minutes=1) == 60
 
-    def test_every_caller_shares_the_constant(self):
-        """The duration checks must not re-derive their own words per minute."""
-        from audify.qa.nodes import fidelity
+    def test_every_caller_derives_the_same_expected_seconds(self, tmp_path):
+        """Every duration check derives its expectation from the one figure.
 
-        assert ChapterDurationChecker.WORDS_PER_MINUTE == WORDS_PER_MINUTE
-        assert not hasattr(fidelity, "WORDS_PER_MINUTE")
+        A caller that re-derived its own words per minute would still pass a
+        name based check, so compare the seconds each site expects for the
+        same word count. The per caller floor differs on purpose; the rate
+        does not.
+        """
+        from audify.qa.nodes import fidelity
+        from audify.verify import VerifyReport
+
+        words = 1500
+        script = "word " * words
+        expected_s = estimate_narration_seconds(words, minimum_minutes=1)
+
+        # audify/verification_integration.py
+        assert ChapterDurationChecker.estimate_duration(words) == expected_s
+
+        # audify/qa/nodes/fidelity.py: ratio of 1.0 means the same expectation.
+        episode = tmp_path / "episode.mp3"
+        episode.write_bytes(b"")
+        with patch(
+            "audify.utils.audio.AudioProcessor.get_duration",
+            return_value=expected_s,
+        ):
+            ratio = fidelity._duration_ratio(episode, script)
+        assert ratio == pytest.approx(1.0)
+
+        # audify/verify.py
+        report = VerifyReport(
+            source_path=tmp_path / "book.epub",
+            audiobook_path=tmp_path / "book.m4b",
+            source_chapters=[],
+            audiobook_chapters=[],
+            source_type="epub",
+            source_word_count=words,
+        )
+        hint = report.analyze_duration(actual_duration=expected_s)
+        assert hint.expected_duration_s == expected_s
+        assert hint.ratio == pytest.approx(1.0)
 
 
 class TestChapterDurationChecker:

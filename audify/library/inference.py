@@ -37,8 +37,8 @@ below, write JSON with exactly these keys:
   with no spoilers and no praise;
 - "genres": up to 3 broad genres in English (e.g. "Fiction", "History");
 - "tags": up to 5 short lowercase topic tags in English;
-- "subtitle": the subtitle only if the title page in the text shows one,
-  else "".
+- "subtitle": the subtitle {language}, only if the title page in the text
+  shows one, else "".
 Use only what the text shows. Reply with the JSON object and nothing else."""
 
 
@@ -68,11 +68,16 @@ def _clean_list(value: Any) -> list[str]:
 
 
 def infer_text_fields(
-    metadata: BookMetadata, book_text: str, generate: Generate
+    metadata: BookMetadata,
+    book_text: str,
+    generate: Generate,
+    language: Optional[str] = None,
 ) -> list[str]:
     """Fill empty Text-derivable fields of *metadata* from *book_text*.
 
-    Returns the names of the fields that were filled.
+    *language* is the language to write them in, when it is not the book's
+    own (a Translated rendition: a Chinese book narrated in English gets an
+    English blurb). Returns the names of the fields that were filled.
     """
     wanted = [
         name
@@ -87,8 +92,9 @@ def infer_text_fields(
     # sample, a small model wrote a French blurb for an English book.
     name = language_name(metadata.language)
     if name:
-        header += f"Language: {name}\n"
-    prompt = PROMPT.format(language=f"in {name}" if name else "in the book's language")
+        header += f"Language: {name}\n"  # the sample's language
+    out = language_name(language) if language else name
+    prompt = PROMPT.format(language=f"in {out}" if out else "in the book's language")
     try:
         reply = generate(prompt, f"{header}\n{sample}")
     except Exception as e:
