@@ -615,6 +615,17 @@ is kept, even when the title or author changed. Files you replaced by hand (for
 example `cover.jpg`) are kept. Other tasks publish separate items:
 `Title (Podcast)` for derived works, and `Title [pt]` for `--translate pt`.
 
+Items published by an older version with `--translate` set to the book's own
+language (`-l en -t en`) recorded that language in `.audify.json`, where a run
+records none today, and the fallback that still recognised them is gone. Such
+an item is no longer matched: the next run either refuses, because the book's
+folder is in the way, or publishes a second item next to it. Two ways to avoid
+that, both before you re-run the book: re-publish each affected book with the
+previous version, which rewrote the identity in place, or open the item's
+`.audify.json` and set `"language": null` inside `"identity"`. A duplicate
+that already happened is fixed by deleting the newer folder and correcting
+the older item's manifest the same way.
+
 The item records which chapters it was made from (`--chapters`,
 `--max-chapters`). A re-run with the same chapters updates it; a run of other
 chapters (say `--chapters 3-5` over the whole book) is not published, so it

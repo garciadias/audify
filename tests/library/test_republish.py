@@ -247,20 +247,68 @@ def test_republish_keeps_the_ebook_name_an_item_already_has(first_publish):
     assert json.loads((item / MANIFEST).read_text())["ebook"] == "book.epub"
 
 
-def test_a_legacy_same_language_item_is_found_and_its_identity_fixed(tmp_path):
-    """Before translation_target, --translate en on an en book recorded
-    language "en" in the identity; a run now records None."""
-    root = tmp_path / "library"
-    item = publish_item(
+def _legacy_same_language_item(root: Path, tmp_path: Path, folder_title: str) -> Path:
+    """An item published before translation_target: --translate en on an en
+    book recorded "en" as the identity language, where a run now records
+    none."""
+    return publish_item(
         make_request(
             root,
             _meta(language="en"),
             [_file(tmp_path / "w1" / "book.m4b", b"audio-1")],
             book_key="v1:abc",
             translate_to="en",
+            folder_title=folder_title,
         )
     )
+
+
+def test_a_legacy_same_language_identity_is_not_recognised(tmp_path):
+    """The fallback that matched it is gone, so the book's own folder is in
+    the way and nothing is published over it."""
+    root = tmp_path / "library"
+    item = _legacy_same_language_item(root, tmp_path, "The Book")
     canonical = ItemIdentity("v1:abc", "book", None)
+    assert find_library_item(root, canonical) is None
+    with pytest.raises(FileExistsError, match="already exists"):
+        publish_item(
+            make_request(
+                root,
+                _meta(language="en"),
+                [_file(tmp_path / "w2" / "book.m4b", b"audio-2")],
+                book_key="v1:abc",
+            )
+        )
+    assert (item / "The Book.m4b").read_bytes() == b"audio-1"
+
+
+def test_a_legacy_same_language_item_named_apart_becomes_a_second_item(tmp_path):
+    """Older runs named such a folder ``Title [en]``, so today's run finds
+    neither the identity nor the folder and the library gains a duplicate."""
+    root = tmp_path / "library"
+    item = _legacy_same_language_item(root, tmp_path, "The Book [en]")
+    again = publish_item(
+        make_request(
+            root,
+            _meta(language="en"),
+            [_file(tmp_path / "w2" / "book.m4b", b"audio-2")],
+            book_key="v1:abc",
+        )
+    )
+    assert again != item
+    assert len(list(root.rglob(MANIFEST))) == 2
+    assert json.loads((item / MANIFEST).read_text())["identity"]["language"] == "en"
+
+
+def test_a_hand_corrected_legacy_identity_is_found_again(tmp_path):
+    """The correction a library owner can make: clear the identity language
+    in the item manifest, and the next publish updates that item."""
+    root = tmp_path / "library"
+    item = _legacy_same_language_item(root, tmp_path, "The Book")
+    manifest = json.loads((item / MANIFEST).read_text())
+    manifest["identity"]["language"] = None
+    (item / MANIFEST).write_text(json.dumps(manifest))
+
     again = publish_item(
         make_request(
             root,
@@ -270,9 +318,7 @@ def test_a_legacy_same_language_item_is_found_and_its_identity_fixed(tmp_path):
         )
     )
     assert again == item
-    manifest = json.loads((item / MANIFEST).read_text())
-    assert manifest["identity"]["language"] is None
-    assert find_library_item(root, canonical) == item
+    assert len(list(root.rglob(MANIFEST))) == 1
 
 
 def test_a_real_translation_is_not_taken_for_the_book_itself(tmp_path):

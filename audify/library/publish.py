@@ -14,13 +14,13 @@ import os
 import re
 import shutil
 import uuid
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Any, Callable, Mapping, Optional, Sequence
+from typing import Any, Mapping, Optional, Sequence
 
 from audify.library.identity import ItemIdentity, item_identity
-from audify.library.metadata import BookMetadata, normalize_language
+from audify.library.metadata import BookMetadata
 from audify.library.rendition import Rendition
 from audify.utils.chapter_selection import folder_selection, same_selection
 from audify.utils.file_utils import MAX_FILESYSTEM_NAME_BYTES
@@ -288,36 +288,16 @@ def describe_missing_episodes(missing: Sequence[int]) -> str:
     return f"Episodes {numbers} are missing"
 
 
-def find_library_item(
-    library_root: Path,
-    identity: ItemIdentity,
-    source_language: Optional[str] = None,
-) -> Optional[Path]:
+def find_library_item(library_root: Path, identity: ItemIdentity) -> Optional[Path]:
     """The existing Library item with *identity*, found through its manifest.
 
-    With *source_language*, an untranslated identity also matches a legacy
-    manifest of the same book whose identity language is that same language:
-    runs made with ``--translate en`` on an ``en`` book once recorded "en"
-    there. A real translation ("pt" for an ``en`` book) never matches.
+    Only an identity equal to the one the manifest records matches. Runs made
+    with ``--translate en`` on an ``en`` book once recorded "en" as the
+    identity language where a run now records none; such an item is no longer
+    recognised, so re-publishing that book creates a second item (see the
+    README, "Publishing to an audiobook library", for how to correct such a
+    manifest by hand).
     """
-    found = _find_item(library_root, identity)
-    if found is None and identity.language is None and source_language:
-        wanted = normalize_language(source_language)
-        found = _find_item(
-            library_root,
-            identity,
-            lambda other: other.language is not None
-            and normalize_language(other.language) == wanted
-            and replace(other, language=None) == identity,
-        )
-    return found
-
-
-def _find_item(
-    library_root: Path,
-    identity: ItemIdentity,
-    matches: Optional[Callable[[ItemIdentity], bool]] = None,
-) -> Optional[Path]:
     if not library_root.is_dir():
         return None
     for manifest_path in library_root.rglob(MANIFEST):
@@ -329,8 +309,7 @@ def _find_item(
         manifest = read_manifest(item_dir)
         if not manifest or not manifest.get("identity"):
             continue
-        recorded = ItemIdentity.from_json(manifest["identity"])
-        if (matches or identity.__eq__)(recorded):
+        if ItemIdentity.from_json(manifest["identity"]) == identity:
             return item_dir
     return None
 
@@ -590,7 +569,7 @@ def plan_publish(request: PublishRequest) -> PublishPlan:
     identity = item_identity(request.book_key, request.rendition)
 
     if identity is not None:
-        existing = find_library_item(request.library_root, identity, metadata.language)
+        existing = find_library_item(request.library_root, identity)
         if existing is not None:
             refusal = selection_refusal(
                 request.library_root, existing, request.selection, request.replace_item
@@ -604,8 +583,6 @@ def plan_publish(request: PublishRequest) -> PublishPlan:
                     existing=existing,
                     refusal=refusal,
                 )
-            # The plan records *identity*, so a legacy manifest found through
-            # the source language is corrected in place.
             return _republish_plan(request, identity, existing, planned, ebook)
 
     target = item_relative_dir(metadata, request.rendition.folder_title)
