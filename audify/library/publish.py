@@ -33,6 +33,10 @@ METADATA_JSON = "metadata.json"
 COVER_NAME = "cover.jpg"
 MANIFEST = ".audify.json"
 MANIFEST_VERSION = 1
+# The Episode numbers a published book has no audio for. The key is absent
+# from a complete item, and a reader that does not know it reads the item as
+# complete, so the manifest version does not change.
+MISSING_EPISODES = "missing_episodes"
 _TMP_PREFIX = ".audify-publishing-"
 
 # Characters that are invalid on Windows or FAT/exFAT SD cards (the library is
@@ -231,29 +235,57 @@ def read_manifest(item_dir: Path) -> Optional[dict[str, Any]]:
 
 
 def _write_manifest(
-    item_dir: Path,
-    folder: str,
-    identity: Optional[ItemIdentity],
-    files: dict[str, str],
-    ebook: Optional[str],
-    extra: Optional[dict[str, Any]] = None,
-    selection: Optional[str] = None,
+    item_dir: Path, plan: PublishPlan, files: dict[str, str]
 ) -> None:
+    """Write the Item manifest: what *plan* decided, plus the file hashes.
+
+    Everything recorded is read off the plan, so the manifest describes the
+    publish that just happened rather than a second set of arguments.
+    """
+    request = plan.request
     manifest: dict[str, Any] = {
         "manifest_version": MANIFEST_VERSION,
-        "identity": identity.to_json() if identity else None,
-        "folder": folder,
+        "identity": plan.identity.to_json() if plan.identity else None,
+        "folder": plan.folder,
         # The chapters the item was made from (None: the whole book).
-        "selection": selection,
-        "ebook": ebook,
+        "selection": request.selection,
+        "ebook": plan.ebook,
         "files": dict(sorted(files.items())),
     }
-    if extra:
-        manifest.update(extra)
+    missing = sorted(request.missing_episodes)
+    if missing:
+        # Only an incomplete item carries the key, so a complete re-publish
+        # of a book clears the mark by not writing it again.
+        manifest[MISSING_EPISODES] = missing
+    if request.manifest_extra:
+        manifest.update(request.manifest_extra)
     _write(
         item_dir / MANIFEST,
         (json.dumps(manifest, indent=2, ensure_ascii=False) + "\n").encode("utf-8"),
     )
+
+
+def item_missing_episodes(item_dir: Path) -> tuple[int, ...]:
+    """The Episode numbers the Library item in *item_dir* records as missing.
+
+    Empty for a complete item, and for one published before the field
+    existed: an item that says nothing about its Episodes is read as whole.
+    """
+    recorded = (read_manifest(item_dir) or {}).get(MISSING_EPISODES)
+    if recorded is None:
+        return ()
+    if not isinstance(recorded, list):
+        logger.warning(f"{item_dir}: {MISSING_EPISODES} is not a list; ignoring it.")
+        return ()
+    return tuple(sorted(n for n in recorded if isinstance(n, int)))
+
+
+def describe_missing_episodes(missing: Sequence[int]) -> str:
+    """``Episode 2 is missing`` or ``Episodes 2, 5 are missing``."""
+    numbers = ", ".join(str(number) for number in missing)
+    if len(missing) == 1:
+        return f"Episode {numbers} is missing"
+    return f"Episodes {numbers} are missing"
 
 
 def find_library_item(
@@ -398,6 +430,9 @@ class PublishRequest:
         selection: The chapters this run narrated (``selection_label``), None
             for the whole book.
         replace_item: Re-publish over an item made from other chapters.
+        missing_episodes: The Episode numbers the run produced no audio for.
+            A book with a gap is still assembled and published; the numbers
+            are what marks its Library item incomplete.
         manifest_extra: Extra keys for the Item manifest (provenance, ...).
     """
 
@@ -410,6 +445,7 @@ class PublishRequest:
     cover: Optional[Path] = None
     selection: Optional[str] = None
     replace_item: bool = False
+    missing_episodes: Sequence[int] = ()
     manifest_extra: Mapping[str, Any] = field(default_factory=dict)
 
     @property
@@ -616,15 +652,12 @@ def apply_publish(plan: PublishPlan) -> Path:
         raise _refusal(plan)
     request = plan.request
     request.library_root.mkdir(parents=True, exist_ok=True)
-    extra = dict(request.manifest_extra) or None
     if plan.existing is not None:
-        return _apply_republish(plan, plan.existing, extra)
-    return _apply_create(plan, extra)
+        return _apply_republish(plan, plan.existing)
+    return _apply_create(plan)
 
 
-def _apply_republish(
-    plan: PublishPlan, item_dir: Path, extra: Optional[dict[str, Any]]
-) -> Path:
+def _apply_republish(plan: PublishPlan, item_dir: Path) -> Path:
     written: dict[str, str] = {}
     for name, source in plan.writes.items():
         dest = item_dir / name
@@ -642,20 +675,12 @@ def _apply_republish(
     for name in plan.deletes:
         (item_dir / name).unlink(missing_ok=True)
         logger.info(f"Removed {name}: no longer part of this book.")
-    _write_manifest(
-        item_dir,
-        plan.folder,
-        plan.identity,
-        written,
-        plan.ebook,
-        extra,
-        plan.request.selection,
-    )
+    _write_manifest(item_dir, plan, written)
     logger.info(f"Re-published Library item: {item_dir}")
     return item_dir
 
 
-def _apply_create(plan: PublishPlan, extra: Optional[dict[str, Any]]) -> Path:
+def _apply_create(plan: PublishPlan) -> Path:
     library_root = plan.request.library_root
     final_dir = library_root / plan.target
     staging = library_root / f"{_TMP_PREFIX}{uuid.uuid4().hex[:12]}"
@@ -668,15 +693,7 @@ def _apply_create(plan: PublishPlan, extra: Optional[dict[str, Any]]) -> Path:
             written[name] = _sha256(staging / name)
         # The manifest goes in before the rename, so the item never appears
         # in the library without it.
-        _write_manifest(
-            staging,
-            plan.folder,
-            plan.identity,
-            written,
-            plan.ebook,
-            extra,
-            plan.request.selection,
-        )
+        _write_manifest(staging, plan, written)
         final_dir.parent.mkdir(parents=True, exist_ok=True)
         os.rename(staging, final_dir)
     except BaseException:

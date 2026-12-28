@@ -38,12 +38,9 @@ logger = logging.getLogger(__name__)
 # when ffprobe is unavailable. A Part's chapter file is a working file.
 WHOLE_BOOK_METADATA = "chapters.txt"
 
-# Audio density. A book that fits in one file is encoded at 64 kbps while a
-# book cut into Parts is encoded at 40 kbps, so today a book's quality
-# depends on its length. Both values live here, in one place, until one of
-# them is chosen.
-WHOLE_BOOK_BITRATE = "64k"
-PART_BITRATE = "40k"
+# Audio density. One bitrate for a book that fits in one file and for every
+# Part of a longer book, so a book's quality does not depend on its length.
+M4B_BITRATE = "64k"
 
 
 class PartTags(Protocol):
@@ -90,8 +87,7 @@ class AssemblyRequest:
         tags: the book's global tags, asked once per Part.
         cover: the image to attach, when there is one.
         max_part_hours: how long one file may be before the book is cut.
-        bitrate: encoding density of a book that fits in one file.
-        part_bitrate: encoding density of each Part of a longer book.
+        bitrate: encoding density of the audio, every Part included.
     """
 
     tracks: Sequence[Track]
@@ -100,8 +96,7 @@ class AssemblyRequest:
     tags: PartTags = field(default=order_tags)
     cover: Optional[Path] = None
     max_part_hours: float = MAX_PART_HOURS
-    bitrate: str = WHOLE_BOOK_BITRATE
-    part_bitrate: str = PART_BITRATE
+    bitrate: str = M4B_BITRATE
 
 
 @dataclass(frozen=True)
@@ -125,6 +120,41 @@ class AssembledAudio:
     failures: tuple[str, ...] = ()
 
 
+def _numbered_episodes(
+    episodes_path: Optional[Path],
+) -> list[tuple[Path, Optional[int]]]:
+    """Each ``episode_*.mp3`` in name order, with the number it carries.
+
+    The number is None for a file whose name holds none. One parser, so the
+    tracks and the gaps between them always agree about what is on disk.
+    """
+    if episodes_path is None:
+        return []
+    found: list[tuple[Path, Optional[int]]] = []
+    for mp3_file in sorted(Path(episodes_path).glob("episode_*.mp3")):
+        try:
+            found.append((mp3_file, int(mp3_file.stem.split("_")[1])))
+        except (IndexError, ValueError):
+            found.append((mp3_file, None))
+    return found
+
+
+def missing_episode_numbers(episodes_path: Optional[Path]) -> tuple[int, ...]:
+    """The Episode numbers with no file, between the first and the last one.
+
+    A run whose Episode 2 failed leaves a gap. Only numbers inside the range
+    on disk are counted, so a run of part of a book (``--chapters 3-5``) that
+    produced 3, 4 and 5 has no gap, while one that produced 3 and 5 is
+    missing Episode 4.
+    """
+    numbers = {
+        number for _, number in _numbered_episodes(episodes_path) if number is not None
+    }
+    if not numbers:
+        return ()
+    return tuple(sorted(set(range(min(numbers), max(numbers) + 1)) - numbers))
+
+
 def episode_tracks(
     episodes_path: Optional[Path], chapter_titles: Sequence[str]
 ) -> list[Track]:
@@ -134,14 +164,11 @@ def episode_tracks(
     run whose Episode 2 failed still names chapter three correctly; the
     position among the files on disk would name it after chapter two.
     """
-    if episodes_path is None:
-        return []
     tracks: list[Track] = []
-    files = sorted(Path(episodes_path).glob("episode_*.mp3"))
-    for position, mp3_file in enumerate(files, start=1):
-        try:
-            number = int(mp3_file.stem.split("_")[1])
-        except (IndexError, ValueError):
+    for position, (mp3_file, number) in enumerate(
+        _numbered_episodes(episodes_path), start=1
+    ):
+        if number is None:
             # Its audio still belongs in the book, so title it by position.
             logger.warning(
                 f"{mp3_file.name} carries no episode number; "
@@ -273,14 +300,15 @@ def _write_metadata(
 def _combine(
     tracks: Sequence[Track], temp: Path, bitrate: str, description: str
 ) -> None:
-    """Concatenate *tracks* into *temp*, or reuse the one already there.
+    """Concatenate *tracks* into *temp*, replacing whatever is there.
 
-    Re-encoding hours of audio is expensive, so a temporary file left by an
-    earlier run is reused. A failed export leaves no half file behind.
+    A temporary M4B left behind by an earlier run was encoded from that
+    run's track list, and nothing in the file says which one: reusing it
+    ships audio these tracks never produced. So it is deleted first and
+    every run re-encodes, however long that takes. A failed export leaves
+    no half file behind either.
     """
-    if temp.exists():
-        logger.info(f"Temporary M4B already exists: {temp}. Skipping.")
-        return
+    temp.unlink(missing_ok=True)
     logger.info(f"Combining {len(tracks)} audio files into {temp.name}...")
     try:
         AudioProcessor.combine_audio_files(
@@ -307,8 +335,6 @@ def _assemble_whole_book(
     metadata_path = request.work_dir / WHOLE_BOOK_METADATA
     logger.info(f"Creating a single M4B: {final}")
 
-    # Written before any combining, so a run that reuses an earlier
-    # temporary M4B still ships its chapter marks.
     _write_metadata(metadata_path, request.tags(), tracks, durations)
 
     try:
@@ -322,7 +348,12 @@ def _assemble_whole_book(
         )
 
     logger.info("Adding metadata and cover image using FFmpeg...")
-    assemble_m4b(temp, metadata_path, final, request.cover)
+    try:
+        assemble_m4b(temp, metadata_path, final, request.cover)
+    finally:
+        # Whether or not FFmpeg accepted it, the temporary file has served
+        # its purpose; a retry encodes the Episodes it finds then.
+        temp.unlink(missing_ok=True)
     logger.info(f"M4B audiobook created: {final}")
     produced = (final,) if final.exists() else ()
     return AssembledAudio(parts=produced, chapters=chapters, written=produced)
@@ -353,7 +384,7 @@ def _assemble_parts(
         metadata_path = request.work_dir / f"chapters_part{number}.txt"
 
         _combine(
-            part_tracks, temp, request.part_bitrate, f"Combining Part {number}"
+            part_tracks, temp, request.bitrate, f"Combining Part {number}"
         )
         if not temp.exists():
             logger.error(f"Failed to create the temporary M4B for part {number}")
@@ -373,6 +404,8 @@ def _assemble_parts(
             logger.error(f"M4B creation failed for part {number}: {e}")
             failures.append(f"Part {number}: {e}")
             continue
+        finally:
+            temp.unlink(missing_ok=True)
         metadata_path.unlink(missing_ok=True)
         built.append(final)
 

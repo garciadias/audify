@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
+from audify.library.publish import describe_missing_episodes, item_missing_episodes
 from audify.readers.ebook import EpubReader
 from audify.readers.pdf import PdfReader
 from audify.utils.narration import estimate_narration_seconds
@@ -109,6 +110,9 @@ class VerifyReport:
     order_violations: list[OrderViolation] = field(default_factory=list)
     matched: int = 0
     duration_hint: Optional[DurationHint] = None
+    # The Episode numbers the Library item holding this audiobook records as
+    # missing; empty unless the file sits in an item marked incomplete.
+    missing_episodes: tuple[int, ...] = ()
 
     _audio_processor = None  # lazy import
 
@@ -439,6 +443,10 @@ class AudiobookVerifier:
     Supports multi-part audiobooks (split across ``*_partN.m4b`` files).
     Pass the primary (first) audio file as ``audiobook_path``; all parts are
     auto-detected and merged during chapter extraction.
+
+    When the audio sits inside a Library item, that item's manifest is read
+    as well, so a book published with a gap in its Episodes is reported as
+    incomplete instead of looking merely short.
     """
 
     def __init__(
@@ -574,6 +582,9 @@ class AudiobookVerifier:
             audiobook_chapters=self._audiobook_chapters,
             source_type=self.source_type,
             source_word_count=self._word_count,
+            # An audiobook inside a Library item is described by that item's
+            # manifest, which says whether the book it holds is whole.
+            missing_episodes=item_missing_episodes(self.audiobook_path.parent),
         )
 
         source_lookup = self._build_source_lookup()
@@ -665,6 +676,7 @@ class AudiobookVerifier:
                 "has_missing": report.has_missing_chapters(),
                 "has_order_issues": report.has_order_issues(),
                 "has_extra": report.has_extra_chapters(),
+                "item_missing_episodes": list(report.missing_episodes),
             },
             "source_chapters": (
                 _chapters_to_list(report.missing) if report.missing else []
@@ -809,7 +821,15 @@ class AudiobookVerifier:
         print()
         print("=" * 70)
         match_pct = report.overall_match_percentage
-        if match_pct == 100:
+        if report.missing_episodes:
+            # The run itself recorded that it narrated no audio for these
+            # Episodes, which outranks any count of matching chapter titles.
+            status = (
+                f"⚠️  INCOMPLETE: {match_pct}% match, and the Library item "
+                f"records that "
+                f"{describe_missing_episodes(report.missing_episodes)}."
+            )
+        elif match_pct == 100:
             status = "✅  PASS — All chapters matched correctly!"
         elif match_pct >= 90:
             remaining = report.total_source - report.matched

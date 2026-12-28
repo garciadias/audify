@@ -68,6 +68,16 @@ def silent_mp3(path: Union[str, Path], seconds: float) -> Path:
     return _ffmpeg("anullsrc=r=22050:cl=mono", seconds, "libmp3lame", Path(path))
 
 
+def tone_mp3(path: Union[str, Path], seconds: float) -> Path:
+    """An MP3 of *seconds* of 440 Hz tone, for assertions about bit rate.
+
+    Silence compresses to almost nothing whatever bit rate is asked for, so
+    a test that reads the density of the finished audio back needs real
+    sound in it.
+    """
+    return _ffmpeg("sine=f=440", seconds, "libmp3lame", Path(path))
+
+
 def aac_track(
     path: Union[str, Path], seconds: float = 1.0, tone: bool = False
 ) -> Path:
@@ -101,6 +111,30 @@ def make_m4b(
     raw.unlink(missing_ok=True)
     metadata.unlink(missing_ok=True)
     return path
+
+
+def bit_rate(path: Union[str, Path]) -> int:
+    """The bit rate ffprobe reads back from a finished audio file.
+
+    How dense the audio is can only be judged from the file itself: the
+    encoder is asked for a target and answers with what it managed.
+    """
+    probe = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-show_entries",
+            "format=bit_rate",
+            "-of",
+            "default=nw=1:nk=1",
+            str(path),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return int(probe.stdout.strip())
 
 
 def m4b_tags(path: Union[str, Path]) -> dict:

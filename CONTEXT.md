@@ -226,7 +226,11 @@ without conditional edges.
   rendition of the same book.
 - **Work directory:** where a run keeps its working files (Scripts, episodes,
   TTS batches, temporary M4B parts). It is never synced and never scanned by
-  the audiobook server.
+  the audiobook server. A temporary M4B (`.tmp.m4b`) is deleted as soon as the
+  book or the Part it belongs to is assembled, and also when FFmpeg refuses
+  it, so no run can pick one up: a file encoded from another run's track list
+  carries no record of that list, and assembly re-encodes instead of reusing
+  it. Resuming a run therefore repeats the combining step.
 - **Library root:** the configured folder that the audiobook server scans
   (today the Syncthing folder mirrored to `/sdcard/Audiobooks`). It only ever
   receives complete Library items.
@@ -247,7 +251,11 @@ without conditional edges.
   replace the full audiobook. It finds the existing item, so a later change
   of title or author never moves the folder; only `metadata.json` changes. And
   it detects hand edits: a file whose hash no longer matches was edited by
-  hand, so it is kept and the skip is logged.
+  hand, so it is kept and the skip is logged. An item whose book has a gap in
+  its Episode numbers also records those numbers (`missing_episodes`), which
+  is what marks it **incomplete**; the key is absent from a complete item and
+  a re-publish of the whole book clears it. `audify compare` reads it and says
+  so, so a short audiobook can be told from a book that was never finished.
 - **Book key:** the identity of a book across runs. It is the hash of the
   book's text: the EPUB spine (chapter content, excluding the OPF metadata and
   the cover), or the extracted text of a PDF. A metadata fix made in Calibre
