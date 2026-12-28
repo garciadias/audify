@@ -555,8 +555,9 @@ class KokoroTTSConfig(TTSAPIConfig):
     def get_available_voices(self) -> List[str]:
         """Get available voice names from the speech API.
 
-        Returns an empty list when the server does not list voices; an
-        endpoint that does not exist (404) is cached so it is not re-queried.
+        Returns an empty list when the server does not list voices: an
+        endpoint that does not exist (404), or a body that is not an object,
+        is cached so it is not re-queried.
         """
         if self._available_voices is not None:
             return self._available_voices
@@ -570,9 +571,18 @@ class KokoroTTSConfig(TTSAPIConfig):
                 self._available_voices = []
                 return self._available_voices
             response.raise_for_status()
-            self._available_voices = parse_voice_list(
-                response.json().get("voices", [])
-            )
+            body = response.json()
+            if not isinstance(body, dict):
+                # A JSON null or array parses, so reading the voices field off
+                # it would raise an AttributeError that no caller of this
+                # method expects; it is an answer with no voices in it, like
+                # the health probe's non-object body.
+                logger.warning(
+                    f"{self.voices_url} returned a non-object body: {body!r}"
+                )
+                self._available_voices = []
+                return self._available_voices
+            self._available_voices = parse_voice_list(body.get("voices", []))
             return self._available_voices
         except requests.RequestException as e:
             logger.error(f"Failed to fetch Kokoro voices: {e}")
