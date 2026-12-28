@@ -256,8 +256,9 @@ without conditional edges.
   progress kept). Each Derived work task is its own kind. So a book's Book
   rendition, its Translated rendition and its Derived works are distinct
   Library items that share one Book key.
-- **Part:** one M4B file of a long book. A book over 14 hours is split into
-  parts. Every part carries the same title tags and a track number `n/N`, so
+- **Part:** one M4B file of a long book. A book longer than the Part limit
+  (`MAX_PART_HOURS` in `audify/utils/constants.py`, 14 hours today) is split
+  into parts. Every part carries the same title tags and a track number `n/N`, so
   the server plays them in order. The book's one continuous **chapter list**
   (offsets across all parts) lives in `metadata.json`, not only in each part's
   embedded chapters.
