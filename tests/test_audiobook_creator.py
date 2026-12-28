@@ -663,6 +663,32 @@ class TestAudiobookCreatorSetupPaths:
                 creator.create_m4b()
             assert creator.final_m4b_path == work / f"{name}.m4b"
 
+    @pytest.mark.parametrize(
+        "titles",
+        [
+            # Devanagari vowel signs and Thai vowel marks are combining marks:
+            # the titles in each group differ only in them.
+            ("दान", "दिन", "दीन"),
+            ("กิน", "กัน"),
+        ],
+    )
+    def test_titles_that_differ_only_in_marks_get_separate_work_folders(
+        self, tmp_path, test_epub_file, titles
+    ):
+        output = tmp_path / "out"
+        with patch("audify.text_to_speech.BaseSynthesizer.__init__", return_value=None):
+            for title in titles:
+                book = tmp_path / f"{title}.epub"
+                shutil.copyfile(test_epub_file, book)
+                directory = tmp_path / "dirs" / title
+                directory.mkdir(parents=True)
+                single = AudiobookCreator(path=book, output_dir=output / "single")
+                batch = DirectoryAudiobookCreator(
+                    directory_path=directory, output_dir=output / "batch"
+                )
+                assert single.audiobook_path.name == title
+                assert batch.audiobook_path.name == title
+
     @patch("pathlib.Path.mkdir")
     @patch("pathlib.Path.exists", return_value=False)
     def test_setup_paths_creates_directories(self, mock_exists, mock_mkdir):
