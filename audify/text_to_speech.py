@@ -17,6 +17,7 @@ from audify.library.metadata import (
     narrator_label,
     work_folder_name,
 )
+from audify.library.rendition import translation_target
 from audify.library.resolve import BookSource, resolve_book_metadata
 from audify.readers.ebook import EpubReader
 from audify.readers.pdf import PdfReader
@@ -593,6 +594,10 @@ class EpubSynthesizer(BaseSynthesizer):
             raise ValueError(
                 "Language must be provided or detectable from the EPUB metadata."
             )
+        # One answer to "is this run translated", for the narration and the
+        # title alike: the ebook's own declaration is only a hint once the
+        # run has been told which language to read.
+        translate = translation_target(translate, language)
 
         self.title = self.reader.title
         if translate and self.title:
@@ -642,7 +647,7 @@ class EpubSynthesizer(BaseSynthesizer):
                     )
                 ],
                 fallback_title=str(self.reader.title),
-                fallback_language=language,
+                language=language,
                 cover=self.cover_image_path,
             )
         ).metadata
@@ -910,6 +915,9 @@ class PdfSynthesizer(BaseSynthesizer):
 
         output_base_name = file_name or pdf_path.stem
         self.output_wav_path = output_dir_path / f"{output_base_name}.wav"
+        # One answer to "is this run translated": a PDF declares no language
+        # of its own, so the run's own is the whole of it.
+        translate = translation_target(translate, language)
 
         super().__init__(
             path=pdf_path,
@@ -937,7 +945,7 @@ class PdfSynthesizer(BaseSynthesizer):
                         self.tts_provider, self.speaker, model=self.model_name
                     )
                 ],
-                fallback_language=language,
+                language=language,
                 cover_dir=output_dir_path,
             )
         )

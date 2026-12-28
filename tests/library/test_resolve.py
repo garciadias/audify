@@ -256,9 +256,9 @@ def test_an_override_language_becomes_one_iso_639_1_code(tmp_path, written):
     assert resolved.metadata.language == "pt"
 
 
-def test_a_fallback_language_is_normalised_too(tmp_path):
+def test_the_runs_own_language_is_normalised_too(tmp_path):
     resolved = resolve_book_metadata(
-        BookSource(ebook=None, fallback_language="en-US", fallback_title="A Title")
+        BookSource(ebook=None, language="en-US", fallback_title="A Title")
     )
 
     assert resolved.metadata == BookMetadata(title="A Title", language="en")

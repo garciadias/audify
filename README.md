@@ -212,6 +212,18 @@ audify book.epub -T direct -l zh -t en -v Zoey -vm phonon:40m-en \
     -m api:deepseek/deepseek-chat
 ```
 
+Those two values are the only ones that decide whether a run is translated.
+The language written inside the ebook is a hint, used when `-l` is left out:
+a file that declares English while its text is Chinese narrates, titles and
+publishes exactly as the command says. Asking to translate into the language
+the run already reads (`-l en -t en`) is no translation at all: no model is
+called, the item is the book itself and keeps its own folder.
+
+Migration: a book whose ebook declares one language while `-l` says another
+used to be published as if it were not translated. Re-running such a book now
+publishes a translated item instead (its own `Title [lang]` folder), so the
+item made by the earlier run stays behind and can be deleted by hand.
+
 The text, the book's title, subtitle and description, and every chapter title
 are translated with the `-m` model, so the player shows the chapters in the
 language it speaks. The author names are kept, and the description ends with

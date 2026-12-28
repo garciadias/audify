@@ -65,9 +65,18 @@ def translation_target(
 ) -> Optional[str]:
     """The language a run was translated into, or None when it was not.
 
-    Translating into the book's own language (``en`` for an ``en-US``
-    ebook) is no translation: the run is the book itself. The folder suffix
-    and the Item identity both use this, so they always agree.
+    *source_language* is the language the run reads the book in: ``-l``, or
+    the ebook's own declaration when the run named none. Translating into
+    that language (``en`` for a run reading English) is no translation: the
+    run is the book itself.
+
+    This is the one answer to "is this run translated", and it is computed
+    once per run, at the entry point that knows both values. Every
+    consequence follows from it: whether the sentences are translated before
+    synthesis, whether the titles and the chapter announcements are, the
+    language the Library item records, its ``translated-from-`` tag, its
+    folder suffix and its Item identity. An ebook that declares a language
+    its text is not in (common) therefore changes none of them.
     """
     if not translate_to:
         return None
@@ -92,8 +101,11 @@ def apply_rendition(
         metadata: Book metadata of the source book (not modified).
         task: The task name that produced the audio.
         requires_llm: Whether the audio speaks an LLM-rewritten Script.
-        translate_to: The translation target language, if the audio was
-            translated.
+        translate_to: The run's translation target, as
+            :func:`translation_target` decided it: a language when the audio
+            was translated, None when it was not. It is taken as given here,
+            because the caller is the one place that knows what language the
+            run read the book in.
     """
     task = (task or "audiobook").lower()
     tags = list(metadata.tags)
@@ -109,7 +121,6 @@ def apply_rendition(
 
     language = metadata.language
     folder_title = title
-    translate_to = translation_target(translate_to, metadata.language)
     if translate_to:
         if metadata.language:
             tags = _add_tag(tags, f"translated-from-{metadata.language}")

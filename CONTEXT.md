@@ -221,7 +221,15 @@ without conditional edges.
   `abridged` flag stays false. _Avoid_: `ai-narrated` (it reads as "synthetic
   voice", which every rendition is).
 - **Translated rendition:** a Book rendition whose audio is in a different
-  language from its Source ebook (`--translate`). Its language field is the
+  language from the one the run read its Source ebook in (`-l` plus
+  `--translate`). Those two values are the single source of truth for it: the
+  language declared inside the ebook is only a hint, used when the run named
+  none, because an ebook that declares a language its text is not in is
+  common. One value therefore decides whether the sentences are translated,
+  whether the titles and announcements are, the item's language field, its
+  `translated-from-<lang>` tag, its folder suffix and its Item identity.
+  Translating into the language the run already reads is no translation.
+  Its language field is the
   translation target, and what the listener reads is in that language too: the
   title, subtitle, description and chapter titles are translated (the authors
   are not), and the description ends with `Original title: <title>` so the

@@ -484,6 +484,20 @@ class AudiobookCreator(BaseSynthesizer):
             raise ValueError(
                 "Language must be provided or detectable from the file metadata."
             )
+        # The one answer to "is this run translated", decided here, from what
+        # the run was asked for: the language it reads the book in and the
+        # language it was asked to speak. Narration, the titles, the Library
+        # item's language and its identity all read this one value, so an
+        # ebook that declares a language its text is not in cannot make them
+        # disagree (issue #91 was one half of that disagreement).
+        translate = translation_target(
+            settings.narration.translate, self.language
+        )
+        if settings.narration.translate and translate is None:
+            logger.info(
+                f"Not translating: this run reads and speaks "
+                f"{self.language}."
+            )
 
         self.output_base_dir = settings.work_dir
         if not self.output_base_dir.exists():
@@ -543,7 +557,7 @@ class AudiobookCreator(BaseSynthesizer):
             language=self.language,
             voice=settings.narration.voice,
             model_name=settings.narration.voice_model,
-            translate=settings.narration.translate,
+            translate=translate,
             save_text=save_text,
             tts_provider=settings.narration.tts_provider,
             tts_api_base_url=settings.narration.tts_api_base_url,
@@ -602,7 +616,7 @@ class AudiobookCreator(BaseSynthesizer):
                 )
             ],
             fallback_title=str(self.title),
-            fallback_language=self.language,
+            language=self.language,
             cover=self.cover_image_path,
             cover_dir=Path(self.audiobook_path),
             text=book_text,
@@ -636,9 +650,6 @@ class AudiobookCreator(BaseSynthesizer):
         resolved = resolve_book_metadata(self._book_source(), self._enrichment())
         metadata = resolved.metadata
         self.cover_image_path = resolved.cover
-        self.translation_target = translation_target(
-            getattr(self, "translate", None), metadata.language
-        )
         self.title_translator = self._make_title_translator()
         if self.title_translator is not None:
             translate_metadata(metadata, self.title_translator)
@@ -651,6 +662,16 @@ class AudiobookCreator(BaseSynthesizer):
         self.item_folder_title = rendition.folder_title
         self.include_ebook = rendition.include_ebook
         return rendition.metadata
+
+    @property
+    def translation_target(self) -> Optional[str]:
+        """The language this run was translated into, or None.
+
+        The same value the narration speaks (``self.translate``), decided
+        once in the constructor: one run cannot be translated for its
+        sentences and untranslated for its titles.
+        """
+        return getattr(self, "translate", None)
 
     def _make_title_translator(self) -> Optional[TitleTranslator]:
         """The title translator of a Translated rendition, or None."""
@@ -1725,7 +1746,11 @@ class DirectoryAudiobookCreator:
         self.language = settings.narration.language or "en"
         self.voice = settings.narration.voice
         self.model_name = settings.narration.voice_model
-        self.translate = settings.narration.translate
+        # The same one answer as a single book's run: translating into the
+        # language the run already reads is no translation.
+        self.translate = translation_target(
+            settings.narration.translate, self.language
+        )
         self.save_text = settings.scripting.save_text
         self.llm_base_url = settings.scripting.llm_base_url
         self.llm_model = settings.scripting.llm_model
