@@ -172,10 +172,7 @@ class TestDirectoryAudiobookCreatorProcessSingleFile:
 
     @patch("audify.audiobook_creator.BaseSynthesizer")
     @patch("audify.audiobook_creator.AudiobookEpubCreator")
-    @patch("audify.text_to_speech.BaseSynthesizer")
-    def test_process_single_file_epub(
-        self, mock_title_synth, mock_epub_creator, mock_base_synth
-    ):
+    def test_process_single_file_epub(self, mock_epub_creator, mock_base_synth):
         """Test processing an EPUB file."""
         with tempfile.TemporaryDirectory() as tmpdir:
             creator = DirectoryAudiobookCreator(
@@ -233,10 +230,7 @@ class TestDirectoryAudiobookCreatorProcessSingleFile:
 
     @patch("audify.audiobook_creator.BaseSynthesizer")
     @patch("audify.audiobook_creator.AudiobookPdfCreator")
-    @patch("audify.text_to_speech.BaseSynthesizer")
-    def test_process_single_file_pdf(
-        self, mock_title_synth, mock_pdf_creator, mock_base_synth
-    ):
+    def test_process_single_file_pdf(self, mock_pdf_creator, mock_base_synth):
         """Test processing a PDF file."""
         with tempfile.TemporaryDirectory() as tmpdir:
             creator = DirectoryAudiobookCreator(

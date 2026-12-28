@@ -1824,8 +1824,6 @@ class DirectoryAudiobookCreator:
         self._setup_paths(self.file_name)
 
         # Initialize TTS synthesizer for titles
-        from audify.text_to_speech import BaseSynthesizer
-
         self.tts_synthesizer = BaseSynthesizer(
             path=str(self.directory_path),
             language=self.language,
