@@ -1,4 +1,6 @@
+import errno
 import json
+from unittest.mock import patch
 
 import pytest
 
@@ -132,6 +134,29 @@ def test_a_corrupt_cache_is_ignored_with_a_warning(tmp_path, caplog):
     assert translator.translate("第一章") == "EN 第一章"
     assert _cache(path) == {"第一章": "EN 第一章"}
     assert any("translations.en.json" in r.getMessage() for r in caplog.records)
+
+
+def test_a_cache_that_cannot_be_written_still_returns_the_translation(
+    tmp_path, caplog
+):
+    """The cache is an optimisation; a run must survive not being able to write."""
+    path = translation_cache_path(tmp_path, "en")
+    (tmp_path / "translations.en.json.tmp").mkdir()  # the rename target is taken
+    translator = TitleTranslator(path, FakeLLM())
+    with caplog.at_level("WARNING"):
+        assert translator.translate("第一章") == "EN 第一章"
+    # The value is in memory, so the rest of the run agrees with itself.
+    assert translator.translate("第一章") == "EN 第一章"
+    assert any(str(path) in r.getMessage() for r in caplog.records)
+
+
+def test_the_temporary_file_is_removed_when_the_rename_fails(tmp_path):
+    path = translation_cache_path(tmp_path, "en")
+    translator = TitleTranslator(path, FakeLLM())
+    full_disk = OSError(errno.ENOSPC, "No space left on device")
+    with patch("audify.library.translation.os.replace", side_effect=full_disk):
+        assert translator.translate("第一章") == "EN 第一章"
+    assert list(tmp_path.glob("translations.*")) == []
 
 
 def test_book_text_fields_are_translated_and_the_original_title_kept(tmp_path):

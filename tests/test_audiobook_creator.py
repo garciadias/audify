@@ -2347,6 +2347,17 @@ class TestTranslatedTitles:
         assert creator.item_folder_title == "Grappling [en]"
         assert "Original title" not in creator.book_metadata.description
 
+    def test_a_cache_that_cannot_be_written_does_not_abort_the_run(self, tmp_path):
+        """Construction translates the title; a write failure must not kill it."""
+        out = tmp_path / "out"
+        _creator(tmp_path, "en")  # makes the work folder
+        (work,) = [p for p in out.iterdir() if p.is_dir()]
+        (work / "translations.en.json").unlink(missing_ok=True)
+        (work / "translations.en.json.tmp").mkdir()  # the rename target is taken
+        creator = _creator(tmp_path, "en")
+        assert creator.book_metadata.title == "EN 缠斗"
+        assert creator.item_folder_title == "EN 缠斗 [en]"
+
     @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
     def test_the_announcement_speaks_the_translated_title_once(self, tmp_path):
         creator = _creator(tmp_path, "en")

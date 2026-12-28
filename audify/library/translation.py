@@ -78,10 +78,17 @@ class TitleTranslator:
     def _save(self) -> None:
         payload = {"version": CACHE_VERSION, "texts": self._texts}
         tmp = self.cache_path.with_name(self.cache_path.name + ".tmp")
-        tmp.write_text(
-            json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
-        )
-        os.replace(tmp, self.cache_path)
+        try:
+            tmp.write_text(
+                json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
+                encoding="utf-8",
+            )
+            os.replace(tmp, self.cache_path)
+        finally:
+            # A run that could not finish the rename must not leave the
+            # half-written sibling behind, as publish._write already ensures.
+            if tmp.is_file():
+                tmp.unlink(missing_ok=True)
 
     def translate(self, text: str) -> str:
         """*text* in the target language, or *text* itself when that failed."""
@@ -98,7 +105,15 @@ class TitleTranslator:
             logger.warning(f"Empty translation for {text!r}; keeping it as is.")
             return text
         self._texts[text] = translated
-        self._save()
+        try:
+            self._save()
+        except OSError as e:
+            # The cache is an optimisation: its persistence must never decide
+            # whether a run produces audio. The value is in memory already.
+            logger.warning(
+                f"Could not write {self.cache_path}: {e}. "
+                "Keeping this translation for the current run only."
+            )
         return translated
 
     def translate_all(self, texts: Sequence[str]) -> list[str]:
