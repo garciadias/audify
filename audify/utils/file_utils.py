@@ -18,6 +18,21 @@ _MAX_WORK_NAME_BYTES = 120
 _DOWNLOAD_SITE = re.compile(r"\b(?:z-?lib(?:rary)?|1lib)(?:\.?(?:sk|se|is|org))?\b")
 
 
+def _is_non_latin(char: str) -> bool:
+    """Decide the branch by what the character folds to, not by its name.
+
+    A character whose compatibility form is pure ASCII (º to o, ² to 2,
+    ½ to 1/2) carries no letter the legacy cleaner cannot handle, so it must
+    keep the legacy treatment and the work folder an earlier run created.
+    """
+    if char.isascii() or not char.isalnum():
+        return False
+    if unicodedata.name(char, "").startswith("LATIN "):
+        return False
+    folded = unicodedata.normalize("NFKD", char)
+    return any(c.isalnum() and not c.isascii() for c in folded)
+
+
 def _unicode_slug(title: str) -> str:
     """Fold Latin accents without stripping the marks in letters like й and が."""
     letters: list[str] = []
@@ -32,7 +47,14 @@ def _unicode_slug(title: str) -> str:
     folded = _DOWNLOAD_SITE.sub(
         lambda match: match[0].replace(".", "").replace("-", ""), "".join(letters)
     )
-    return re.sub(r"[\W_]+", "_", folded).strip("_")
+    # A combining mark is not alphanumeric, so it has to be kept explicitly:
+    # dropping it would both mangle Devanagari, Thai, vocalised Arabic and
+    # pointed Hebrew titles and collapse distinct ones onto one work folder.
+    kept = "".join(
+        char if (char.isalnum() or unicodedata.category(char).startswith("M")) else "_"
+        for char in folded
+    )
+    return re.sub(r"_+", "_", kept).strip("_")
 
 
 def _bounded_work_name(slug: str, stem: str) -> str:
@@ -150,12 +172,7 @@ class PathManager:
             Cleaned file_name safe for filesystem use
         """
         lowered = file_name.lower()
-        if any(
-            not char.isascii()
-            and char.isalnum()
-            and not unicodedata.name(char, "").startswith("LATIN ")
-            for char in lowered
-        ):
+        if any(_is_non_latin(char) for char in lowered):
             return _bounded_work_name(_unicode_slug(lowered), file_name)
 
         # Resume depends on the exact legacy treatment of Latin titles,

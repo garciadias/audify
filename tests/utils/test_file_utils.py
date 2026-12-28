@@ -200,10 +200,67 @@ class TestPathManager:
             ("!@#$%^&*()", "book_bf24d65c9b"),
             ("💫", "book_4ece1c94c9"),
             ("(z-library.sk, 1lib.sk, z-lib.sk)", "book_33e3b73d91"),
+            # Ordinal indicators, superscripts and fractions fold to ASCII,
+            # so they stay on the legacy path and keep their current folder.
+            ("Capítulo 1º - O Começo", "capitulo_1__o_comeco"),
+            ("Historia de España (Vol. 2º)", "historia_de_espana_vol_2"),
+            ("Half a Yellow Sun ½", "half_a_yellow_sun"),
+            # MICRO SIGN folds to Greek mu, so this one does change name.
+            ("5 µm Microscopy", "5_µm_microscopy"),
+            # A Latin slug over the byte limit is clipped and gets a digest.
+            (
+                "A Ordem do Capital: Como os Economistas Esqueceram o Fascismo "
+                "e Como Podemos Recuperá-lo (Clara E. Mattei) "
+                "(z-library.sk, 1lib.sk, z-lib.sk)",
+                "a_ordem_do_capital_como_os_economistas_esqueceram_o_fascismo"
+                "_e_como_podemos_recuperalo_clara_e_mattei_zlibrar_8a49e5e200",
+            ),
         ],
     )
     def test_work_folder_names(self, stem, expected):
         """Keep existing Latin paths and give otherwise empty stems a stable name."""
+        assert PathManager.clean_file_name(stem) == expected
+
+    @pytest.mark.parametrize(
+        ("stem", "expected"),
+        [
+            ("1ª Edição Revista", "1_edicao_revista"),
+            ("Nº 5 A Sangue Frio", "n_5_a_sangue_frio"),
+            ("E=mc² Uma Biografia", "emc_uma_biografia"),
+            ("Brasil: 1º de Abril", "brasil_1_de_abril"),
+        ],
+    )
+    def test_latin_stems_with_ordinal_indicators_keep_the_legacy_name(
+        self, stem, expected
+    ):
+        """A character that folds to ASCII must not reroute a Latin stem."""
+        assert PathManager.clean_file_name(stem) == expected
+
+    @pytest.mark.parametrize(
+        "titles",
+        [
+            ("दान", "दिन", "दीन"),
+            ("ดิน", "ดุน", "ดีน"),
+        ],
+    )
+    def test_combining_marks_keep_distinct_work_names(self, titles):
+        """Vowel signs belong to their base letter, not to the separators."""
+        names = [PathManager.clean_file_name(title) for title in titles]
+
+        assert names == list(titles)
+        assert len(set(names)) == len(titles)
+
+    @pytest.mark.parametrize(
+        ("stem", "expected"),
+        [
+            ("गोदान", "गोदान"),
+            ("สี่แผ่นดิน", "สี่แผ่นดิน"),
+            ("كِتَاب", "كِتَاب"),
+            ("סֵפֶר", "סֵפֶר"),
+        ],
+    )
+    def test_vocalised_scripts_keep_their_letters(self, stem, expected):
+        """Harakat and niqqud survive instead of becoming underscores."""
         assert PathManager.clean_file_name(stem) == expected
 
     def test_shared_download_suffix_does_not_hide_the_book(self):
