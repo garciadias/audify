@@ -218,3 +218,8 @@ audiobooks/[book_name]/
     chapters.txt
     book_name.m4b
 ```
+
+`[book_name]` is the book's own title, cleaned for the filesystem, on both
+commands, so one book has one work folder however it was narrated. A book
+whose ebook declares no title is named after its file instead, and a
+directory run is named after the directory.

@@ -218,7 +218,10 @@ without conditional edges.
   rendition of the same book.
 - **Work directory:** where a run keeps its working files (Scripts, episodes,
   TTS batches, temporary M4B parts). It is never synced and never scanned by
-  the audiobook server.
+  the audiobook server. A book's folder inside it is named after the book's
+  own title, cleaned for the filesystem, whichever command made it, so one
+  book has one folder, one set of Scripts and one Metadata override. A book
+  whose Source ebook declares no title is named after its file.
 - **Library root:** the configured folder that the audiobook server scans
   (today the Syncthing folder mirrored to `/sdcard/Audiobooks`). It only ever
   receives complete Library items.

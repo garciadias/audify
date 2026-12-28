@@ -411,9 +411,8 @@ def test_adoption_keeps_a_free_text_narrator(tmp_path):
 def test_the_direct_path_reads_the_override_in_its_work_directory(tmp_path):
     """The direct path used to ignore the override entirely.
 
-    It names its work directory after the title, while the creator names it
-    after the ebook's file name, so an override still has to be in the
-    folder the run writes (see "needs owner decision" in the migration).
+    Both entry points name the work directory after the book's title, so the
+    same ``metadata.override.json`` is the one either command reads.
     """
     source = _epub(tmp_path / "a_ordem_do_capital_mattei_2023.epub")
     out = tmp_path / "out"
@@ -428,6 +427,24 @@ def test_the_direct_path_reads_the_override_in_its_work_directory(tmp_path):
     assert metadata.provenance["publisher"] == "override"
     # The override wrote pt-BR; the library holds one code per language.
     assert metadata.language == "pt"
+
+
+def test_both_entry_points_read_one_override_in_one_work_directory(tmp_path):
+    """The creator used to name its work directory after the ebook's file.
+
+    An override written for one of the two commands then did nothing for the
+    other, while the README documents one file in the book's work folder.
+    """
+    source = _epub(tmp_path / "a_ordem_do_capital_mattei_2023.epub")
+    out = tmp_path / "out"
+    _write_override(out / get_file_name_title("A Ordem do Capital"))
+
+    creator = make_creator(tmp_path, source=source, output_dir=out)
+    synthesizer = EpubSynthesizer(path=source, output_dir=out, confirm=False)
+
+    assert creator.audiobook_path == synthesizer.audiobook_path
+    assert creator.book_metadata.publisher == "Boitempo"
+    assert creator.book_metadata.provenance["publisher"] == "override"
 
 
 @pytest.mark.parametrize(

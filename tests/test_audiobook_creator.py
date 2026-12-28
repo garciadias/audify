@@ -563,12 +563,9 @@ class TestAudiobookCreatorInitialization:
 class TestAudiobookCreatorSetupPaths:
     """Test the _setup_paths method."""
 
-    def test_non_latin_inputs_get_separate_work_and_m4b_paths(
-        self, tmp_path, test_epub_file
-    ):
+    def test_non_latin_inputs_get_separate_work_and_m4b_paths(self, tmp_path):
         output = tmp_path / "out"
-        book = tmp_path / "三体.epub"
-        shutil.copyfile(test_epub_file, book)
+        book = tiny_epub(tmp_path, title="三体")
         directory = tmp_path / "東京物語"
         directory.mkdir()
 
@@ -602,13 +599,12 @@ class TestAudiobookCreatorSetupPaths:
         ],
     )
     def test_titles_that_differ_only_in_marks_get_separate_work_folders(
-        self, tmp_path, test_epub_file, titles
+        self, tmp_path, titles
     ):
         output = tmp_path / "out"
         with patch("audify.text_to_speech.BaseSynthesizer.__init__", return_value=None):
             for title in titles:
-                book = tmp_path / f"{title}.epub"
-                shutil.copyfile(test_epub_file, book)
+                book = tiny_epub(tmp_path / title, title=title)
                 directory = tmp_path / "dirs" / title
                 directory.mkdir(parents=True)
                 single = AudiobookCreator(path=book, output_dir=output / "single")
@@ -617,6 +613,42 @@ class TestAudiobookCreatorSetupPaths:
                 )
                 assert single.audiobook_path.name == title
                 assert batch.audiobook_path.name == title
+
+    def test_the_work_folder_is_named_after_the_books_title(self, tmp_path):
+        """One book has one work folder, whichever command narrated it.
+
+        A download names the file its own way, so naming the folder after the
+        file kept the scripts, the episodes and the
+        ``metadata.override.json`` of one book in two places.
+        """
+        source = tiny_epub(tmp_path, title="A Ordem do Capital").rename(
+            tmp_path / "a ordem do capital (mattei) (z-lib.org).epub"
+        )
+
+        creator = make_creator(tmp_path, source=source)
+
+        assert creator.audiobook_path.name == "a_ordem_do_capital"
+        assert creator.file_name == Path("a_ordem_do_capital")
+
+    def test_a_book_with_no_title_is_named_after_its_file(self, tmp_path):
+        """A reader that found no title hands over a stand-in, not a title.
+
+        Named after the stand-in, every titleless book would resume from the
+        same folder, so the file name names this one.
+        """
+        source = tiny_epub(tmp_path, title="").rename(
+            tmp_path / "An Untitled Package.epub"
+        )
+
+        creator = make_creator(tmp_path, source=source)
+
+        assert creator.audiobook_path.name == "an_untitled_package"
+
+    def test_a_pdf_run_is_named_after_its_file(self, tmp_path, test_pdf_file):
+        """A PDF carries no title of its own, so its file name names it."""
+        creator = make_creator(tmp_path, source=test_pdf_file)
+
+        assert creator.audiobook_path.name == "test"
 
     @patch("pathlib.Path.mkdir")
     @patch("pathlib.Path.exists", return_value=False)

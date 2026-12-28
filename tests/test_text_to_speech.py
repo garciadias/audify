@@ -597,10 +597,7 @@ class TestEpubSynthesizer:
 
     @patch("audify.text_to_speech.EpubReader")
     @patch("audify.text_to_speech.tempfile.TemporaryDirectory")
-    @patch("audify.text_to_speech.get_file_name_title")
-    def test_epub_synthesizer_setup_paths(
-        self, mock_get_title, mock_temp_dir, mock_epub_reader
-    ):
+    def test_epub_synthesizer_setup_paths(self, mock_temp_dir, mock_epub_reader):
         """Test path setup in EpubSynthesizer."""
         mock_temp_dir.return_value.name = "/tmp/test_dir"
         mock_epub_reader_instance = MagicMock()
@@ -608,7 +605,6 @@ class TestEpubSynthesizer:
         mock_epub_reader_instance.get_language.return_value = "en"
         mock_epub_reader_instance.title = "Test Book"
         mock_epub_reader_instance.get_cover_image.return_value = None
-        mock_get_title.return_value = "test_book"
 
         mock_file = mock_open()
         with (

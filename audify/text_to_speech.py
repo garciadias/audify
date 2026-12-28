@@ -15,6 +15,7 @@ from audify.library.assembly import AssemblyRequest, Track, assemble_audio
 from audify.library.metadata import (
     BookMetadata,
     narrator_label,
+    work_folder_name,
 )
 from audify.library.resolve import BookSource, resolve_book_metadata
 from audify.readers.ebook import EpubReader
@@ -45,7 +46,6 @@ from audify.utils.m4b_builder import (
 from audify.utils.text import (
     break_text_into_sentences,
     format_title_announcement,
-    get_file_name_title,
 )
 
 # Configure logging
@@ -569,7 +569,7 @@ class EpubSynthesizer(BaseSynthesizer):
                 base_url=llm_base_url,
             )
 
-        self.file_name = get_file_name_title(self.title)
+        self.file_name = work_folder_name(self.title, Path(path))
         self._setup_paths(self.file_name)
         # What each numbered chapter MP3 narrates, filled while processing.
         self.chapter_titles: dict[int, str] = {}

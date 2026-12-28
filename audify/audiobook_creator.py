@@ -25,6 +25,7 @@ from audify.library.identity import (
 from audify.library.metadata import (
     BookMetadata,
     narrator_label,
+    work_folder_name,
 )
 from audify.library.publish import (
     ChapterMark,
@@ -79,7 +80,7 @@ from audify.utils.constants import (
 from audify.utils.logging_utils import get_logger
 from audify.utils.progress import ProgressIndicator
 from audify.utils.prompts import AUDIOBOOK_PROMPT
-from audify.utils.text import break_text_into_sentences, clean_text, get_file_name_title
+from audify.utils.text import break_text_into_sentences, clean_text
 from audify.verification_integration import (
     check_chapter_during_synthesis,
     verify_complete_audiobook,
@@ -516,7 +517,7 @@ class AudiobookCreator(BaseSynthesizer):
         )
 
         self.audiobook_title = f"Audiobook - {self.title}"
-        self.file_name = Path(get_file_name_title(file_path.stem))
+        self.file_name = Path(work_folder_name(self.title, file_path))
         # 1-based chapter numbers to narrate (from --chapters); None means all.
         # Set before the paths: a selection gets its own output folder.
         self.chapter_selection = (
@@ -1814,7 +1815,7 @@ class DirectoryAudiobookCreator:
 
         # Create directory-specific title
         self.title = self.directory_path.name
-        self.file_name = Path(get_file_name_title(self.title))
+        self.file_name = Path(work_folder_name(self.title, self.directory_path))
         self._setup_paths(self.file_name)
 
         # Initialize TTS synthesizer for titles

@@ -16,6 +16,8 @@ from typing import Any, Iterable, Optional
 
 from ebooklib import epub
 
+from audify.utils.text import get_file_name_title
+
 logger = logging.getLogger(__name__)
 
 _ISBN_RE = re.compile(r"(97[89][\d-]{10,14}|\d[\d-]{8,11}[\dXx])")
@@ -438,6 +440,21 @@ _PLACEHOLDER_TITLES = _PDF_PLACEHOLDERS | {"missing title"}
 def is_placeholder_title(title: str) -> bool:
     """Whether *title* stands in for a title rather than being one."""
     return title.strip().casefold() in _PLACEHOLDER_TITLES
+
+
+def work_folder_name(title: str, source: Path) -> str:
+    """The name of the work folder a run over *source* keeps its files in.
+
+    Every entry point names it from the book's title, so one book has one
+    work folder, one set of scripts and episodes and one
+    ``metadata.override.json``, whichever command made it. A reader that
+    found no title hands over a stand-in, which would gather every titleless
+    book into one folder, so the source's own file name names it instead.
+    """
+    chosen = title.strip()
+    if not chosen or is_placeholder_title(chosen):
+        chosen = Path(source).stem
+    return get_file_name_title(chosen)
 
 
 def book_metadata_from_pdf(
