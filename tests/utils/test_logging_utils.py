@@ -8,6 +8,8 @@ setup that discarded every INFO record stayed green (EDGE-19, bug B1).
 import importlib
 import logging
 import os
+import pty
+import select
 import sys
 
 import pytest
@@ -17,6 +19,7 @@ from audify.utils.logging_utils import (
     configure_logging,
     get_logger,
 )
+from audify.utils.progress import LINE_WIDTH
 
 
 @pytest.fixture
@@ -48,8 +51,8 @@ def _file_handlers(logger: logging.Logger) -> list[logging.Handler]:
     return [h for h in logger.handlers if isinstance(h, logging.FileHandler)]
 
 
-def _stream_handlers(logger: logging.Logger) -> list[logging.Handler]:
-    """Handlers writing to the current stdout, as configure_logging sees them.
+def _console_handlers(logger: logging.Logger) -> list[logging.Handler]:
+    """Handlers writing to the current stderr, where the spinner also writes.
 
     pytest attaches its own capture handlers to the root logger, so the
     test cannot simply count every StreamHandler.
@@ -59,7 +62,7 @@ def _stream_handlers(logger: logging.Logger) -> list[logging.Handler]:
         for h in logger.handlers
         if isinstance(h, logging.StreamHandler)
         and not isinstance(h, logging.FileHandler)
-        and getattr(h, "stream", None) is sys.stdout
+        and getattr(h, "stream", None) is sys.stderr
     ]
 
 
@@ -90,20 +93,60 @@ class TestConfigureLogging:
 
         assert logging.getLogger("audify.cli").isEnabledFor(logging.INFO)
 
-    def test_verbose_adds_a_stdout_handler_at_info(self, clean_logging, tmp_path):
-        """A verbose run also writes records to stdout."""
+    def test_verbose_adds_a_console_handler_at_info(self, clean_logging, tmp_path):
+        """A verbose run also writes records to the console, on stderr.
+
+        The progress spinner owns that stream, so records share a cursor
+        with it instead of being overwritten by the next frame.
+        """
         configure_logging(verbose=True, log_file=tmp_path / "audify.log")
 
-        stream_handlers = _stream_handlers(clean_logging)
-        assert len(stream_handlers) == 1
-        assert stream_handlers[0].level == logging.INFO
+        console_handlers = _console_handlers(clean_logging)
+        assert len(console_handlers) == 1
+        assert console_handlers[0].level == logging.INFO
 
-    def test_quiet_run_removes_the_stdout_handler(self, clean_logging, tmp_path):
+    def test_quiet_run_removes_the_console_handler(self, clean_logging, tmp_path):
         """A quiet run leaves the console free of log records."""
         configure_logging(verbose=True, log_file=tmp_path / "audify.log")
         configure_logging(verbose=False, log_file=tmp_path / "audify.log")
 
-        assert _stream_handlers(clean_logging) == []
+        assert _console_handlers(clean_logging) == []
+
+    def test_a_console_handler_of_the_caller_is_left_alone(
+        self, clean_logging, tmp_path
+    ):
+        """Only the handler this module installed is removed again."""
+        host_handler = logging.StreamHandler(sys.stderr)
+        clean_logging.addHandler(host_handler)
+
+        configure_logging(verbose=False, log_file=tmp_path / "audify.log")
+
+        assert host_handler in clean_logging.handlers
+
+    def test_a_record_clears_the_spinner_line_on_a_terminal(
+        self, clean_logging, tmp_path, monkeypatch
+    ):
+        """On a terminal, a record blanks the spinner's line before printing.
+
+        The spinner animates on stderr with a carriage return and no
+        newline, so without this the record lands beside the current frame
+        and the next frame paints over it.
+        """
+        read_fd, write_fd = pty.openpty()
+        terminal = os.fdopen(write_fd, "w")
+        monkeypatch.setattr(sys, "stderr", terminal)
+        try:
+            configure_logging(verbose=True, log_file=tmp_path / "audify.log")
+            logging.getLogger("audify.cli").info("chapter 1 script generated")
+            terminal.flush()
+            readable, _, _ = select.select([read_fd], [], [], 5)
+            written = os.read(read_fd, 4096).decode() if readable else ""
+        finally:
+            terminal.close()
+            os.close(read_fd)
+
+        assert written.startswith("\r" + " " * LINE_WIDTH + "\r")
+        assert "chapter 1 script generated" in written
 
     def test_repeated_calls_do_not_duplicate_handlers(self, clean_logging, tmp_path):
         """Entry points may configure logging more than once."""
@@ -111,7 +154,7 @@ class TestConfigureLogging:
         configure_logging(verbose=True, log_file=tmp_path / "audify.log")
 
         assert len(_file_handlers(clean_logging)) == 1
-        assert len(_stream_handlers(clean_logging)) == 1
+        assert len(_console_handlers(clean_logging)) == 1
 
     def test_open_log_file_is_kept_when_none_is_requested(
         self, clean_logging, tmp_path, monkeypatch
@@ -173,7 +216,7 @@ class TestConfigureLogging:
 
         configure_logging(log_file=tmp_path / "audify.log")
 
-        assert len(_stream_handlers(clean_logging)) == 1
+        assert len(_console_handlers(clean_logging)) == 1
 
     def test_requested_level_reaches_the_log_file(self, clean_logging, tmp_path):
         """A DEBUG record lands in the file when DEBUG is what was asked for.

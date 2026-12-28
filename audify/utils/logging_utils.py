@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Optional, Union
 
 from audify.utils.constants import log_level_default, verbose_default
+from audify.utils.progress import clear_line
 
 #: Every audify module logs through a child of this logger, so the level set
 #: here is what makes ``logger.info`` calls reachable across the package.
@@ -68,15 +69,31 @@ def _install_file_handler(
     root_logger.addHandler(file_handler)
 
 
-def _stdout_handlers(logger: logging.Logger) -> list[logging.Handler]:
-    """Return the handlers of *logger* that write to the current stdout."""
-    return [
-        handler
-        for handler in logger.handlers
-        if isinstance(handler, logging.StreamHandler)
-        and not isinstance(handler, logging.FileHandler)
-        and getattr(handler, "stream", None) is sys.stdout
-    ]
+class _ConsoleHandler(logging.StreamHandler):
+    """Write records to stderr without colliding with the progress spinner.
+
+    The spinner animates on stderr with a carriage return and no newline
+    while the creator reads, generates, synthesizes and combines, so a record
+    written beside it is overwritten by the next frame. Clearing the line
+    first gives the record a line of its own and lets the spinner redraw
+    under it; both now share one stream, so one cursor owns the line.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(sys.stderr)
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if self.stream.isatty():
+            clear_line(self.stream)
+        super().emit(record)
+
+
+def _console_handlers(logger: logging.Logger) -> list[logging.Handler]:
+    """Return the console handlers *this module* installed on *logger*.
+
+    Handlers the caller installed itself are not ours to remove.
+    """
+    return [h for h in logger.handlers if isinstance(h, _ConsoleHandler)]
 
 
 def configure_logging(
@@ -87,10 +104,12 @@ def configure_logging(
     """Install audify's log handlers and set the level that makes them useful.
 
     Writes to ``log_file`` (``audify.log`` by default) and, when verbose,
-    to stdout as well. The level is set on the ``audify`` logger
-    unconditionally: a fresh interpreter's root logger sits at WARNING, so
-    without it every ``logger.info`` in the package is discarded and the
-    log file records nothing below a warning. Safe to call repeatedly.
+    to the console on stderr as well, where the progress spinner already
+    writes, so a record and a spinner frame cannot overwrite each other.
+    The level is set on the ``audify`` logger unconditionally: a fresh
+    interpreter's root logger sits at WARNING, so without it every
+    ``logger.info`` in the package is discarded and the log file records
+    nothing below a warning. Safe to call repeatedly.
 
     Only an entry point calls this (the CLI from its callback, the REST API
     from its lifespan), because it reconfigures the whole process: importing
@@ -104,14 +123,14 @@ def configure_logging(
     root_logger = logging.getLogger()
     _install_file_handler(root_logger, log_file)
 
-    for handler in _stdout_handlers(root_logger):
+    for handler in _console_handlers(root_logger):
         root_logger.removeHandler(handler)
 
     if verbose:
-        stream_handler = logging.StreamHandler(sys.stdout)
-        stream_handler.setLevel(level)
-        stream_handler.setFormatter(logging.Formatter(CONSOLE_FORMAT))
-        root_logger.addHandler(stream_handler)
+        console_handler = _ConsoleHandler()
+        console_handler.setLevel(level)
+        console_handler.setFormatter(logging.Formatter(CONSOLE_FORMAT))
+        root_logger.addHandler(console_handler)
 
     logging.getLogger(LOGGER_NAME).setLevel(level)
 
