@@ -76,15 +76,6 @@ Auto-generated documentation for the `audify` Python package.
    :show-inheritance:
 ```
 
-### Text reader (`audify.readers.text`)
-
-```{eval-rst}
-.. automodule:: audify.readers.text
-   :members:
-   :undoc-members:
-   :show-inheritance:
-```
-
 ## Prompt system
 
 ### Task registry (`audify.prompts.tasks`)

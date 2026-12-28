@@ -70,7 +70,7 @@ from audify.utils.constants import (
     OUTPUT_BASE_DIR,
     TTS_MODEL,
 )
-from audify.utils.logging_utils import setup_logging
+from audify.utils.logging_utils import get_logger
 from audify.utils.m4b_builder import (
     append_chapter_metadata,
     assemble_m4b,
@@ -100,7 +100,7 @@ _DEFAULT_LLM_PARAMS = {
 # prose without hitting the output cap.
 _MAX_WORDS_PER_LLM_CHUNK = 2500
 
-logger = setup_logging(module_name=__name__)
+logger = get_logger(__name__)
 
 
 def _env_flag(name: str, default: bool = False) -> bool:

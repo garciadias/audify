@@ -127,3 +127,18 @@ models whatever you ask for, and only the speech request says `model "kokoro"
 not found` or `voice "Clarice" not found`. Audiobooks stop on a failed
 preflight; other tasks log a warning and continue unless
 `AUDIFY_STRICT_TTS_PREFLIGHT=1`.
+
+## Logging Environment Variables
+
+These variables supply defaults for callers that do not state their own, and
+are read (from the environment or the `.keys` file, like every other setting)
+when an entry point, the CLI or the REST API, configures logging:
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `AUDIFY_VERBOSE` | unset | Set to `1`, `true` or `yes` to also write log records to the console, as `--verbose` does |
+| `AUDIFY_LOG_LEVEL` | `INFO` | Level name (`DEBUG`, `INFO`, `WARNING`, `ERROR`) or number for the `audify` loggers; an unknown value is rejected at startup |
+
+Records always go to `audify.log` in the working directory, which rotates at
+10 MB and keeps 3 older files. Importing audify from another application
+configures nothing, so that application keeps its own handlers and levels.

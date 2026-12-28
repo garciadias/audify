@@ -2,7 +2,6 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from audify.utils.audio import AudioProcessor
 from audify.utils.file_utils import PathManager
 
 
@@ -145,11 +144,6 @@ def format_title_announcement(title: str) -> str:
     if announcement[-1] not in ".!?":
         announcement += "."
     return announcement
-
-
-def get_audio_duration(file_path: str) -> float:
-    """Get audio duration in seconds. Delegates to AudioProcessor.get_duration."""
-    return AudioProcessor.get_duration(file_path)
 
 
 def get_file_extension(file_path: str) -> str:
