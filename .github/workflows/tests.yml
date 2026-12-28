@@ -53,3 +53,29 @@ jobs:
           flags: unittests
           name: codecov-umbrella
           fail_ci_if_error: false
+
+  integration:
+    # The socket-bound tests are deselected from the fast run, so they need a
+    # job of their own or they run nowhere. They start their own servers on
+    # 127.0.0.1; the two round-trip tests that need the docker compose stack
+    # stay skipped here, behind RUN_INTEGRATION.
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: ./
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ github.event.inputs.python-version || '3.11' }}
+
+      - name: Install uv (if used for dependency management)
+        run: pip install uv
+
+      - name: Run the socket-bound tests
+        run: uv run task integration-test

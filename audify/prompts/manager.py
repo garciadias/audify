@@ -3,9 +3,9 @@
 from pathlib import Path
 from typing import Optional
 
-from audify.utils.logging_utils import setup_logging
+from audify.utils.logging_utils import get_logger
 
-logger = setup_logging(module_name=__name__)
+logger = get_logger(__name__)
 
 BUILTIN_PROMPTS_DIR = Path(__file__).parent / "builtin"
 

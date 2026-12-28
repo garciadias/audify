@@ -42,11 +42,19 @@ def test_main_list_languages(mock_terminal_size, runner):
 @patch("pathlib.Path.exists", return_value=True)
 @patch("os.get_terminal_size", return_value=os.terminal_size((80, 24)))
 @patch("time.sleep")
-def test_main_list_models(mock_sleep, mock_terminal_size, mock_exists, runner):
+@patch("requests.get")
+def test_main_list_models(
+    mock_get, mock_sleep, mock_terminal_size, mock_exists, runner
+):
     """Test main command with --list-models flag."""
+    mock_get.return_value = Mock(
+        status_code=200, json=Mock(return_value={"data": [{"id": "kokoro"}]})
+    )
+
     result = runner.invoke(cli, ["--list-models"])
 
     assert result.exit_code == 0
+    assert "kokoro" in result.output
 
 
 # DELETED: test_main_pdf_synthesis
