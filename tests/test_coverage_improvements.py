@@ -31,13 +31,15 @@ class TestCliVersion:
         """When importlib.metadata raises PackageNotFoundError, version is '0.1.0'."""
         from importlib.metadata import PackageNotFoundError
 
-        with patch("importlib.metadata.version", side_effect=PackageNotFoundError):
-            import importlib as il
+        import audify.cli as cli_mod
 
-            import audify.cli as cli_mod
-
-            il.reload(cli_mod)
-            assert cli_mod.__version__ in ("0.1.0", cli_mod.__version__)
+        try:
+            with patch("importlib.metadata.version", side_effect=PackageNotFoundError):
+                importlib.reload(cli_mod)
+                assert cli_mod.__version__ == "0.1.0"
+        finally:
+            # Reload without the patch so later tests see the real version.
+            importlib.reload(cli_mod)
 
 
 # ---------------------------------------------------------------------------

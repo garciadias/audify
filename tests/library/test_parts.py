@@ -1,6 +1,5 @@
 """Tests for long books: ordered Parts and one continuous chapter list."""
 
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -8,10 +7,7 @@ import pytest
 
 from audify.audiobook_creator import AudiobookCreator
 from audify.utils.constants import MAX_PART_HOURS
-
-needs_ffmpeg = pytest.mark.skipif(
-    shutil.which("ffmpeg") is None, reason="ffmpeg not installed"
-)
+from tests.fixtures.capabilities import needs_ffmpeg
 
 
 def _mp3(path: Path, seconds: float) -> Path:
@@ -36,7 +32,14 @@ def _mp3(path: Path, seconds: float) -> Path:
     return path
 
 
-def test_split_threshold_is_named():
+def test_the_published_split_threshold_is_fourteen_hours():
+    """Pin the threshold, because six user-facing strings restate it.
+
+    audify/text_to_speech.py and audify/audiobook_creator.py write "14 hours"
+    into log lines and messages rather than deriving it from the constant, so
+    moving MAX_PART_HOURS without this test leaves those strings wrong and
+    nothing else notices.
+    """
     assert MAX_PART_HOURS == 14.0
 
 

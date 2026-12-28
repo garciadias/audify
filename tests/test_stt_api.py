@@ -9,7 +9,6 @@ The mock branch is what the docker-compose healthcheck and the
 from __future__ import annotations
 
 import importlib.util
-import os
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -20,10 +19,7 @@ from fastapi.testclient import TestClient
 
 
 def _load_module() -> ModuleType:
-    """Import ``scripts/stt_api.py`` once with ``STT_MOCK=true`` in place."""
-    os.environ["STT_MOCK"] = "true"
-    os.environ["STT_MOCK_TRANSCRIPT"] = "mock transcript"
-
+    """Import ``scripts/stt_api.py``, which reads ``STT_MOCK`` at import time."""
     repo_root = Path(__file__).resolve().parents[1]
     script_path = repo_root / "scripts" / "stt_api.py"
 
@@ -37,8 +33,16 @@ def _load_module() -> ModuleType:
 
 
 @pytest.fixture(scope="module")
-def stt_module() -> ModuleType:
-    return _load_module()
+def stt_module() -> Iterator[ModuleType]:
+    """The script in mock mode, with the two variables restored afterwards.
+
+    ``STT_MOCK`` used to be set with a bare assignment and never restored, so
+    the mock values leaked into every test collected later in the session.
+    """
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("STT_MOCK", "true")
+        mp.setenv("STT_MOCK_TRANSCRIPT", "mock transcript")
+        yield _load_module()
 
 
 @pytest.fixture

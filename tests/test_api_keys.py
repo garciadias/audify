@@ -25,13 +25,11 @@ class TestAPIKeyManager:
             assert manager.keys_file == keys_file
             assert len(manager._keys) == 0
 
-    def test_load_keys_from_file(self):
+    def test_load_keys_from_file(self, monkeypatch):
         """Test loading API keys from a file."""
-        # Save and clear environment variables that would override file keys
-        saved_env = {}
+        # Clear environment variables that would override file keys
         for key in ['DEEPSEEK_API_KEY', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY']:
-            if key in os.environ:
-                saved_env[key] = os.environ.pop(key)
+            monkeypatch.delenv(key, raising=False)
 
         with tempfile.NamedTemporaryFile(mode='w', suffix='.keys', delete=False) as f:
             f.write("DEEPSEEK=test-key-123\n")
@@ -49,13 +47,11 @@ class TestAPIKeyManager:
             assert len(manager._keys) == 3
         finally:
             os.unlink(keys_file)
-            # Restore environment variables
-            os.environ.update(saved_env)
 
-    def test_get_key_case_insensitive(self):
+    def test_get_key_case_insensitive(self, monkeypatch):
         """Test that get_key is case-insensitive."""
-        # Save and clear environment variable that would override file key
-        saved_env = os.environ.pop('DEEPSEEK_API_KEY', None)
+        # Clear environment variable that would override file key
+        monkeypatch.delenv('DEEPSEEK_API_KEY', raising=False)
 
         with tempfile.NamedTemporaryFile(mode='w', suffix='.keys', delete=False) as f:
             f.write("DEEPSEEK=test-key-123\n")
@@ -68,9 +64,6 @@ class TestAPIKeyManager:
             assert manager.get_key('DeepSeek') == 'test-key-123'
         finally:
             os.unlink(keys_file)
-            # Restore environment variable
-            if saved_env is not None:
-                os.environ['DEEPSEEK_API_KEY'] = saved_env
 
     def test_get_key_nonexistent(self):
         """Test getting a non-existent API key."""
@@ -115,22 +108,18 @@ class TestAPIKeyManager:
         finally:
             os.unlink(keys_file)
 
-    def test_environment_variable_override(self):
+    def test_environment_variable_override(self, monkeypatch):
         """Test that environment variables override .keys file."""
         with tempfile.NamedTemporaryFile(mode='w', suffix='.keys', delete=False) as f:
             f.write("DEEPSEEK=file-key\n")
             keys_file = f.name
 
         try:
-            # Set environment variable
-            os.environ['DEEPSEEK_API_KEY'] = 'env-key'
+            monkeypatch.setenv('DEEPSEEK_API_KEY', 'env-key')
 
             manager = APIKeyManager(keys_file)
             # Environment variable should take precedence
             assert manager.get_key('deepseek') == 'env-key'
-
-            # Clean up environment
-            del os.environ['DEEPSEEK_API_KEY']
         finally:
             os.unlink(keys_file)
 

@@ -515,7 +515,7 @@ class TestAudiobookCreatorInitialization:
     @patch("pathlib.Path.exists", return_value=True)
     @patch("pathlib.Path.mkdir")
     def test_init_with_epub_file(
-        self, mock_mkdir, mock_exists, mock_epub_reader, mock_pdf_reader
+        self, mock_mkdir, mock_exists, mock_epub_reader, mock_pdf_reader, test_epub_file
     ):
         """Test initialization with an EPUB file."""
         # Setup mocks
@@ -527,7 +527,9 @@ class TestAudiobookCreatorInitialization:
 
         with patch("audify.audiobook_creator.BaseSynthesizer.__init__"):
             # Create the AudiobookCreator with EPUB file
-            creator = AudiobookCreator(path="test.epub", llm_model="test-model")
+            creator = AudiobookCreator(
+                path=str(test_epub_file), llm_model="test-model"
+            )
 
             # Verify initialization
             assert creator.resolved_language == "en"
@@ -560,7 +562,7 @@ class TestAudiobookCreatorInitialization:
     @patch("pathlib.Path.exists", return_value=True)
     @patch("pathlib.Path.mkdir")
     def test_init_with_pdf_file(
-        self, mock_mkdir, mock_exists, mock_epub_reader, mock_pdf_reader
+        self, mock_mkdir, mock_exists, mock_epub_reader, mock_pdf_reader, test_pdf_file
     ):
         """Test initialization with a PDF file."""
         # Setup mocks
@@ -569,7 +571,7 @@ class TestAudiobookCreatorInitialization:
 
         with patch("audify.audiobook_creator.BaseSynthesizer.__init__"):
             # Create the AudiobookCreator with PDF file
-            creator = AudiobookCreator(path="test.pdf", llm_model="test-model")
+            creator = AudiobookCreator(path=str(test_pdf_file), llm_model="test-model")
 
             # Verify initialization
             assert creator.resolved_language == "en"  # Default for PDF
@@ -579,7 +581,7 @@ class TestAudiobookCreatorInitialization:
     @patch("pathlib.Path.exists", return_value=True)
     @patch("pathlib.Path.mkdir")
     def test_init_with_optional_parameters(
-        self, mock_mkdir, mock_exists, mock_epub_reader
+        self, mock_mkdir, mock_exists, mock_epub_reader, test_epub_file
     ):
         """Test initialization with all optional parameters."""
         # Setup mocks
@@ -592,7 +594,7 @@ class TestAudiobookCreatorInitialization:
         with patch("audify.audiobook_creator.BaseSynthesizer.__init__"):
             # Create the AudiobookCreator with all parameters
             creator = AudiobookCreator(
-                path="test.epub",
+                path=str(test_epub_file),
                 language="es",
                 voice="custom-voice",
                 translate="fr",
@@ -1864,7 +1866,7 @@ class TestAudiobookEpubCreator:
     @patch("pathlib.Path.exists", return_value=True)
     @patch("pathlib.Path.mkdir")
     def test_epub_creator_initialization_success(
-        self, mock_mkdir, mock_exists, mock_base_init, mock_epub_reader
+        self, mock_mkdir, mock_exists, mock_base_init, mock_epub_reader, test_epub_file
     ):
         """Test successful AudiobookEpubCreator initialization."""
         # Setup mocks
@@ -1877,7 +1879,9 @@ class TestAudiobookEpubCreator:
 
         from audify.audiobook_creator import AudiobookEpubCreator
 
-        creator = AudiobookEpubCreator(path="test.epub", llm_model="test-model")
+        creator = AudiobookEpubCreator(
+            path=str(test_epub_file), llm_model="test-model"
+        )
 
         # Verify it's properly initialized
         assert hasattr(creator.reader, "get_chapters")
@@ -1887,7 +1891,7 @@ class TestAudiobookEpubCreator:
     @patch("pathlib.Path.exists", return_value=True)
     @patch("pathlib.Path.mkdir")
     def test_epub_creator_initialization_failure(
-        self, mock_mkdir, mock_exists, mock_base_init, mock_pdf_reader
+        self, mock_mkdir, mock_exists, mock_base_init, mock_pdf_reader, test_pdf_file
     ):
         """Test AudiobookEpubCreator initialization failure with PDF reader."""
         # Setup PDF reader instead of EPUB
@@ -1897,7 +1901,7 @@ class TestAudiobookEpubCreator:
         from audify.audiobook_creator import AudiobookEpubCreator
 
         with pytest.raises(ValueError, match="requires an EPUB reader"):
-            AudiobookEpubCreator(path="test.pdf", llm_model="test-model")
+            AudiobookEpubCreator(path=str(test_pdf_file), llm_model="test-model")
 
 
 class TestAudiobookPdfCreator:
@@ -1908,7 +1912,7 @@ class TestAudiobookPdfCreator:
     @patch("pathlib.Path.exists", return_value=True)
     @patch("pathlib.Path.mkdir")
     def test_pdf_creator_initialization(
-        self, mock_mkdir, mock_exists, mock_base_init, mock_pdf_reader
+        self, mock_mkdir, mock_exists, mock_base_init, mock_pdf_reader, test_pdf_file
     ):
         """Test AudiobookPdfCreator initialization."""
         # Setup mocks
@@ -1917,7 +1921,7 @@ class TestAudiobookPdfCreator:
 
         from audify.audiobook_creator import AudiobookPdfCreator
 
-        creator = AudiobookPdfCreator(path="test.pdf", llm_model="test-model")
+        creator = AudiobookPdfCreator(path=str(test_pdf_file), llm_model="test-model")
 
         # Should initialize without error
         assert creator is not None
