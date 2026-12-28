@@ -139,6 +139,9 @@ _AWS_RETRY_EXCEPTIONS: tuple[type[BaseException], ...] = (
     ReadTimeoutError,
     BotoCoreError,
     ClientError,
+    # Polly answering without an audio stream is a transient answer, not a
+    # permanent one: without this the first such response ends the request.
+    ProviderResponseError,
 )
 
 _google_retry_exceptions: list[type[BaseException]] = [requests.RequestException]
