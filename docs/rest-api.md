@@ -36,8 +36,13 @@ docker compose exec api tail -f /app/logs/audify.log
 | GET    | `/health`      | Health check                     |
 | GET    | `/providers`   | List available TTS providers     |
 | GET    | `/voices`      | List voices (query: `provider`, `language`) |
-| POST   | `/synthesize`  | Convert EPUB/PDF to MP3          |
+| POST   | `/synthesize`  | Convert an EPUB to M4B, a PDF to MP3 |
 | POST   | `/audiobook`   | Convert EPUB/PDF to M4B audiobook|
+
+Both paths tag what they write with the book's own metadata (title, author,
+narrator and, for an EPUB, the cover), read from the file itself and from a
+`metadata.override.json` in the output folder. A PDF carries no cover of its
+own, so a PDF run has one only when metadata enrichment finds it.
 
 ## Examples
 

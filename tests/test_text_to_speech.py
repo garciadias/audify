@@ -426,7 +426,9 @@ class TestBaseSynthesizer:
 
         result = synthesizer._convert_to_mp3(Path("/tmp/input.wav"))
         assert result == Path("/tmp/output.mp3")
-        mock_convert.assert_called_once_with(Path("/tmp/input.wav"))
+        mock_convert.assert_called_once_with(
+            Path("/tmp/input.wav"), tags=None, cover=None
+        )
 
     @patch("audify.text_to_speech.tempfile.TemporaryDirectory")
     def test_stop_method(self, mock_temp_dir):

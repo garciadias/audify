@@ -451,9 +451,32 @@ class BaseSynthesizer:
         )
         logger.info(f"Raw WAV synthesis complete: {output_wav_path}")
 
-    def _convert_to_mp3(self, wav_path: Path) -> Path:
-        """Converts a WAV file to MP3 and removes the original WAV."""
-        return AudioProcessor.convert_wav_to_mp3(wav_path)
+    def _convert_to_mp3(
+        self,
+        wav_path: Path,
+        tags: Optional[dict] = None,
+        cover: Optional[Path] = None,
+    ) -> Path:
+        """Converts a WAV file to MP3 and removes the original WAV.
+
+        *tags* and *cover* are embedded when the MP3 is the run's finished
+        audio; a chapter MP3 on its way into an M4B carries neither, because
+        assembly writes the book's tags once, over the whole file.
+        """
+        return AudioProcessor.convert_wav_to_mp3(wav_path, tags=tags, cover=cover)
+
+    def _book_tags(
+        self, track: Optional[int] = None, total_tracks: Optional[int] = None
+    ) -> dict:
+        """Global tags for this book (empty before its metadata exists).
+
+        Every synthesizer that resolves Book metadata writes it the same way,
+        so the carrier is built in one place rather than per subclass.
+        """
+        metadata = getattr(self, "book_metadata", None)
+        if not isinstance(metadata, BookMetadata):
+            return {}
+        return metadata.m4b_tags(track=track, total_tracks=total_tracks)
 
     def _prepend_title_announcement(
         self,
@@ -624,15 +647,6 @@ class EpubSynthesizer(BaseSynthesizer):
             )
         ).metadata
         self._initialize_metadata_file()
-
-    def _book_tags(
-        self, track: Optional[int] = None, total_tracks: Optional[int] = None
-    ) -> dict:
-        """Global M4B tags for this book (empty before metadata exists)."""
-        metadata = getattr(self, "book_metadata", None)
-        if not isinstance(metadata, BookMetadata):
-            return {}
-        return metadata.m4b_tags(track=track, total_tracks=total_tracks)
 
     def _setup_paths(self, file_name_base: str) -> None:
         """Sets up the necessary output paths."""
@@ -909,6 +923,27 @@ class PdfSynthesizer(BaseSynthesizer):
             llm_base_url=llm_base_url,
         )
 
+        # The same resolution as the EPUB path: the PDF's info dictionary,
+        # then the Metadata override, then the file name for a title none of
+        # them has. The Narrator needs the TTS settings, which exist only
+        # after BaseSynthesizer.__init__. A PDF holds no cover of its own, so
+        # one is found only when the caller asks for Metadata enrichment.
+        resolved = resolve_book_metadata(
+            BookSource(
+                ebook=self.path,
+                work_dir=output_dir_path,
+                narrators=[
+                    narrator_label(
+                        self.tts_provider, self.speaker, model=self.model_name
+                    )
+                ],
+                fallback_language=language,
+                cover_dir=output_dir_path,
+            )
+        )
+        self.book_metadata = resolved.metadata
+        self.cover_image_path: Optional[Path] = resolved.cover
+
     def synthesize(self) -> Path:
         """Reads PDF, synthesizes text, and returns the path to the MP3."""
         logger.info(f"Starting synthesis for PDF: {self.path.name}")
@@ -947,7 +982,11 @@ class PdfSynthesizer(BaseSynthesizer):
             self.output_wav_path.parent.mkdir(parents=True, exist_ok=True)
 
             self._synthesize_sentences(sentences, self.output_wav_path)
-            final_mp3_path = self._convert_to_mp3(self.output_wav_path)
+            final_mp3_path = self._convert_to_mp3(
+                self.output_wav_path,
+                tags=self._book_tags(),
+                cover=self.cover_image_path,
+            )
             logger.info(f"PDF synthesis complete: {final_mp3_path}")
             return final_mp3_path
 

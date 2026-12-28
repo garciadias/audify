@@ -673,15 +673,6 @@ class AudiobookCreator(BaseSynthesizer):
             return list(titles)
         return self.title_translator.translate_all(titles)
 
-    def _book_tags(
-        self, track: Optional[int] = None, total_tracks: Optional[int] = None
-    ) -> dict:
-        """Global M4B tags for this book (empty when no metadata exists)."""
-        metadata = getattr(self, "book_metadata", None)
-        if not isinstance(metadata, BookMetadata):
-            return {}
-        return metadata.m4b_tags(track=track, total_tracks=total_tracks)
-
     def _resolve_task_prompt(self) -> None:
         """Resolve the prompt and LLM params from task name or prompt file."""
         from audify.prompts.manager import PromptManager
