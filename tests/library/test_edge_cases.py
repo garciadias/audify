@@ -324,7 +324,14 @@ def test_publish_failure_is_logged_not_raised(tmp_path, caplog):
 
 
 def test_item_identity_for_pdf_and_on_failure(tmp_path):
-    creator = _creator(tmp_path, task="podcast", translate="pt")
+    # A translated run translates its title through the LLM while it builds
+    # the Book metadata; the identity does not depend on that wording, so
+    # keep the call off the network.
+    with patch(
+        "audify.audiobook_creator.translate_text",
+        side_effect=lambda text, **_: text,
+    ):
+        creator = _creator(tmp_path, task="podcast", translate="pt")
     creator.reader = MagicMock(spec=PdfReader)
     creator.reader.cleaned_text = "some text"
     identity = creator._item_identity()
