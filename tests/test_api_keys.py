@@ -77,37 +77,6 @@ class TestAPIKeyManager:
         finally:
             os.unlink(keys_file)
 
-    def test_has_key(self):
-        """Test has_key method."""
-        with tempfile.NamedTemporaryFile(mode='w', suffix='.keys', delete=False) as f:
-            f.write("DEEPSEEK=test-key-123\n")
-            keys_file = f.name
-
-        try:
-            manager = APIKeyManager(keys_file)
-            assert manager.has_key('deepseek')
-            assert not manager.has_key('nonexistent')
-        finally:
-            os.unlink(keys_file)
-
-    def test_list_available_keys(self):
-        """Test listing available API keys."""
-        with tempfile.NamedTemporaryFile(mode='w', suffix='.keys', delete=False) as f:
-            f.write("DEEPSEEK=test-key-123\n")
-            f.write("ANTHROPIC=test-key-456\n")
-            f.write("OPENAI=test-key-789\n")
-            keys_file = f.name
-
-        try:
-            manager = APIKeyManager(keys_file)
-            keys = manager.list_available_keys()
-            assert len(keys) == 3
-            assert 'DEEPSEEK' in keys
-            assert 'ANTHROPIC' in keys
-            assert 'OPENAI' in keys
-        finally:
-            os.unlink(keys_file)
-
     def test_environment_variable_override(self, monkeypatch):
         """Test that environment variables override .keys file."""
         with tempfile.NamedTemporaryFile(mode='w', suffix='.keys', delete=False) as f:

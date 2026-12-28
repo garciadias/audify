@@ -32,7 +32,7 @@ _RECURSION_LIMIT = 50
 if TYPE_CHECKING:
     from langgraph.graph.state import CompiledStateGraph
 
-    from audify.audiobook_creator import AudiobookCreator
+    from audify.qa.creator import QaCreator
 
 
 def build_graph(mode: str = "full") -> "CompiledStateGraph":
@@ -164,8 +164,11 @@ def _build_synthesize_graph() -> "CompiledStateGraph":
     return builder.compile()
 
 
-def run_graph(creator: "AudiobookCreator") -> Path:
+def run_graph(creator: "QaCreator") -> Path:
     """Run the LangGraph pipeline for *creator* and return the output path.
+
+    *creator* is anything satisfying :class:`~audify.qa.creator.QaCreator`,
+    the interface the nodes drive.
 
     Dispatches to the mode-specific sub-graph based on ``creator.mode``
     (``"full"``, ``"process"``, or ``"synthesize"``). Runs the TTS
