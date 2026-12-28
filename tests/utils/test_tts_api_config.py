@@ -423,8 +423,9 @@ class TestAWSTTSConfig:
         assert result is True
         assert output_path.exists()
 
+    @patch("time.sleep")
     @patch("audify.utils.api_config.boto3.client")
-    def test_synthesize_no_audio_stream(self, mock_boto_client, tmp_path):
+    def test_synthesize_no_audio_stream(self, mock_boto_client, mock_sleep, tmp_path):
         """Test synthesize returns False when no audio stream in response."""
         mock_client = Mock()
         mock_client.synthesize_speech.return_value = {}
@@ -436,6 +437,37 @@ class TestAWSTTSConfig:
         result = config.synthesize("Hello world", output_path)
 
         assert result is False
+
+    @patch("time.sleep")
+    @patch("audify.utils.api_config.boto3.client")
+    def test_synthesize_retries_a_response_without_an_audio_stream(
+        self, mock_boto_client, mock_sleep, tmp_path
+    ):
+        """A Polly answer with no audio stream is retried, not given up on.
+
+        The stream is missing from the response body rather than from the
+        request, so the next attempt can carry it; the first such answer used
+        to end the request because the response error was not in the AWS
+        retry list.
+        """
+        mock_audio_stream = Mock()
+        mock_audio_stream.read.return_value = b"\x00" * 1000
+
+        mock_client = Mock()
+        mock_client.synthesize_speech.side_effect = [
+            {},
+            {"AudioStream": mock_audio_stream},
+        ]
+        mock_boto_client.return_value = mock_client
+
+        config = AWSTTSConfig(access_key_id="test-key", secret_access_key="test-secret")
+        output_path = tmp_path / "output.wav"
+
+        result = config.synthesize("Hello world", output_path)
+
+        assert result is True
+        assert output_path.exists()
+        assert mock_client.synthesize_speech.call_count == 2
 
     @patch("audify.utils.api_config.boto3.client")
     def test_synthesize_rejects_oversized_text(self, mock_boto_client, tmp_path):
@@ -623,6 +655,53 @@ class TestGoogleTTSConfig:
             assert output_path.exists()
             assert output_path.read_bytes() == b"fake audio content"
 
+    @patch("audify.utils.api_config.GoogleTTSConfig._get_client")
+    def test_synthesize_rejects_oversized_text(self, mock_get_client, tmp_path):
+        """A batch above the declared byte limit is rejected, not sent.
+
+        The guard used to compare against a literal 5000 while
+        ``max_text_length`` is 4800, so 4801 to 5000 bytes slipped through.
+        """
+        mock_client = Mock()
+        mock_get_client.return_value = mock_client
+
+        with patch.dict(
+            "sys.modules",
+            {"google.cloud": Mock(), "google.cloud.texttospeech": Mock()},
+        ):
+            config = GoogleTTSConfig()
+            long_text = "a" * (config.max_text_length + 1)
+
+            result = config.synthesize(long_text, tmp_path / "output.wav")
+
+            assert result is False
+            mock_client.synthesize_speech.assert_not_called()
+
+    def test_synthesize_measures_the_guard_in_bytes(self, tmp_path):
+        """The guard counts bytes, which is the unit Google declares.
+
+        A two byte character fills the limit twice as fast as an ASCII one,
+        so this text is over the limit in bytes and well under it in
+        characters; an ASCII case alone passes either way.
+        """
+        google_cloud = Mock()
+        client = google_cloud.texttospeech.TextToSpeechClient.return_value
+
+        with patch.dict(
+            "sys.modules",
+            {"google.cloud": google_cloud, "google.oauth2": Mock()},
+        ):
+            config = GoogleTTSConfig()
+            assert config.limit_unit == "bytes"
+            long_text = "ç" * (config.max_text_length // 2 + 1)
+            assert len(long_text) < config.max_text_length
+            assert len(long_text.encode("utf-8")) > config.max_text_length
+
+            result = config.synthesize(long_text, tmp_path / "output.wav")
+
+            assert result is False
+            client.synthesize_speech.assert_not_called()
+
     @patch("time.sleep")
     @patch("audify.utils.api_config.GoogleTTSConfig._get_client")
     def test_synthesize_error(self, mock_get_client, mock_sleep, tmp_path):
@@ -645,6 +724,75 @@ class TestGoogleTTSConfig:
             result = config.synthesize("Hello world", output_path)
 
             assert result is False
+
+    @pytest.mark.parametrize(
+        ("exception_name", "status_code"),
+        [
+            ("InvalidArgument", 400),
+            ("Unauthenticated", 401),
+            ("PermissionDenied", 403),
+            ("NotFound", 404),
+        ],
+    )
+    @patch("time.sleep")
+    def test_synthesize_does_not_retry_a_permanent_error(
+        self, mock_sleep, tmp_path, exception_name, status_code
+    ):
+        """A bad credential or a misspelled voice fails on the first call.
+
+        These all subclass GoogleAPICallError, which the adapter retries, and
+        they carry their status in ``code``; reading it keeps a permanent
+        error from costing the whole retry budget once per batch.
+        """
+        from google.api_core import exceptions as google_api_exceptions
+
+        exception_class = getattr(google_api_exceptions, exception_name)
+        assert exception_class.code == status_code
+
+        google_cloud = Mock()
+        client = google_cloud.texttospeech.TextToSpeechClient.return_value
+        client.synthesize_speech.side_effect = exception_class("rejected")
+
+        with patch.dict(
+            "sys.modules",
+            {"google.cloud": google_cloud, "google.oauth2": Mock()},
+        ):
+            config = GoogleTTSConfig()
+
+            result = config.synthesize("Hello world", tmp_path / "output.wav")
+
+            assert result is False
+            assert client.synthesize_speech.call_count == 1
+            mock_sleep.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "exception_name",
+        ["ServiceUnavailable", "ResourceExhausted", "DeadlineExceeded"],
+    )
+    @patch("time.sleep")
+    def test_synthesize_still_retries_a_transient_error(
+        self, mock_sleep, tmp_path, exception_name
+    ):
+        """The control for the case above: a blip keeps its retry budget."""
+        from google.api_core import exceptions as google_api_exceptions
+
+        from audify.utils.api_config import _DEFAULT_MAX_RETRIES
+
+        exception_class = getattr(google_api_exceptions, exception_name)
+        google_cloud = Mock()
+        client = google_cloud.texttospeech.TextToSpeechClient.return_value
+        client.synthesize_speech.side_effect = exception_class("try later")
+
+        with patch.dict(
+            "sys.modules",
+            {"google.cloud": google_cloud, "google.oauth2": Mock()},
+        ):
+            config = GoogleTTSConfig()
+
+            result = config.synthesize("Hello world", tmp_path / "output.wav")
+
+            assert result is False
+            assert client.synthesize_speech.call_count == _DEFAULT_MAX_RETRIES
 
 
 class TestGetTTSConfig:

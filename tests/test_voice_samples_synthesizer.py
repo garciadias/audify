@@ -155,6 +155,21 @@ class TestVoiceSamplesSynthesizer:
         assert models == []
         assert voices == []
 
+    @patch("requests.get")
+    def test_get_available_models_and_voices_surfaces_a_bug(
+        self, mock_get, synthesizer
+    ):
+        """A RuntimeError from inside the fetch is not "no models, no voices".
+
+        Only an exhausted request answers with empty lists; a programming
+        error has to reach the caller instead of reading as an empty server.
+        """
+        mock_get.side_effect = RuntimeError("bug in the fetch")
+
+        with pytest.raises(RuntimeError, match="bug in the fetch"):
+            synthesizer._get_available_models_and_voices()
+        assert mock_get.call_count == 1
+
     def test_create_metadata_file(self, synthesizer):
         """Test metadata file creation."""
         combinations = [("kokoro", "af_bella"), ("tts-1", "af_alloy")]
