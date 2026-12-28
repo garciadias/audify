@@ -32,6 +32,16 @@ def _cache(path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))["texts"]
 
 
+def _fields(path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8")).get("fields", {})
+
+
+def _described(description: str) -> BookMetadata:
+    meta = BookMetadata(title="缠斗", description=description)
+    meta.mark("ebook", ["title", "description"])
+    return meta
+
+
 def test_each_title_is_translated_once_and_cached(tmp_path):
     llm = FakeLLM()
     path = translation_cache_path(tmp_path, "en")
@@ -195,3 +205,86 @@ def test_override_and_llm_fields_are_left_as_they_are(tmp_path):
         "Mine",
     )
     assert llm.calls == []
+
+
+BLURB = "本书讲述了一段漫长的历史，" * 8
+
+
+def test_the_description_is_cached_under_its_field_name(tmp_path):
+    """A paragraph makes an unreadable key in a file meant for hand editing."""
+    path = translation_cache_path(tmp_path, "en")
+    meta = _described(BLURB)
+    translate_metadata(meta, TitleTranslator(path, FakeLLM()))
+
+    assert _fields(path)["description"] == {
+        "source": BLURB,
+        "text": f"EN {BLURB}",
+    }
+    assert list(_cache(path)) == ["缠斗"]  # titles stay keyed by their text
+
+
+def test_the_cached_description_is_read_back_without_asking_again(tmp_path):
+    path = translation_cache_path(tmp_path, "en")
+    translate_metadata(_described(BLURB), TitleTranslator(path, FakeLLM()))
+
+    llm = FakeLLM()
+    again = _described(BLURB)
+    translate_metadata(again, TitleTranslator(path, llm))
+    assert again.description.startswith(f"EN {BLURB}")
+    assert llm.calls == []
+
+
+def test_an_old_cache_keyed_by_the_description_text_still_works(tmp_path):
+    """Migrated on read: the translation already paid for is kept and the
+    paragraph-long key leaves the file."""
+    path = translation_cache_path(tmp_path, "en")
+    path.write_text(
+        json.dumps(
+            {"version": 1, "texts": {"缠斗": "Grappling", BLURB: "A hand edited blurb"}}
+        ),
+        encoding="utf-8",
+    )
+    llm = FakeLLM()
+    meta = _described(BLURB)
+    translate_metadata(meta, TitleTranslator(path, llm))
+
+    assert meta.description.startswith("A hand edited blurb")
+    assert llm.calls == []
+    assert _fields(path)["description"]["text"] == "A hand edited blurb"
+    assert list(_cache(path)) == ["缠斗"]
+
+
+def test_a_description_the_book_no_longer_has_is_translated_again(tmp_path):
+    path = translation_cache_path(tmp_path, "en")
+    translate_metadata(_described(BLURB), TitleTranslator(path, FakeLLM()))
+
+    llm = FakeLLM()
+    other = _described("另一段简介")
+    translate_metadata(other, TitleTranslator(path, llm))
+    assert other.description.startswith("EN 另一段简介")
+    assert llm.calls == ["另一段简介"]
+    assert _fields(path)["description"]["source"] == "另一段简介"
+
+
+@pytest.mark.parametrize("entry", [{"text": ""}, {"text": None}, "not an entry"])
+def test_an_unusable_description_entry_is_a_miss(tmp_path, entry):
+    path = translation_cache_path(tmp_path, "en")
+    path.write_text(
+        json.dumps({"version": 2, "texts": {}, "fields": {"description": entry}}),
+        encoding="utf-8",
+    )
+    meta = _described(BLURB)
+    translate_metadata(meta, TitleTranslator(path, FakeLLM()))
+    assert meta.description.startswith(f"EN {BLURB}")
+
+
+def test_a_description_the_llm_cannot_translate_is_kept_and_not_cached(tmp_path):
+    path = translation_cache_path(tmp_path, "en")
+    llm = FakeLLM({BLURB: TranslationError("Ollama is unreachable")})
+    translator = TitleTranslator(path, llm)
+
+    assert translator.translate_field("description", BLURB) == BLURB
+    assert not path.exists() or "description" not in _fields(path)
+    # An empty field is nothing to translate, and nothing to ask about.
+    assert translator.translate_field("description", "  ") == "  "
+    assert llm.calls == [BLURB]

@@ -30,7 +30,7 @@ audify book.epub --task direct --tts-provider openai
 - **`--translate`** (or `-t`): Translates the text to a target language before TTS synthesis.
   - Example: `--language en --translate es` means "extract English text, translate to Spanish, then synthesize Spanish speech"
   - Uses the `--llm-model` LLM (local Ollama or commercial API) for the translation
-  - For a single book, the book's title, subtitle, description and chapter titles are translated too, so the player shows the chapters in the language it speaks; the description ends with the original title. Translations are kept in `translations.<lang>.json` in the book's work folder, where they can be corrected between runs. A directory run takes its chapter titles from the file names and writes them to the markers unchanged.
+  - For a single book, the book's title, subtitle, description and chapter titles are translated too, so the player shows the chapters in the language it speaks; the description ends with the original title. Translations are kept in `translations.<lang>.json` in the book's work folder, where they can be corrected between runs: titles under `texts`, keyed by the text they translate, and the description under `fields` by its field name, with the text it was translated from. A file written by an earlier version is migrated when it is read, so nothing is translated twice. A directory run takes its chapter titles from the file names and writes them to the markers unchanged.
 
 #### Translation Examples
 

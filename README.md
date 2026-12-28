@@ -217,7 +217,23 @@ are translated with the `-m` model, so the player shows the chapters in the
 language it speaks. The author names are kept, and the description ends with
 the book's original title. Each title is translated once and kept in
 `translations.<lang>.json` in the book's work folder, so re-runs use it
-without calling the model. Correct a translation by editing that file between
+without calling the model. Titles are listed under `texts`, keyed by the text
+they translate; the description is listed under `fields` by its field name,
+with the text it was translated from, so a paragraph never becomes a key:
+
+```json
+{
+  "version": 2,
+  "texts": { "第一章": "Chapter One" },
+  "fields": {
+    "description": { "source": "简介", "text": "A blurb in English" }
+  }
+}
+```
+
+A file written by an earlier version keeps working: its description entry is
+moved under `fields` the first time the book is run again, and nothing is
+translated twice. Correct a translation by editing that file between
 runs, not during one: the next run shows it in the chapter markers, in
 `metadata.json` and in the item folder name. The title spoken at the start of
 an episode is already part of that episode's audio, so delete the matching

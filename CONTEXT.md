@@ -221,7 +221,10 @@ without conditional edges.
   are not), and the description ends with `Original title: <title>` so the
   book stays findable by its own name. Each title is translated once and kept
   in the work directory's `translations.<lang>.json`, where it can be
-  corrected between runs; an override wins over it. A corrected entry reaches
+  corrected between runs; an override wins over it. Titles are keyed by the
+  text they translate; the description is kept under its field name, with the
+  text it was translated from, so a blurb never becomes a key (a cache from
+  before that is migrated when it is read). A corrected entry reaches
   the markers and the metadata on the next run, while an announcement already
   synthesized into an episode changes only when that episode is deleted and
   made again. It still holds the Source ebook, and it carries the tag
