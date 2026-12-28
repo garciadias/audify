@@ -78,7 +78,9 @@ Every creator is built from one `RunSettings` (`audify/run_settings.py`) and
 nothing else: `AudiobookEpubCreator(settings=settings)`. The entry points build
 that value (`RunSettings.for_book` for the command line, `for_upload` for the
 REST API, `inner_run` for one file of a directory run), so the source file, the
-defaults and the rules between settings live in one place.
+defaults and the rules between settings live in one place. Each adapter owns
+the rules of its own door: the command line falls back to the configured
+Library root, while an upload publishes only into the root its request names.
 
 ### Synthesizers (`audify/text_to_speech.py`)
 

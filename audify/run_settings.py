@@ -223,6 +223,11 @@ class RunSettings:
         ``confirm`` setting, and ``--graph`` chooses the pipeline rather than
         anything the creator is built with.
 
+        This is also the one entry point that falls back to the configured
+        Library root (``AUDIFY_LIBRARY_ROOT``): the person typing the command
+        owns the machine the variable is set on. A request arriving over the
+        network does not, so it states its root or publishes nothing.
+
         Raises:
             ValueError: when the chapter selection cannot apply to this
                 source, or the fidelity check was asked for without the
@@ -250,6 +255,8 @@ class RunSettings:
             # The flag says "skip the question"; the run setting says "ask".
             # Inverted here and nowhere else.
             confirm=not skip_confirmation,
+            # The command line's default root, read once, here.
+            library_root=resolve_library_root(keywords.pop("library_root", None)),
             **keywords,
         )
         return replace(settings, checks=replace(settings.checks, use_graph=use_graph))
@@ -268,11 +275,11 @@ class RunSettings:
 
         An upload is never asked a question (there is nobody at a terminal)
         and its Work directory is the request's temporary directory. The
-        settings the form does not offer keep their defaults, including the
-        Library root: an upload publishes wherever the operator's root points,
-        which is how it behaves today. Whether a REST upload should be able to
-        write into the library at all, and through which form field, is the
-        operator's call.
+        settings the form does not offer keep their defaults, and the Library
+        root is one the request must name: an upload publishes into the
+        library only where it says, never into the root the server happens to
+        have configured, because anyone who can reach the API could otherwise
+        write there.
 
         Raises:
             ValueError: when the chapter selection cannot apply to this
@@ -430,13 +437,16 @@ def _resolve_work_dir(work_dir: Optional[str | Path]) -> Path:
 
 
 def _delivery(library_root: Optional[str | Path], replace_item: bool) -> Delivery:
-    """Publish into the given Library root, else into the configured one.
+    """Publish into the given Library root, or publish nothing.
 
-    Reading the environment here, at the edge, is what keeps it out of the
-    creator: a settings value either names a Library root or says it has
-    none, and nothing downstream falls back to a variable.
+    Nothing here reads the environment: a settings value either names a
+    Library root because its entry point was given one, or it says it has
+    none, and nothing downstream falls back to a variable. Which entry point
+    may take the configured root as its default is that entry point's rule
+    (:meth:`RunSettings.for_book`), because a caller who cannot see the
+    server's environment cannot mean it.
     """
-    root = resolve_library_root(library_root)
-    if root is None:
+    if not library_root:
         return NoDelivery(NOT_CONFIGURED)
+    root = Path(library_root).expanduser().resolve()
     return PublishTo(library_root=root, replace_item=replace_item)

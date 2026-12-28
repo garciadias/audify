@@ -596,6 +596,11 @@ folder the server scans. It must be a different folder from `--output`.
 audify book.epub --library-root ~/Audiobooks
 ```
 
+`AUDIFY_LIBRARY_ROOT` is the command line's default only. The REST API does not
+read it: an upload publishes only into the `library_root` its request names
+(see [the REST API page](docs/rest-api.md)), so a deployment that relied on the
+server's variable must now send the field with each request.
+
 At the end of a successful run, Audify publishes one **Library item** per book:
 
 ```text

@@ -303,6 +303,37 @@ class TestDelivery:
         assert publishing.publishes is True
         assert local.publishes is False
 
+    def test_an_upload_publishes_only_where_the_request_says(
+        self, tmp_path: Path, book: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A request cannot mean a root it cannot see.
+
+        Anyone who can reach the API would otherwise write into the
+        operator's library without asking for it.
+        """
+        monkeypatch.setenv("AUDIFY_LIBRARY_ROOT", str(tmp_path / "configured"))
+
+        settings = RunSettings.for_upload(book, work_dir=tmp_path / "work")
+
+        assert isinstance(settings.delivery, NoDelivery)
+        assert settings.publishes is False
+
+    def test_an_upload_that_names_a_root_publishes_there(
+        self, tmp_path: Path, book: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("AUDIFY_LIBRARY_ROOT", str(tmp_path / "configured"))
+
+        settings = RunSettings.for_upload(
+            book,
+            work_dir=tmp_path / "work",
+            library_root=tmp_path / "asked",
+            replace_item=True,
+        )
+
+        assert settings.delivery == PublishTo(
+            library_root=(tmp_path / "asked").resolve(), replace_item=True
+        )
+
 
 class TestEnrichment:
     """Whether the run may spend catalogue and LLM calls on its metadata."""
