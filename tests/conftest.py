@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-pytest_plugins = ["tests.fixtures.readers"]
+pytest_plugins = ["tests.fixtures.readers", "tests.fixtures.no_network"]
 
 CONSTANTS_MODULE = Path(__file__).parents[1] / "audify" / "utils" / "constants.py"
 
@@ -43,6 +43,14 @@ _import_time_env = pytest.MonkeyPatch()
 for _name in import_time_settings():
     _import_time_env.delenv(_name, raising=False)
 
+# litellm resolves its model cost map over HTTPS while it is being imported,
+# and audify.utils.api_config imports litellm, so collecting the suite fetched
+# model_prices_and_context_window.json from raw.githubusercontent.com before a
+# single test ran: whatever upstream served that minute, and about four
+# seconds of connect timeouts where there is no egress. This makes litellm read
+# the copy shipped in the wheel instead.
+_import_time_env.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "True")
+
 
 def pytest_unconfigure(config: pytest.Config) -> None:
     """Give the process back the environment it was started with."""
@@ -50,14 +58,28 @@ def pytest_unconfigure(config: pytest.Config) -> None:
 
 
 # Variables that change what the code under test does when they are exported
-# in the developer's shell. All are read at call time, so clearing them per
-# test is enough; a test that wants one sets it with monkeypatch.
+# in the developer's shell, and that a per-test fixture is early enough to
+# clear; a test that wants one sets it with monkeypatch. Most are read at call
+# time. STT_MOCK and STT_MOCK_TRANSCRIPT are the exception: scripts/stt_api.py
+# reads them while it loads, and the module-scoped stt_module fixture sets
+# them around that load. Settings that audify.utils.constants reads on import
+# are a different class and are cleared above, before any test module loads
+# audify at all.
 RUN_AFFECTING_ENV_VARS = (
+    "ANTHROPIC_API_KEY",
     "AUDIFY_LIBRARY_ROOT",
+    "AUDIFY_METADATA_LOOKUP",
+    "AUDIFY_SKIP_TTS_PREFLIGHT",
+    "AUDIFY_STRICT_TTS_PREFLIGHT",
     "AUDIFY_VERBOSE",
+    "CLAUDE_API_KEY",
+    "DEEPSEEK_API_KEY",
+    "GEMINI_API_KEY",
+    "GOOGLE_API_KEY",
     "GOOGLE_BOOKS_API_KEY",
     "MOJIBAKE_THRESHOLD",
     "NONWORD_RATIO_THRESHOLD",
+    "OPENAI_API_KEY",
     "QWEN_HEALTH_RETRIES",
     "QWEN_HEALTH_TIMEOUT",
     "STT_BASE_URL",
