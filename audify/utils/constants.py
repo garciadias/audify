@@ -176,6 +176,13 @@ DEFAULT_ENGINE = "kokoro"
 # list across all of them.
 MAX_PART_HOURS = 14.0
 
+# Word count at which a generated script skips the QA graph's LLM validity
+# judge: long enough to be obviously a real narration rather than a summary
+# or a refusal. The knob buys or saves LLM calls and decides nothing else;
+# the creator's own short chapter warning has a threshold of its own, in
+# audify/audiobook_creator.py.
+SCRIPT_VALIDITY_MIN_WORDS = int(_get_config("SCRIPT_VALIDITY_MIN_WORDS", "200"))
+
 
 def verbose_default() -> bool:
     """Whether a caller that states no verbosity wants records on the console.

@@ -6,11 +6,11 @@ an LLM judge. It answers: *did the script faithfully represent the source
 chapter, or did the LLM produce a summary, refusal, or error message?*
 
 **Pre-filter**: a minimum word count. A script of at least
-``SCRIPT_VALIDITY_MIN_WORDS`` words (200 by default, read from the
-environment) is long enough to be a real narration and skips the LLM call
-entirely; shorter ones fall through to the judge. The duration ratio that
-weighs expected narration seconds against rendered audio belongs to
-``fidelity_node``, which runs once the audio exists.
+``SCRIPT_VALIDITY_MIN_WORDS`` words (200 by default, a setting of its own in
+``audify/utils/constants.py``) is long enough to be a real narration and
+skips the LLM call entirely; shorter ones fall through to the judge. The
+duration ratio that weighs expected narration seconds against rendered audio
+belongs to ``fidelity_node``, which runs once the audio exists.
 
 **LLM judge** — for suspiciously short scripts, call a lightweight LLM with a
 structured prompt. Returns a JSON verdict: ``pass``, ``reroute``, or
@@ -34,6 +34,7 @@ from typing import Any
 
 from audify.qa.nodes.report import MAX_BUDGET_PER_CYCLE
 from audify.qa.state import CycleId, FlagEntry, GraphState
+from audify.utils.constants import SCRIPT_VALIDITY_MIN_WORDS
 
 logger = logging.getLogger(__name__)
 
@@ -241,14 +242,13 @@ def _skip_judge_by_duration(script: str) -> bool:
     before TTS.
     """
     word_count = len(script.split())
-    # This knob decides LLM spend and nothing else: a script of at least this
+    # The knob decides LLM spend and nothing else: a script of at least this
     # many words is obviously a real narration, so it skips the judge, and a
-    # shorter one is paid for a judgement. The creator's own
-    # _MIN_CHAPTER_WORDS (audify/audiobook_creator.py) answers a different
-    # question, whether a chapter's source text is too thin to be worth a
+    # shorter one is paid for a judgement. The creator's own threshold for a
+    # short chapter, in audify/audiobook_creator.py, answers a different
+    # question: whether a chapter's source text is too thin to be worth a
     # generated script at all. Same number today, two knobs on purpose.
-    min_words = int(__import__("os").environ.get("SCRIPT_VALIDITY_MIN_WORDS", "200"))
-    return word_count >= min_words
+    return word_count >= SCRIPT_VALIDITY_MIN_WORDS
 
 
 def _llm_judge(

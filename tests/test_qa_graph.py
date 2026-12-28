@@ -1458,6 +1458,37 @@ class TestScriptValidityNode:
         assert result["flags"] == {}
         assert (1, script) in result["chapter_scripts"]
 
+    def test_the_word_count_knob_decides_whether_the_judge_is_called(
+        self, monkeypatch
+    ):
+        """The pre-filter compares against the configured minimum.
+
+        Raising the knob sends a script the judge would have skipped to the
+        judge, and that is the only thing the knob decides: LLM spend.
+        """
+        from audify.qa.nodes import script_validity as validity
+
+        chapters = ["Source chapter with real content. " * 100]
+        script = "Long healthy narration script text. " * 20
+
+        monkeypatch.setattr(validity, "SCRIPT_VALIDITY_MIN_WORDS", 10)
+        skipping = _ScriptValidityStubLLM()
+        creator = MagicMock()
+        creator.llm_client = skipping
+        validity.script_validity_node(
+            self._state(creator, chapters=chapters, chapter_scripts=[(1, script)])
+        )
+        assert skipping.calls == []
+
+        monkeypatch.setattr(validity, "SCRIPT_VALIDITY_MIN_WORDS", 10_000)
+        judging = _ScriptValidityStubLLM()
+        creator = MagicMock()
+        creator.llm_client = judging
+        validity.script_validity_node(
+            self._state(creator, chapters=chapters, chapter_scripts=[(1, script)])
+        )
+        assert len(judging.calls) == 1
+
     def test_short_script_triggers_llm_judge(self):
         """A suspiciously short script reaches the LLM judge."""
         from audify.qa.nodes.script_validity import script_validity_node
