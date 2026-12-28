@@ -114,6 +114,25 @@ class TestQwenTTSConfig:
         assert config.is_available() is False
         assert mock_get.call_count == config.health_retries
 
+    @pytest.mark.parametrize("body", [None, [{"status": "healthy"}], "healthy"])
+    @patch("time.sleep")
+    @patch("audify.utils.api_config.requests.get")
+    def test_is_available_false_on_a_non_object_body(self, mock_get, mock_sleep, body):
+        """A JSON body that is not an object is an unusable answer.
+
+        A null, an array or a bare string parses, so reading the status off
+        it used to raise an AttributeError that escaped is_available instead
+        of answering False.
+        """
+        mock_response = Mock()
+        mock_response.status_code = 200
+        mock_response.json.return_value = body
+        mock_get.return_value = mock_response
+
+        config = QwenTTSConfig()
+        assert config.is_available() is False
+        assert mock_get.call_count == config.health_retries
+
     @patch("time.sleep")
     @patch("audify.utils.api_config.requests.get")
     def test_is_available_false_on_error(self, mock_get, mock_sleep):
@@ -199,6 +218,32 @@ class TestQwenTTSConfig:
         assert len(delays) == 7
         assert max(delays) <= _HEALTH_MAX_RETRY_DELAY
         assert sum(delays) < 4 * _HEALTH_MAX_RETRY_DELAY * len(delays)
+
+    @patch("time.sleep")
+    @patch("audify.utils.api_config.requests.get")
+    def test_health_probe_survives_an_extreme_retry_count(
+        self, mock_get, mock_sleep, monkeypatch
+    ):
+        """A retry count past 1025 still answers False instead of raising.
+
+        The shared backoff doubles its delay once per attempt, so a count
+        high enough to push the doubling past the largest float made the
+        probe raise out of is_available rather than report the server as
+        unavailable.
+        """
+        import requests
+
+        monkeypatch.setenv("QWEN_HEALTH_RETRIES", "1026")
+        mock_get.side_effect = requests.ConnectionError("connection refused")
+
+        config = QwenTTSConfig()
+        assert config.health_retries == 1026
+        assert config.is_available() is False
+        assert mock_get.call_count == 1026
+
+        delays = [call.args[0] for call in mock_sleep.call_args_list]
+        assert len(delays) == 1025
+        assert max(delays) <= _HEALTH_MAX_RETRY_DELAY
 
     @patch("time.sleep")
     @patch("audify.utils.api_config.requests.get")
