@@ -633,42 +633,30 @@ def test_cli_directory_mode_with_prompt_file():
 
     from click.testing import CliRunner
 
-    # Create a temporary directory
+    # Real paths throughout: a patched Path.exists would also make the
+    # container runtime check fire and reroute the run into /app/data.
     with tempfile.TemporaryDirectory() as tmpdir:
-        # Mock Path.exists and Path.is_dir
-        with patch("pathlib.Path.exists", return_value=True):
-            with patch("pathlib.Path.is_dir", return_value=True):
-                # Prevent container runtime check from activating
-                # (Path.exists mock would make _is_container_runtime return True)
-                with patch("audify.cli._is_container_runtime", return_value=False):
-                    # Create a real output directory with an audio file so
-                    # _contains_audio_artifacts doesn't fail on os.scandir.
-                    output_dir = os.path.join(tmpdir, "output")
-                    os.makedirs(output_dir)
-                    with open(os.path.join(output_dir, "test.mp3"), "w") as f:
-                        f.write("dummy audio")
-                    mock_creator = Mock()
-                    mock_creator.synthesize.return_value = output_dir
-                    with patch(
-                        "audify.cli.DirectoryAudiobookCreator",
-                        return_value=mock_creator,
-                    ):
-                        with patch(
-                            "audify.cli._contains_audio_artifacts",
-                            return_value=True,
-                        ):
-                            runner = CliRunner()
-                            # Create a dummy prompt file
-                            prompt_file = os.path.join(tmpdir, "test.prompt")
-                            with open(prompt_file, "w") as f:
-                                f.write("Test prompt")
-                            # Invoke CLI with directory path and prompt file
-                            result = runner.invoke(
-                                cli, [tmpdir, "--prompt-file", prompt_file]
-                            )
-                            assert result.exit_code == 0
-                            # Line 379 should be executed (prompt file logging)
-                            # No exception means success
+        source_dir = os.path.join(tmpdir, "books")
+        os.makedirs(source_dir)
+        output_dir = os.path.join(tmpdir, "output")
+        os.makedirs(output_dir)
+        with open(os.path.join(output_dir, "test.mp3"), "w") as f:
+            f.write("dummy audio")
+        mock_creator = Mock()
+        mock_creator.synthesize.return_value = output_dir
+        with patch(
+            "audify.cli.DirectoryAudiobookCreator",
+            return_value=mock_creator,
+        ):
+            runner = CliRunner()
+            # Create a dummy prompt file
+            prompt_file = os.path.join(tmpdir, "test.prompt")
+            with open(prompt_file, "w") as f:
+                f.write("Test prompt")
+            # Invoke CLI with directory path and prompt file
+            result = runner.invoke(cli, [source_dir, "--prompt-file", prompt_file])
+            assert result.exit_code == 0
+            assert f"Prompt file: {prompt_file}" in result.output
 
 
 def test_cli_single_file_mode_with_prompt_file():
@@ -684,39 +672,29 @@ def test_cli_single_file_mode_with_prompt_file():
         with open(epub_path, "w") as f:
             f.write("dummy epub content")
 
-        with patch("pathlib.Path.exists", return_value=True):
-            with patch("pathlib.Path.is_dir", return_value=False):
-                # Prevent container runtime check from activating
-                with patch("audify.cli._is_container_runtime", return_value=False):
-                    # Mock convert.get_creator to return a mock creator
-                    mock_creator = Mock()
-                    output_dir = os.path.join(tmpdir, "output")
-                    os.makedirs(output_dir)
-                    with open(os.path.join(output_dir, "test.mp3"), "w") as f:
-                        f.write("dummy audio")
-                    mock_creator.synthesize.return_value = output_dir
-                    with patch("audify.convert.get_creator", return_value=mock_creator):
-                        with patch(
-                            "audify.cli._contains_audio_artifacts",
-                            return_value=True,
-                        ):
-                            with patch(
-                                "os.get_terminal_size",
-                                return_value=os.terminal_size((80, 24)),
-                            ):
-                                runner = CliRunner()
-                                # Create a dummy prompt file
-                                prompt_file = os.path.join(
-                                    tmpdir, "test.prompt"
-                                )
-                                with open(prompt_file, "w") as f:
-                                    f.write("Test prompt")
-                                # Invoke CLI with file path and prompt file
-                                result = runner.invoke(
-                                    cli,
-                                    [epub_path, "--prompt-file", prompt_file],
-                                )
-                                assert result.exit_code == 0
+        mock_creator = Mock()
+        output_dir = os.path.join(tmpdir, "output")
+        os.makedirs(output_dir)
+        with open(os.path.join(output_dir, "test.mp3"), "w") as f:
+            f.write("dummy audio")
+        mock_creator.synthesize.return_value = output_dir
+        with patch("audify.convert.get_creator", return_value=mock_creator):
+            with patch(
+                "os.get_terminal_size",
+                return_value=os.terminal_size((80, 24)),
+            ):
+                runner = CliRunner()
+                # Create a dummy prompt file
+                prompt_file = os.path.join(tmpdir, "test.prompt")
+                with open(prompt_file, "w") as f:
+                    f.write("Test prompt")
+                # Invoke CLI with file path and prompt file
+                result = runner.invoke(
+                    cli,
+                    [epub_path, "--prompt-file", prompt_file],
+                )
+                assert result.exit_code == 0
+                assert f"Prompt file: {prompt_file}" in result.output
 
 
 def test_cli_fidelity_check_requires_graph():
