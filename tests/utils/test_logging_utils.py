@@ -113,14 +113,47 @@ class TestConfigureLogging:
         assert len(_file_handlers(clean_logging)) == 1
         assert len(_stream_handlers(clean_logging)) == 1
 
-    def test_existing_file_handler_is_kept(self, clean_logging, tmp_path):
-        """A log file that is already open is not opened a second time."""
+    def test_open_log_file_is_kept_when_none_is_requested(
+        self, clean_logging, tmp_path, monkeypatch
+    ):
+        """With no file named, the caller's own log file stays in place."""
+        monkeypatch.chdir(tmp_path)
         existing = logging.FileHandler(tmp_path / "existing.log")
         clean_logging.addHandler(existing)
 
-        configure_logging(verbose=False, log_file=tmp_path / "audify.log")
+        configure_logging(verbose=False)
 
         assert _file_handlers(clean_logging) == [existing]
+        assert not (tmp_path / "audify.log").exists()
+
+    def test_requested_log_file_replaces_another_destination(
+        self, clean_logging, tmp_path
+    ):
+        """A named log file is the file that gets written.
+
+        The handler was previously installed only when no file handler was
+        open at all, so a caller that named a path got whichever file some
+        earlier call had opened.
+        """
+        clean_logging.addHandler(logging.FileHandler(tmp_path / "existing.log"))
+        requested = tmp_path / "chosen-by-caller.log"
+
+        configure_logging(verbose=False, log_file=requested)
+        logging.getLogger("audify.cli").info("chapter 1 synthesized")
+        for handler in _file_handlers(clean_logging):
+            handler.flush()
+
+        assert "chapter 1 synthesized" in requested.read_text()
+        assert "chapter 1 synthesized" not in (tmp_path / "existing.log").read_text()
+
+    def test_the_same_log_file_is_not_opened_twice(self, clean_logging, tmp_path):
+        """Naming the file that is already open changes nothing."""
+        configure_logging(verbose=False, log_file=tmp_path / "audify.log")
+        opened = _file_handlers(clean_logging)
+
+        configure_logging(verbose=False, log_file=tmp_path / "audify.log")
+
+        assert _file_handlers(clean_logging) == opened
 
     def test_verbosity_does_not_leak_into_the_environment(
         self, clean_logging, tmp_path, monkeypatch

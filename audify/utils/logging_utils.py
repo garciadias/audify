@@ -2,6 +2,7 @@
 
 import inspect
 import logging
+import os
 import sys
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -28,6 +29,43 @@ def _caller_module_name() -> str:
     if caller:
         return caller.f_globals.get("__name__", LOGGER_NAME)
     return LOGGER_NAME
+
+
+def _file_handlers(logger: logging.Logger) -> list[logging.FileHandler]:
+    """Return the handlers of *logger* that write to a file."""
+    return [h for h in logger.handlers if isinstance(h, logging.FileHandler)]
+
+
+def _install_file_handler(
+    root_logger: logging.Logger, log_file: Optional[Union[str, Path]]
+) -> None:
+    """Point the root logger at *log_file*, replacing a stale destination.
+
+    With no file named, a file handler the caller already installed is left
+    alone and the default is opened only when there is none. With a file
+    named, a handler writing somewhere else is closed and replaced, so the
+    path that was accepted is the path that is written.
+    """
+    open_files = _file_handlers(root_logger)
+    if log_file is None:
+        if open_files:
+            return
+        requested = Path(os.path.abspath(DEFAULT_LOG_FILE))
+    else:
+        requested = Path(os.path.abspath(log_file))
+        if any(Path(handler.baseFilename) == requested for handler in open_files):
+            return
+        for handler in open_files:
+            root_logger.removeHandler(handler)
+            handler.close()
+
+    file_handler = RotatingFileHandler(
+        requested, maxBytes=MAX_LOG_BYTES, backupCount=LOG_FILE_BACKUPS
+    )
+    file_handler.setFormatter(
+        logging.Formatter(FILE_FORMAT, datefmt="%Y-%m-%d %H:%M:%S")
+    )
+    root_logger.addHandler(file_handler)
 
 
 def _stdout_handlers(logger: logging.Logger) -> list[logging.Handler]:
@@ -64,17 +102,7 @@ def configure_logging(
         level = log_level_default()
 
     root_logger = logging.getLogger()
-
-    if not any(isinstance(h, logging.FileHandler) for h in root_logger.handlers):
-        file_handler = RotatingFileHandler(
-            Path(log_file or DEFAULT_LOG_FILE),
-            maxBytes=MAX_LOG_BYTES,
-            backupCount=LOG_FILE_BACKUPS,
-        )
-        file_handler.setFormatter(
-            logging.Formatter(FILE_FORMAT, datefmt="%Y-%m-%d %H:%M:%S")
-        )
-        root_logger.addHandler(file_handler)
+    _install_file_handler(root_logger, log_file)
 
     for handler in _stdout_handlers(root_logger):
         root_logger.removeHandler(handler)
