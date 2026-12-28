@@ -805,11 +805,6 @@ class AudiobookVerifier:
                     f"found at {act_pos})"
                 )
 
-        if report.missing_episodes:
-            print()
-            print("  ⚠️  The Library item holding this audiobook is incomplete:")
-            print(f"       {describe_missing_episodes(report.missing_episodes)}.")
-
         if report.duration_hint:
             d = report.duration_hint
             interp = self._duration_interpretation(d)
@@ -826,7 +821,15 @@ class AudiobookVerifier:
         print()
         print("=" * 70)
         match_pct = report.overall_match_percentage
-        if match_pct == 100:
+        if report.missing_episodes:
+            # The run itself recorded that it narrated no audio for these
+            # Episodes, which outranks any count of matching chapter titles.
+            status = (
+                f"⚠️  INCOMPLETE: {match_pct}% match, and the Library item "
+                f"records that "
+                f"{describe_missing_episodes(report.missing_episodes)}."
+            )
+        elif match_pct == 100:
             status = "✅  PASS — All chapters matched correctly!"
         elif match_pct >= 90:
             remaining = report.total_source - report.matched

@@ -18,6 +18,10 @@ from audify.verify import (
     VerifyReport,
     _parse_ffmetadata_from_bytes,
 )
+from tests.fixtures.audio import make_m4b
+from tests.fixtures.books import Chapter as EpubChapter
+from tests.fixtures.books import make_epub
+from tests.fixtures.capabilities import needs_ffmpeg
 
 
 class TestChapterDataClass:
@@ -339,23 +343,18 @@ class TestVerifyReportFields:
 class TestIncompleteLibraryItem:
     """An audiobook inside an item the run published as incomplete."""
 
-    @patch("audify.verify._load_epub_source")
-    @patch("audify.verify.extract_chapters_from_m4b")
-    def test_the_report_names_the_episodes_the_item_lacks(
-        self, mock_audio, mock_source, tmp_path, capsys
-    ):
-        chapters = [Chapter(1, "Chapter One", 0)]
-        mock_source.return_value = (chapters, 500)
-        mock_audio.return_value = chapters
+    @needs_ffmpeg
+    def test_the_report_names_the_episodes_the_item_lacks(self, tmp_path, capsys):
         item = tmp_path / "Author" / "A Book"
         item.mkdir(parents=True)
         (item / ".audify.json").write_text(
             json.dumps({"missing_episodes": [2, 5]}), encoding="utf-8"
         )
-        audiobook = item / "A Book.m4b"
-        audiobook.write_bytes(b"not really audio")
-        source = tmp_path / "book.epub"
-        source.write_bytes(b"not really an epub")
+        audiobook = make_m4b(item / "A Book.m4b", [("One", 1.0)])
+        source = make_epub(
+            tmp_path / "book.epub",
+            chapters=[EpubChapter(title="One", content="<h1>One</h1><p>A line.</p>")],
+        )
 
         verifier = AudiobookVerifier(source, audiobook)
 
@@ -366,20 +365,18 @@ class TestIncompleteLibraryItem:
         ]
         verifier.print_report()
         printed = capsys.readouterr().out
+        assert "INCOMPLETE" in printed
         assert "Episodes 2, 5 are missing" in printed
 
-    @patch("audify.verify._load_epub_source")
-    @patch("audify.verify.extract_chapters_from_m4b")
-    def test_an_audiobook_outside_a_library_item_says_nothing(
-        self, mock_audio, mock_source, tmp_path
-    ):
-        mock_source.return_value = ([], 0)
-        mock_audio.return_value = []
-        audiobook = tmp_path / "work" / "a_book.m4b"
-        audiobook.parent.mkdir()
-        audiobook.write_bytes(b"not really audio")
-        source = tmp_path / "book.epub"
-        source.write_bytes(b"not really an epub")
+    @needs_ffmpeg
+    def test_an_audiobook_outside_a_library_item_says_nothing(self, tmp_path):
+        work = tmp_path / "work"
+        work.mkdir()
+        audiobook = make_m4b(work / "a_book.m4b", [("One", 1.0)])
+        source = make_epub(
+            tmp_path / "book.epub",
+            chapters=[EpubChapter(title="One", content="<h1>One</h1><p>A line.</p>")],
+        )
 
         report = AudiobookVerifier(source, audiobook).verify()
 
