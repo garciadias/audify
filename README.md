@@ -508,8 +508,16 @@ data/output/
         │   ├── chapter_titles.json
         │   └── ...
         ├── chapters.txt            # FFmpeg metadata
+        ├── audify.log              # The run's log, moved in here
         └── [book_name].m4b         # Final M4B audiobook
 ```
+
+A run logs into a temporary directory until its work folder exists, then moves
+`audify.log` in there and keeps logging to it, so no run leaves a log file in
+the directory it was started from. A run that ends before it has a work folder
+prints the path of the log it left behind. The REST API keeps a log file of its
+own (`AUDIFY_API_LOG_FILE`). See
+[docs/configuration.md](docs/configuration.md#where-the-log-file-is).
 
 Work folders and M4B names keep non-Latin letters, so `三体.epub` and
 `Война и мир.epub` resume in `三体/` and `война_и_мир/` respectively.
@@ -544,6 +552,7 @@ data/output/
     │   ├── episode_001_script.txt
     │   └── ...
     ├── chapters.txt            # Chapter metadata
+    ├── audify.log              # The run's log, moved in here
     └── [directory_name].m4b    # Combined audiobook
 ```
 
@@ -581,8 +590,9 @@ The item records which chapters it was made from (`--chapters`,
 `--max-chapters`). A re-run with the same chapters updates it; a run of other
 chapters (say `--chapters 3-5` over the whole book) is not published, so it
 never replaces the full audiobook. The run's M4B stays in its work folder and
-`audify.log` names both selections. Pass `--replace-item` to replace the item
-anyway. An item published before selections were recorded cannot be checked,
+the work folder's `audify.log` names both selections. Pass `--replace-item` to
+replace the item anyway. An item published before selections were recorded
+cannot be checked,
 so its next publish updates it, with a warning; re-run each such book once with
 its original `--chapters` to record them. Items made by `publish --adopt` are
 the exception: their old work folder's name tells which chapters they hold.

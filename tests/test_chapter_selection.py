@@ -20,6 +20,7 @@ from audify.utils.chapter_selection import (
     select_chapters,
     selection_folder_suffix,
 )
+from tests.fixtures.creators import stub_creator
 
 
 class TestParseChapterSelection:
@@ -90,7 +91,7 @@ class TestChaptersCliOption:
     @patch("audify.convert.get_creator")
     @patch("audify.cli.get_file_extension", return_value=".epub")
     def test_selection_reaches_the_creator(self, mock_ext, mock_get_creator):
-        creator = Mock()
+        creator = stub_creator()
         creator.synthesize.return_value = "/path/to/output"
         mock_get_creator.return_value = creator
         with tempfile.NamedTemporaryFile(suffix=".epub") as book:
@@ -110,7 +111,9 @@ class TestChaptersCliOption:
     def test_replace_item_reaches_the_creator(
         self, mock_ext, mock_get_creator, flag, expected, tmp_path
     ):
-        mock_get_creator.return_value.synthesize.return_value = "/path/to/output"
+        creator = stub_creator()
+        creator.synthesize.return_value = "/path/to/output"
+        mock_get_creator.return_value = creator
         with tempfile.NamedTemporaryFile(suffix=".epub") as book:
             result = CliRunner().invoke(
                 cli,
@@ -133,7 +136,9 @@ class TestChaptersCliOption:
         self, mock_ext, mock_get_creator
     ):
         """There is no Library item to replace when nothing is published."""
-        mock_get_creator.return_value.synthesize.return_value = "/path/to/output"
+        creator = stub_creator()
+        creator.synthesize.return_value = "/path/to/output"
+        mock_get_creator.return_value = creator
         with tempfile.NamedTemporaryFile(suffix=".epub") as book:
             result = CliRunner().invoke(
                 cli, ["--replace-item", "--confirm", book.name]

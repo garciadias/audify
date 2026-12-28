@@ -15,9 +15,10 @@ lazy exactly as in production.
 """
 
 import inspect
+import tempfile
 from pathlib import Path
 from typing import Any, Optional, Union
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from audify.audiobook_creator import AudiobookCreator
 from tests.fixtures.books import Chapter, make_epub
@@ -33,6 +34,22 @@ DEFAULT_CHAPTER = Chapter(
     content="<h1>One</h1><p>A sentence of chapter text.</p>",
     file_name="one.xhtml",
 )
+
+
+def stub_creator(work_folder: Optional[Union[str, Path]] = None) -> Mock:
+    """A stand-in for the creator an entry point drives.
+
+    The CLI moves the run's log into the folder the creator named as soon as
+    the creator exists, so a stand-in needs a real directory there: a bare
+    ``Mock`` answers that attribute with another mock, which is not a path.
+    """
+    creator = Mock()
+    if work_folder is None:
+        work_folder = tempfile.mkdtemp(prefix="audify-stub-work-")
+    folder = Path(work_folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    creator.audiobook_path = folder
+    return creator
 
 
 def tiny_epub(tmp_path: Union[str, Path], **kwargs: Any) -> Path:

@@ -168,6 +168,8 @@ DEFAULT_LANGUAGE_LIST = [
 ]
 DEFAULT_SPEAKER = "ef_dora"
 DEFAULT_ENGINE = "kokoro"
+#: Name of the log file every entry point writes, in its own directory.
+DEFAULT_LOG_FILE = "audify.log"
 
 # Longest single M4B Audify writes, in hours. MP4 with AAC can hold far more,
 # but about 15 h is the practical ceiling across common audiobook players, so
@@ -204,3 +206,15 @@ def log_level_default() -> int:
     raise ValueError(
         f"AUDIFY_LOG_LEVEL={requested} is not a log level name or number"
     )
+
+
+def api_log_file_default() -> str:
+    """Where the REST API writes its own log file, from AUDIFY_API_LOG_FILE.
+
+    The server has no work folder to move a log into, and it runs for the
+    life of its container, so it names a path of its own instead of leaving
+    the log in the temporary directory a command line run starts in. The
+    default is the log file name in the working directory, which is what the
+    container wrote before; the compose service points it at a volume.
+    """
+    return _get_config("AUDIFY_API_LOG_FILE", "").strip() or DEFAULT_LOG_FILE
