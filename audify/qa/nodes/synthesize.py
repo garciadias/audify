@@ -11,7 +11,9 @@ from audify.text_to_speech import TTSSynthesisError
 logger = logging.getLogger(__name__)
 
 # Floor for the re-chunk batch size so shrinking never collapses to zero.
-MIN_BATCH_CHARS = 200
+# Measured in the provider's own limit_unit, which is bytes for Google
+# and AWS and characters elsewhere.
+MIN_BATCH_SIZE = 200
 
 _CYCLE: CycleId = "cycle_3_retry"
 
@@ -88,7 +90,7 @@ def _resynthesize(state: GraphState, pending_retry: list[int]) -> dict:
     scripts = dict(state["chapter_scripts"])
     chapter_titles = state.get("chapter_titles", [])
     retry_budget = state.get("retry_budget", {})
-    base = _tts_base_length(creator)
+    base, limit_unit = _tts_batch_limit(creator)
 
     creator.progress.set_phase("Synthesizing")
 
@@ -110,7 +112,7 @@ def _resynthesize(state: GraphState, pending_retry: list[int]) -> dict:
         # Attempts already spent → shrink the batch geometrically each retry.
         attempt = MAX_BUDGET_PER_CYCLE - remaining
         max_text_length = (
-            max(base // (attempt + 1), MIN_BATCH_CHARS) if base else None
+            max(base // (attempt + 1), MIN_BATCH_SIZE) if base else None
         )
 
         _remove_stale_audio(creator, episode_number)
@@ -134,7 +136,7 @@ def _resynthesize(state: GraphState, pending_retry: list[int]) -> dict:
         if episode_path.exists():
             logger.info(
                 f"Re-synthesized Episode {episode_number} "
-                f"(batch≤{max_text_length} chars): {episode_path}"
+                f"(batch≤{max_text_length} {limit_unit}): {episode_path}"
             )
         else:
             logger.warning(f"Re-synthesis produced no audio for {episode_number}")
@@ -142,12 +144,18 @@ def _resynthesize(state: GraphState, pending_retry: list[int]) -> dict:
     return {"episodes_to_check": list(pending_retry), "pending_retry": []}
 
 
-def _tts_base_length(creator: Any) -> Optional[int]:
-    """Best-effort read of the provider's default batch size (chars)."""
+def _tts_batch_limit(creator: Any) -> tuple[Optional[int], str]:
+    """Best-effort read of the provider's default batch size and its unit.
+
+    The unit is the provider's own: characters for most, bytes for Google
+    and AWS, so the re-chunk override below is a size in ``limit_unit``
+    rather than always a count of characters.
+    """
     try:
-        return int(creator._get_tts_config().max_text_length)
+        tts_config = creator._get_tts_config()
+        return int(tts_config.max_text_length), str(tts_config.limit_unit)
     except Exception:
-        return None
+        return None, "chars"
 
 
 def _remove_stale_audio(creator: Any, episode_number: int) -> None:

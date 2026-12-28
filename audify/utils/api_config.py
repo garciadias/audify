@@ -93,9 +93,15 @@ _DEFAULT_MAX_RETRIES = 5
 # blip from a server that is down.
 _PROBE_MAX_RETRIES = 3
 _DEFAULT_RETRY_DELAY = 5.0  # seconds between retries
-# A health check is a cheap request in front of a long run, so it backs off in
-# fractions of a second rather than in the synthesis delay.
+# A health check is a cheap request in front of a long run, so it starts
+# backing off in fractions of a second rather than in the synthesis delay.
 _HEALTH_RETRY_DELAY = 0.5
+# Ceiling on a single backoff sleep. Synthesis may wait up to a minute between
+# attempts, so the doubling has somewhere to go; a preflight probe must stay
+# within a couple of seconds however high its retry count is set, so each call
+# site declares the ceiling it can afford.
+_MAX_RETRY_DELAY = 60.0
+_HEALTH_MAX_RETRY_DELAY = 2.0
 
 
 class ProviderRequestError(RuntimeError):
@@ -204,7 +210,11 @@ def _extract_status_code(exc: BaseException) -> Optional[int]:
         if isinstance(status, int):
             return status
 
-    for attr in ("status_code", "status"):
+    # ``code`` is where google.api_core puts it: InvalidArgument (400),
+    # Unauthenticated (401), PermissionDenied (403) and NotFound (404) all
+    # subclass GoogleAPICallError, which the Google adapter retries, so
+    # without reading it a permanent error costs the full retry budget.
+    for attr in ("status_code", "status", "code"):
         value = getattr(exc, attr, None)
         if isinstance(value, int):
             return value
@@ -248,11 +258,13 @@ def _is_retriable_botocore_client_error(exc: BaseException) -> bool:
     return code in retriable_codes
 
 
-def _compute_backoff_delay(retry_delay: float, attempt: int) -> float:
-    """Compute exponential backoff delay with jitter."""
+def _compute_backoff_delay(
+    retry_delay: float, attempt: int, max_delay: float = _MAX_RETRY_DELAY
+) -> float:
+    """Compute exponential backoff delay with jitter, capped at *max_delay*."""
     exponential = retry_delay * (2 ** (attempt - 1))
     jitter = random.uniform(0, retry_delay)
-    return min(exponential + jitter, 60.0)
+    return min(exponential + jitter, max_delay)
 
 
 def _retry_request(
@@ -261,15 +273,23 @@ def _retry_request(
     api_name: str,
     max_retries: int = _DEFAULT_MAX_RETRIES,
     retry_delay: float = _DEFAULT_RETRY_DELAY,
+    max_retry_delay: float = _MAX_RETRY_DELAY,
     reraise: bool = False,
     retry_on: tuple[type[BaseException], ...] = (requests.RequestException,),
+    exhaustion_log_level: int = logging.ERROR,
 ) -> T:
     """Execute *func* with retries on transient HTTP/network failures.
 
-    On each failure the helper waits *retry_delay* seconds before retrying.
-    After all retries are exhausted the last exception is either re-raised
-    (``reraise=True``) or a :class:`ProviderRequestError` is raised with a
-    clear message naming the API that failed.
+    On each failure the helper waits an exponentially growing number of
+    seconds, starting from *retry_delay* and never exceeding
+    *max_retry_delay*, before retrying. A caller whose request is cheap (a
+    preflight probe) lowers that ceiling so a high ``max_retries`` cannot turn
+    into minutes of waiting. After all retries are exhausted the last
+    exception is either re-raised (``reraise=True``) or a
+    :class:`ProviderRequestError` is raised with a clear message naming the
+    API that failed; *exhaustion_log_level* is the level that summary is
+    logged at, which a caller allowed to tolerate the failure lowers to
+    ``logging.WARNING``.
 
     Retries are limited to ``retry_on`` exception types, which must be
     transport errors or :class:`ProviderResponseError`. Anything else escapes
@@ -318,7 +338,7 @@ def _retry_request(
                 exc,
             )
             if attempt < max_retries:
-                delay = _compute_backoff_delay(retry_delay, attempt)
+                delay = _compute_backoff_delay(retry_delay, attempt, max_retry_delay)
                 logger.info("Retrying %s in %.2fs…", api_name, delay)
                 time.sleep(delay)
 
@@ -328,7 +348,7 @@ def _retry_request(
         f"{api_name} failed after {attempts} attempt{plural}. "
         f"Last error: {last_exc}"
     )
-    logger.error(msg)
+    logger.log(exhaustion_log_level, msg)
     if reraise and last_exc is not None:
         raise last_exc
     raise ProviderRequestError(msg) from last_exc
@@ -1159,14 +1179,20 @@ class QwenTTSConfig(TTSAPIConfig):
 
         Retries through the shared helper so a blip under load does not read
         as "not available"; a server that answers but reports its model as
-        not loaded is treated as transient for the same reason.
+        not loaded is treated as transient for the same reason. A status the
+        helper judges permanent (a 4xx other than 408 or 429) stops the probe
+        on the first attempt.
         """
 
         def _probe() -> bool:
             response = requests.get(self.health_url, timeout=self.health_timeout)
             if response.status_code != 200:
-                raise ProviderResponseError(
-                    f"health check returned HTTP {response.status_code}"
+                # An HTTPError carries the status where _retry_request can
+                # read it, so the shared policy stops on a wrong port (404)
+                # or a gated endpoint (401) instead of retrying it like a 503.
+                raise requests.HTTPError(
+                    f"health check returned HTTP {response.status_code}",
+                    response=response,
                 )
             try:
                 data = response.json()
@@ -1186,8 +1212,12 @@ class QwenTTSConfig(TTSAPIConfig):
                 api_name=f"Qwen-TTS health check ({self.health_url})",
                 max_retries=self.health_retries,
                 retry_delay=_HEALTH_RETRY_DELAY,
+                max_retry_delay=_HEALTH_MAX_RETRY_DELAY,
                 reraise=True,
                 retry_on=(requests.RequestException, ProviderResponseError),
+                # A failed preflight is an outcome the run may tolerate
+                # (AUDIFY_STRICT_TTS_PREFLIGHT=0), so it is not an error.
+                exhaustion_log_level=logging.WARNING,
             )
         except requests.exceptions.Timeout:
             logger.warning(
