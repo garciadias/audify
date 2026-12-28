@@ -638,6 +638,13 @@ so its next publish updates it, with a warning; re-run each such book once with
 its original `--chapters` to record them. Items made by `publish --adopt` are
 the exception: their old work folder's name tells which chapters they hold.
 
+A book is recognised across runs by a hash of its text, so a book Audify
+cannot read the text of (a damaged EPUB, a PDF that yields nothing) has no
+such key. That book is published the first time and never updated after: the
+run warns, naming the book and why the key could not be computed, and says
+that nothing was published when its folder is already there. Repair or
+re-export the file, then run it again.
+
 A book whose Episodes have a gap (Episode 2 failed, say) is still assembled
 and published, so the audio you waited for is not lost. The run warns, and
 `.audify.json` records the Episode numbers it has no audio for

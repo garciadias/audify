@@ -269,6 +269,10 @@ without conditional edges.
   book's text: the EPUB spine (chapter content, excluding the OPF metadata and
   the cover), or the extracted text of a PDF. A metadata fix made in Calibre
   keeps the key. A different edition, with different text, gets a new key.
+  A file whose text cannot be read has no key, so its run can only create a
+  Library item, never Re-publish one: the run says so in one warning that
+  names the book and why the key failed, instead of leaving the outcome to be
+  guessed from a folder that is in the way.
   _Avoid_: whole-file hash (any metadata edit changes it). See ADR-0004.
 - **Item identity:** what Re-publish matches on. It is the Book key plus the
   rendition kind and the translation target language, if any. The `audiobook`
