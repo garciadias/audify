@@ -11,7 +11,11 @@ from unittest.mock import MagicMock, Mock, mock_open, patch
 
 import pytest
 
-from audify.audiobook_creator import AudiobookCreator, LLMClient
+from audify.audiobook_creator import (
+    AudiobookCreator,
+    DirectoryAudiobookCreator,
+    LLMClient,
+)
 from audify.readers.ebook import EpubReader
 from audify.utils.prompts import AUDIOBOOK_PROMPT
 
@@ -632,6 +636,60 @@ class TestAudiobookCreatorInitialization:
 
 class TestAudiobookCreatorSetupPaths:
     """Test the _setup_paths method."""
+
+    def test_non_latin_inputs_get_separate_work_and_m4b_paths(
+        self, tmp_path, test_epub_file
+    ):
+        output = tmp_path / "out"
+        book = tmp_path / "三体.epub"
+        shutil.copyfile(test_epub_file, book)
+        directory = tmp_path / "東京物語"
+        directory.mkdir()
+
+        with patch("audify.text_to_speech.BaseSynthesizer.__init__", return_value=None):
+            single = AudiobookCreator(path=book, output_dir=output)
+            batch = DirectoryAudiobookCreator(
+                directory_path=directory, output_dir=output
+            )
+
+        for creator, name in ((single, "三体"), (batch, "東京物語")):
+            work = output.resolve() / name
+            assert creator.audiobook_path == work
+            assert (work / "scripts").is_dir()
+            (work / "episodes" / "episode_001.mp3").touch()
+            with (
+                patch.object(creator, "_calculate_total_duration", return_value=1),
+                patch.object(creator, "_initialize_metadata_file"),
+                patch.object(creator, "_create_single_m4b"),
+            ):
+                creator.create_m4b()
+            assert creator.final_m4b_path == work / f"{name}.m4b"
+
+    @pytest.mark.parametrize(
+        "titles",
+        [
+            # Devanagari vowel signs and Thai vowel marks are combining marks:
+            # the titles in each group differ only in them.
+            ("दान", "दिन", "दीन"),
+            ("กิน", "กัน"),
+        ],
+    )
+    def test_titles_that_differ_only_in_marks_get_separate_work_folders(
+        self, tmp_path, test_epub_file, titles
+    ):
+        output = tmp_path / "out"
+        with patch("audify.text_to_speech.BaseSynthesizer.__init__", return_value=None):
+            for title in titles:
+                book = tmp_path / f"{title}.epub"
+                shutil.copyfile(test_epub_file, book)
+                directory = tmp_path / "dirs" / title
+                directory.mkdir(parents=True)
+                single = AudiobookCreator(path=book, output_dir=output / "single")
+                batch = DirectoryAudiobookCreator(
+                    directory_path=directory, output_dir=output / "batch"
+                )
+                assert single.audiobook_path.name == title
+                assert batch.audiobook_path.name == title
 
     @patch("pathlib.Path.mkdir")
     @patch("pathlib.Path.exists", return_value=False)
