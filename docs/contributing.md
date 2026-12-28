@@ -31,6 +31,13 @@ task format    # Lint and auto-fix with ruff
 task test      # Run pytest with coverage + mypy
 ```
 
+`task test` leaves out the tests that bind sockets or need the docker compose
+stack. Run those with:
+
+```bash
+task integration-test
+```
+
 ### 4. Submit a PR
 
 - Ensure all tests pass
@@ -43,6 +50,7 @@ Defined in `pyproject.toml`:
 
 ```bash
 task test      # Format + mypy + pytest with coverage
+task integration-test # Socket-bound and docker-backed tests
 task format    # ruff check --fix
 task run       # Basic TTS conversion
 task audiobook # LLM-powered audiobook

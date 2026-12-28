@@ -6,10 +6,26 @@ import threading
 import time
 import weakref
 from itertools import cycle
-from typing import Optional
+from typing import Optional, TextIO
 
 # Braille spinner frames for smooth animation
 SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+
+#: Width the spinner pads its line to, so whatever clears that line blanks
+#: exactly as much as the widest frame can occupy.
+LINE_WIDTH = 80
+
+
+def clear_line(stream: Optional[TextIO] = None) -> None:
+    """Blank the spinner's line so other output starts on a clean line.
+
+    The spinner animates with a carriage return and no trailing newline, so
+    anything written while it runs lands beside the current frame and is
+    overwritten by the next one.
+    """
+    target = stream if stream is not None else sys.stderr
+    target.write("\r" + " " * LINE_WIDTH + "\r")
+    target.flush()
 
 
 # ANSI color codes for enhanced visual feedback
@@ -110,9 +126,7 @@ class ProgressIndicator:
         if self._thread:
             self._thread.join(timeout=1.0)
 
-        # Clear the line with reset codes
-        sys.stderr.write("\r" + " " * 80 + "\r")
-        sys.stderr.flush()
+        clear_line()
 
     def set_phase(self, phase: str) -> None:
         """Update the current phase description.
@@ -255,7 +269,7 @@ class ProgressIndicator:
                 f"{Colors.CYAN}{phase}...{Colors.RESET}"
                 f"{Colors.YELLOW}{counter_part}{Colors.RESET}"
             )
-            sys.stderr.write(f"\r{message:<80}")
+            sys.stderr.write(f"\r{message:<{LINE_WIDTH}}")
             sys.stderr.flush()
 
             time.sleep(self.update_interval)

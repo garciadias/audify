@@ -78,3 +78,15 @@ class TestOllamaAPIConfig:
             ValueError, match="Must provide either prompt or user_prompt"
         ):
             self.config.generate()
+
+    def test_repr_names_the_class_and_the_endpoint(self):
+        """Keep the debug representation covered without pinning its layout.
+
+        The exact string was pinned before and broke on formatting no caller
+        depends on. What a reader of a traceback needs is which class and
+        which endpoint, so assert that and nothing else.
+        """
+        text = repr(self.config)
+
+        assert "OllamaAPIConfig" in text
+        assert "http://test:11434" in text

@@ -1,15 +1,10 @@
-"""
-Shared file and path utilities for common file operations.
-
-This module provides utilities for path validation, directory creation,
-and other file operations that are repeated across modules.
-"""
+"""Filename cleaning for paths Audify writes."""
 
 import re
 
 
 class PathManager:
-    """Utility class for common path and file operations."""
+    """Cleaning of names before they become files on disk."""
 
     @staticmethod
     def clean_file_name(file_name: str) -> str:
