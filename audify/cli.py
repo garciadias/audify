@@ -550,6 +550,7 @@ def cli(
             output_dir=output,
             llm_model=llm_model,
             llm_base_url=llm_base_url,
+            voice=voice,
         )
         synthesizer.synthesize()
         return

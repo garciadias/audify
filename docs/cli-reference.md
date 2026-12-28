@@ -55,6 +55,10 @@ directory, processes all supported files inside it.
 | `--version`              | `-V`   | Print version and exit                                    |         |
 | `--help`                 |        | Show help and exit                                        |         |
 
+A speech server that lists models but has no voice endpoint (Ollama's TTS, for
+example) answers 404 there. `--create-voice-samples` still samples every model
+it listed, once each, with the voice of the run (`--voice`).
+
 ### Examples
 
 ```bash
