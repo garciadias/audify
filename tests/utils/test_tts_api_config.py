@@ -423,8 +423,9 @@ class TestAWSTTSConfig:
         assert result is True
         assert output_path.exists()
 
+    @patch("time.sleep")
     @patch("audify.utils.api_config.boto3.client")
-    def test_synthesize_no_audio_stream(self, mock_boto_client, tmp_path):
+    def test_synthesize_no_audio_stream(self, mock_boto_client, mock_sleep, tmp_path):
         """Test synthesize returns False when no audio stream in response."""
         mock_client = Mock()
         mock_client.synthesize_speech.return_value = {}
@@ -436,6 +437,37 @@ class TestAWSTTSConfig:
         result = config.synthesize("Hello world", output_path)
 
         assert result is False
+
+    @patch("time.sleep")
+    @patch("audify.utils.api_config.boto3.client")
+    def test_synthesize_retries_a_response_without_an_audio_stream(
+        self, mock_boto_client, mock_sleep, tmp_path
+    ):
+        """A Polly answer with no audio stream is retried, not given up on.
+
+        The stream is missing from the response body rather than from the
+        request, so the next attempt can carry it; the first such answer used
+        to end the request because the response error was not in the AWS
+        retry list.
+        """
+        mock_audio_stream = Mock()
+        mock_audio_stream.read.return_value = b"\x00" * 1000
+
+        mock_client = Mock()
+        mock_client.synthesize_speech.side_effect = [
+            {},
+            {"AudioStream": mock_audio_stream},
+        ]
+        mock_boto_client.return_value = mock_client
+
+        config = AWSTTSConfig(access_key_id="test-key", secret_access_key="test-secret")
+        output_path = tmp_path / "output.wav"
+
+        result = config.synthesize("Hello world", output_path)
+
+        assert result is True
+        assert output_path.exists()
+        assert mock_client.synthesize_speech.call_count == 2
 
     @patch("audify.utils.api_config.boto3.client")
     def test_synthesize_rejects_oversized_text(self, mock_boto_client, tmp_path):
