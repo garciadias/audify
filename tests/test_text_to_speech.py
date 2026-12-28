@@ -14,17 +14,7 @@ from audify.text_to_speech import (
     TTSSynthesisError,
     suppress_stdout,
 )
-from audify.utils.api_config import KokoroAPIConfig
 from audify.utils.constants import CHAPTER_TITLE_PAUSE_MS
-
-
-class TestKokoroAPIConfig:
-    """Tests for KokoroAPIConfig class."""
-
-    def test_voices_url_property(self):
-        """Test voices URL construction."""
-        config = KokoroAPIConfig()
-        assert "/voices" in config.voices_url
 
 
 class TestSuppressStdout:

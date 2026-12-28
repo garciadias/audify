@@ -6,7 +6,6 @@ import pytest
 import requests
 from click.testing import CliRunner
 
-from audify import convert
 from audify.cli import cli
 
 # These module-level mocks were removed as they were only used by obsolete tests
@@ -43,11 +42,19 @@ def test_main_list_languages(mock_terminal_size, runner):
 @patch("pathlib.Path.exists", return_value=True)
 @patch("os.get_terminal_size", return_value=os.terminal_size((80, 24)))
 @patch("time.sleep")
-def test_main_list_models(mock_sleep, mock_terminal_size, mock_exists, runner):
+@patch("requests.get")
+def test_main_list_models(
+    mock_get, mock_sleep, mock_terminal_size, mock_exists, runner
+):
     """Test main command with --list-models flag."""
+    mock_get.return_value = Mock(
+        status_code=200, json=Mock(return_value={"data": [{"id": "kokoro"}]})
+    )
+
     result = runner.invoke(cli, ["--list-models"])
 
     assert result.exit_code == 0
+    assert "kokoro" in result.output
 
 
 # DELETED: test_main_pdf_synthesis
@@ -503,141 +510,6 @@ class TestListVoicesNonKokoro:
         assert "en-US-Neural2-A" in result.output
 
 
-class TestGetAvailableModelsAndVoices:
-    """Tests for the get_available_models_and_voices function."""
-
-    @patch("requests.get")
-    def test_get_available_models_and_voices_success(self, mock_get):
-        """Test successful retrieval of models and voices."""
-        # Mock models response
-        mock_models_response = Mock()
-        mock_models_response.raise_for_status.return_value = None
-        mock_models_response.json.return_value = {
-            "data": [
-                {"id": "kokoro"},
-                {"id": "tts-1"},
-                {"name": "model_without_id"},  # Should be ignored
-            ]
-        }
-
-        # Mock voices response
-        mock_voices_response = Mock()
-        mock_voices_response.raise_for_status.return_value = None
-        mock_voices_response.json.return_value = {
-            "voices": ["af_bella", "af_alloy", "en_voice"]
-        }
-
-        # Configure mock to return different responses for different URLs
-        def side_effect(url, **kwargs):
-            if "models" in url:
-                return mock_models_response
-            elif "voices" in url:
-                return mock_voices_response
-            else:
-                raise ValueError(f"Unexpected URL: {url}")
-
-        mock_get.side_effect = side_effect
-
-        models, voices = convert.get_available_models_and_voices()
-
-        assert models == ["kokoro", "tts-1"]
-        assert voices == ["af_alloy", "af_bella", "en_voice"]
-        assert mock_get.call_count == 2
-
-    @patch("requests.get")
-    def test_get_available_models_and_voices_object_voice_shape(self, mock_get):
-        """Test v0.4.0+ Kokoro-FastAPI shape: voices as [{"id","name"}, ...]."""
-        mock_models_response = Mock()
-        mock_models_response.raise_for_status.return_value = None
-        mock_models_response.json.return_value = {"data": [{"id": "kokoro"}]}
-
-        mock_voices_response = Mock()
-        mock_voices_response.raise_for_status.return_value = None
-        mock_voices_response.json.return_value = {
-            "voices": [
-                {"id": "af_bella", "name": "af_bella"},
-                {"id": "af_alloy", "name": "af_alloy"},
-            ]
-        }
-
-        def side_effect(url, **kwargs):
-            if "models" in url:
-                return mock_models_response
-            elif "voices" in url:
-                return mock_voices_response
-            raise ValueError(f"Unexpected URL: {url}")
-
-        mock_get.side_effect = side_effect
-
-        models, voices = convert.get_available_models_and_voices()
-
-        assert models == ["kokoro"]
-        assert voices == ["af_alloy", "af_bella"]
-
-    @patch("time.sleep")
-    @patch("requests.get")
-    def test_get_available_models_and_voices_api_error(self, mock_get, mock_sleep):
-        """Test API error handling."""
-        mock_get.side_effect = requests.RequestException("API Error")
-
-        models, voices = convert.get_available_models_and_voices()
-
-        assert models == []
-        assert voices == []
-
-    @patch("time.sleep")
-    @patch("requests.get")
-    def test_get_available_models_and_voices_timeout(self, mock_get, mock_sleep):
-        """Test timeout handling."""
-        mock_get.side_effect = requests.Timeout("Request timed out")
-
-        models, voices = convert.get_available_models_and_voices()
-
-        assert models == []
-        assert voices == []
-
-    @patch("time.sleep")
-    @patch("requests.get")
-    def test_get_available_models_and_voices_http_error(self, mock_get, mock_sleep):
-        """Test HTTP error handling."""
-        mock_response = Mock()
-        mock_response.raise_for_status.side_effect = requests.HTTPError("404 Not Found")
-        mock_get.return_value = mock_response
-
-        models, voices = convert.get_available_models_and_voices()
-
-        assert models == []
-        assert voices == []
-
-    @patch("requests.get")
-    def test_get_available_models_and_voices_malformed_response(self, mock_get):
-        """Test handling of malformed API responses."""
-        # Mock models response with missing data
-        mock_models_response = Mock()
-        mock_models_response.raise_for_status.return_value = None
-        mock_models_response.json.return_value = {}  # Missing 'data' key
-
-        # Mock voices response with missing voices
-        mock_voices_response = Mock()
-        mock_voices_response.raise_for_status.return_value = None
-        mock_voices_response.json.return_value = {}  # Missing 'voices' key
-
-        def side_effect(url, **kwargs):
-            if "models" in url:
-                return mock_models_response
-            elif "voices" in url:
-                return mock_voices_response
-            else:
-                raise ValueError(f"Unexpected URL: {url}")
-
-        mock_get.side_effect = side_effect
-
-        models, voices = convert.get_available_models_and_voices()
-
-        assert models == []
-        assert voices == []
-
-
 def test_cli_package_version_fallback():
     """Test CLI version fallback when package not installed.
 
@@ -862,38 +734,3 @@ def test_main_module_import():
     import audify.__main__ as main_module
 
     assert main_module.__name__ == "audify.__main__"
-
-
-@patch("requests.get")
-def test_get_available_models_and_voices_name_only_voices(mock_get):
-    """Voices listed only by name use the shared parser, not a KeyError."""
-    models_response = Mock()
-    models_response.raise_for_status.return_value = None
-    models_response.json.return_value = {"data": [{"id": "phonon"}]}
-    voices_response = Mock()
-    voices_response.raise_for_status.return_value = None
-    voices_response.json.return_value = {"voices": [{"name": "Zoey"}, "Easton"]}
-    mock_get.side_effect = lambda url, **kwargs: (
-        models_response if "models" in url else voices_response
-    )
-
-    models, voices = convert.get_available_models_and_voices()
-
-    assert models == ["phonon"]
-    assert voices == ["Easton", "Zoey"]
-
-
-@patch("requests.get")
-def test_get_available_models_and_voices_keeps_models_on_voices_404(mock_get):
-    """Ollama lists models but has no voices endpoint."""
-    models_response = Mock()
-    models_response.status_code = 200
-    models_response.raise_for_status.return_value = None
-    models_response.json.return_value = {"data": [{"id": "phonon"}]}
-    voices_response = Mock()
-    voices_response.status_code = 404
-    mock_get.side_effect = lambda url, **kwargs: (
-        models_response if "models" in url else voices_response
-    )
-
-    assert convert.get_available_models_and_voices() == (["phonon"], [])

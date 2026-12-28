@@ -36,7 +36,7 @@ from audify.utils.constants import (
     TTS_API_BASE_URL,
     TTS_MODEL,
 )
-from audify.utils.logging_utils import setup_logging
+from audify.utils.logging_utils import get_logger
 from audify.utils.m4b_builder import (
     append_chapter_metadata,
     assemble_m4b,
@@ -49,21 +49,26 @@ from audify.utils.text import (
 )
 
 # Configure logging
-logger = setup_logging(module_name=__name__)
+logger = get_logger(__name__)
 
 # Maximum fraction of sentences that may fail before the pipeline aborts.
 _MAX_BATCH_FAILURE_RATE = 0.05
 
 
 class TTSSynthesisError(RuntimeError):
-    """Raised when TTS synthesis failures exceed the acceptable threshold."""
+    """Raised when TTS synthesis failures exceed the acceptable threshold.
+
+    The counters are sentences, not batches: a batch carries several
+    sentences and a failed batch loses all of them, so the failure rate is
+    measured in the unit the listener would miss.
+    """
 
     def __init__(
-        self, message: str, failed_batches: int, total_batches: int
+        self, message: str, failed_sentences: int, attempted_sentences: int
     ) -> None:
         super().__init__(message)
-        self.failed_batches = failed_batches
-        self.total_batches = total_batches
+        self.failed_sentences = failed_sentences
+        self.attempted_sentences = attempted_sentences
 
 
 # Mute specific warnings
@@ -383,8 +388,8 @@ class BaseSynthesizer:
                         f"{_MAX_BATCH_FAILURE_RATE:.0%} failure threshold. "
                         f"The audiobook would have significant gaps. "
                         f"Check TTS provider logs for details.",
-                        failed_batches=failed_sentences,
-                        total_batches=attempted_sentences,
+                        failed_sentences=failed_sentences,
+                        attempted_sentences=attempted_sentences,
                     )
                 logger.warning(
                     f"{failed_sentences}/{attempted_sentences} sentences "
@@ -1112,17 +1117,16 @@ class VoiceSamplesSynthesizer:
     def _get_available_models_and_voices(self) -> Tuple[List[str], List[str]]:
         """Get available models and voices from Kokoro API."""
         from audify.utils.api_config import (
-            KokoroAPIConfig,
+            KokoroTTSConfig,
+            ProviderRequestError,
             _retry_request,
             parse_voice_list,
         )
 
-        api_config = KokoroAPIConfig()
+        api_config = KokoroTTSConfig()
 
         def _fetch():
-            models_response = requests.get(
-                f"{TTS_API_BASE_URL}/models", timeout=10
-            )
+            models_response = requests.get(api_config.models_url, timeout=10)
             models_response.raise_for_status()
             models_data = models_response.json().get("data", [])
             models = sorted(
@@ -1146,7 +1150,7 @@ class VoiceSamplesSynthesizer:
                 _fetch,
                 api_name=f"Kokoro API ({TTS_API_BASE_URL})",
             )
-        except RuntimeError:
+        except ProviderRequestError:
             return [], []
 
     def _create_sample_for_combination(

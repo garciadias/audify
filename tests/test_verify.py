@@ -3,6 +3,7 @@
 Unit tests for the verify module (audiobook verification/comparison).
 """
 
+from dataclasses import fields
 from pathlib import Path
 from unittest.mock import patch
 
@@ -145,17 +146,15 @@ class TestVerifyReportDataClass:
 class TestAudiobookVerifierMocked:
     """Test AudiobookVerifier using mocked file I/O."""
 
-    @patch("audify.verify.extract_epub_chapters")
-    @patch("audify.verify._count_epub_words")
+    @patch("audify.verify._load_epub_source")
     @patch("audify.verify.extract_chapters_from_m4b")
-    def test_verifier_matching_chapters(self, mock_audio, mock_count, mock_extract):
+    def test_verifier_matching_chapters(self, mock_audio, mock_source):
         """Test verifier with matching chapters."""
         source_chapters = [
             Chapter(1, "Chapter One", 0),
             Chapter(2, "Chapter Two", 1),
         ]
-        mock_extract.return_value = source_chapters
-        mock_count.return_value = 5000
+        mock_source.return_value = (source_chapters, 5000)
         mock_audio.return_value = source_chapters
 
         with patch("pathlib.Path.exists", return_value=True):
@@ -182,14 +181,12 @@ class TestAudiobookVerifierIntegration:
                 Path("/nonexistent/audio.m4b"),
             )
 
-    @patch("audify.verify.extract_epub_chapters")
+    @patch("audify.verify._load_epub_source")
     @patch("audify.verify.extract_chapters_from_m4b")
-    @patch("audify.verify._count_epub_words")
-    def test_verifier_file_detection(self, mock_count, mock_audio, mock_epub):
+    def test_verifier_file_detection(self, mock_audio, mock_source):
         """Test verifier detects file types."""
-        mock_epub.return_value = []
+        mock_source.return_value = ([], 1000)
         mock_audio.return_value = []
-        mock_count.return_value = 1000
 
         with patch("pathlib.Path.exists", return_value=True):
             verifier = AudiobookVerifier(
@@ -203,10 +200,9 @@ class TestAudiobookVerifierIntegration:
 class TestChapterComparison:
     """Test chapter comparison logic."""
 
-    @patch("audify.verify.extract_epub_chapters")
+    @patch("audify.verify._load_epub_source")
     @patch("audify.verify.extract_chapters_from_m4b")
-    @patch("audify.verify._count_epub_words")
-    def test_missing_chapters_detection(self, mock_count, mock_audio, mock_epub):
+    def test_missing_chapters_detection(self, mock_audio, mock_source):
         """Test detection of missing chapters."""
         source_chapters = [
             Chapter(1, "Chapter One", 0),
@@ -218,9 +214,8 @@ class TestChapterComparison:
             Chapter(3, "Chapter Three", 1),
         ]
 
-        mock_epub.return_value = source_chapters
+        mock_source.return_value = (source_chapters, 5000)
         mock_audio.return_value = audiobook_chapters
-        mock_count.return_value = 5000
 
         with patch("pathlib.Path.exists", return_value=True):
             verifier = AudiobookVerifier(
@@ -257,17 +252,15 @@ class TestDurationAnalysis:
 class TestJsonGeneration:
     """Test JSON report generation."""
 
-    @patch("audify.verify.extract_epub_chapters")
+    @patch("audify.verify._load_epub_source")
     @patch("audify.verify.extract_chapters_from_m4b")
-    @patch("audify.verify._count_epub_words")
-    def test_generate_report_json(self, mock_count, mock_audio, mock_epub):
+    def test_generate_report_json(self, mock_audio, mock_source):
         """Test generating JSON report."""
         source_chapters = [Chapter(1, "Chapter One", 0)]
         audiobook_chapters = [Chapter(1, "Chapter One", 0)]
 
-        mock_epub.return_value = source_chapters
+        mock_source.return_value = (source_chapters, 5000)
         mock_audio.return_value = audiobook_chapters
-        mock_count.return_value = 5000
 
         with patch("pathlib.Path.exists", return_value=True):
             verifier = AudiobookVerifier(
@@ -296,14 +289,12 @@ class TestEdgeCases:
                     Path("/test/audio.m4b"),
                 )
 
-    @patch("audify.verify.extract_epub_chapters")
+    @patch("audify.verify._load_epub_source")
     @patch("audify.verify.extract_chapters_from_m4b")
-    @patch("audify.verify._count_epub_words")
-    def test_empty_chapters(self, mock_count, mock_audio, mock_epub):
+    def test_empty_chapters(self, mock_audio, mock_source):
         """Test handling of empty chapter lists."""
-        mock_epub.return_value = []
+        mock_source.return_value = ([], 0)
         mock_audio.return_value = []
-        mock_count.return_value = 0
 
         with patch("pathlib.Path.exists", return_value=True):
             verifier = AudiobookVerifier(
@@ -316,6 +307,77 @@ class TestEdgeCases:
             assert report.total_source == 0
             assert report.total_audiobook == 0
             assert report.overall_match_percentage == 0.0
+
+
+class TestVerifyReportFields:
+    """Guard against report fields that nothing reads."""
+
+    def test_report_exposes_no_write_only_fields(self):
+        """Every VerifyReport field has a reader.
+
+        ``unmatched_source`` and ``unmatched_audio`` were filled in by
+        ``verify()`` and read by nobody (PIPE-20). Adding a field means
+        updating this list, which is the moment to find its reader.
+        """
+        assert {f.name for f in fields(VerifyReport)} == {
+            "source_path",
+            "audiobook_path",
+            "source_chapters",
+            "audiobook_chapters",
+            "source_type",
+            "source_word_count",
+            "missing",
+            "extra",
+            "order_violations",
+            "matched",
+            "duration_hint",
+        }
+
+
+class TestSourceParsedOnce:
+    """The source file is parsed once per verification run."""
+
+    @patch("audify.verify.extract_chapters_from_m4b")
+    @patch("audify.verify.EpubReader")
+    def test_epub_source_is_parsed_once(self, mock_reader_cls, mock_audio):
+        """Chapter extraction and the word count share one EpubReader."""
+        reader = mock_reader_cls.return_value
+        reader.get_chapters.return_value = ["<p>one two three</p>"]
+        reader.get_chapter_title.return_value = "Chapter One"
+        reader.extract_text.return_value = "one two three"
+        mock_audio.return_value = [Chapter(1, "Chapter One", 0)]
+
+        with patch("pathlib.Path.exists", return_value=True):
+            verifier = AudiobookVerifier(
+                Path("/test/book.epub"),
+                Path("/test/audio.m4b"),
+            )
+
+        assert mock_reader_cls.call_count == 1
+        assert verifier._word_count == 3
+
+    @patch("audify.verify.extract_chapters_from_m4b")
+    @patch("audify.verify.PdfReader")
+    def test_pdf_source_is_parsed_once(self, mock_reader_cls, mock_audio):
+        """Chapter extraction and the word count share one PdfReader.
+
+        The chapter is titled from the reader's own path, so the reader is
+        the only thing the extraction needs.
+        """
+        reader = mock_reader_cls.return_value
+        reader.path = Path("/test/book.pdf")
+        reader.cleaned_text = "one two three four"
+        mock_audio.return_value = [Chapter(1, "book", 0)]
+
+        with patch("pathlib.Path.exists", return_value=True):
+            verifier = AudiobookVerifier(
+                Path("/test/book.pdf"),
+                Path("/test/audio.m4b"),
+            )
+
+        assert mock_reader_cls.call_count == 1
+        assert verifier._word_count == 4
+        assert [chapter.title for chapter in verifier._raw_chapters] == ["book"]
 
 
 if __name__ == "__main__":

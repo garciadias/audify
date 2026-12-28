@@ -40,7 +40,7 @@ directory, processes all supported files inside it.
 | `--warn-stop`    | `-ws`  | Prompt before continuing when a [verification check](verification.md) finds a short episode or a chapter mismatch | |
 | `--process-only` |        | Only extract text and generate scripts (no TTS). Use `--synthesize-only` later to produce audio. |  |
 | `--synthesize-only` |     | Skip extraction/script generation; synthesise audio from previously saved scripts (requires a prior `--process-only` run). | |
-| `--verbose`      |        | Show detailed log output                                            |                     |
+| `--verbose`      |        | Also show log records on the console (they always go to `audify.log`) |                   |
 
 ### Info / listing options
 

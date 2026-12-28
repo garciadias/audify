@@ -1,519 +1,310 @@
-"""
-Comprehensive tests for the logging utilities module.
+"""Tests for the logging utilities module.
 
-Tests cover all functions and classes including error handling, edge cases,
-and different logging configurations to achieve maximum code coverage.
+These exercise real loggers and real handlers. The previous suite mocked
+``logging.getLogger`` and asserted on mock calls, which is how a logging
+setup that discarded every INFO record stayed green (EDGE-19, bug B1).
 """
 
+import importlib
 import logging
-from unittest.mock import ANY, MagicMock, patch
+import os
+import pty
+import select
+import sys
+
+import pytest
 
 from audify.utils.logging_utils import (
-    LoggerMixin,
-    configure_cli_logging,
-    configure_module_logging,
+    LOGGER_NAME,
+    configure_logging,
     get_logger,
-    setup_logging,
 )
+from audify.utils.progress import LINE_WIDTH
 
 
-class TestSetupLogging:
-    """Test cases for setup_logging function."""
+@pytest.fixture
+def clean_logging():
+    """Run with no handlers installed and restore the process state after.
 
-    def test_setup_logging_default_parameters(self):
-        """Test setup_logging with default parameters."""
-        with (
-            patch("logging.basicConfig") as mock_basic_config,
-            patch("logging.getLogger") as mock_get_logger,
-            patch("logging.FileHandler") as mock_file_handler,
-            patch("logging.StreamHandler") as mock_stream_handler,
-            patch.dict("os.environ", {}, clear=True),
-        ):
-            # Mock the root logger to have no handlers
-            mock_root_logger = MagicMock()
-            mock_root_logger.handlers = []
-            mock_root_logger.level = logging.NOTSET
-            mock_get_logger.return_value = mock_root_logger
+    The session's own handlers would otherwise be inherited (and then kept),
+    which hides what a call under test installed.
+    """
+    root_logger = logging.getLogger()
+    audify_logger = logging.getLogger(LOGGER_NAME)
+    saved_handlers = root_logger.handlers[:]
+    saved_root_level = root_logger.level
+    saved_audify_level = audify_logger.level
 
-            # Mock the call chain
-            def mock_get_logger_func(name=None):
-                if name is None or name == "":
-                    return mock_root_logger
-                return MagicMock()
+    root_logger.handlers = []
+    audify_logger.setLevel(logging.NOTSET)
+    try:
+        yield root_logger
+    finally:
+        for handler in root_logger.handlers:
+            handler.close()
+        root_logger.handlers = saved_handlers
+        root_logger.setLevel(saved_root_level)
+        audify_logger.setLevel(saved_audify_level)
 
-            mock_get_logger.side_effect = mock_get_logger_func
-            # Mock file handler instance
-            mock_file_handler_instance = MagicMock()
-            mock_file_handler.return_value = mock_file_handler_instance
 
-            setup_logging()
+def _file_handlers(logger: logging.Logger) -> list[logging.Handler]:
+    return [h for h in logger.handlers if isinstance(h, logging.FileHandler)]
 
-            # basicConfig should NOT be called because we add handlers directly
-            mock_basic_config.assert_not_called()
-            # FileHandler should be created with default log file
-            mock_file_handler.assert_called_once_with(ANY)
-            # Check that the argument is a Path with the correct name
-            from pathlib import Path
 
-            call_arg = mock_file_handler.call_args[0][0]
-            assert isinstance(call_arg, Path)
-            assert str(call_arg) == "audify.log"
-            # StreamHandler should NOT be created because AUDIFY_VERBOSE not set
-            mock_stream_handler.assert_not_called()
-            # Ensure root logger level is set to INFO
-            mock_root_logger.setLevel.assert_called_once_with(logging.INFO)
-            # Ensure file handler is added to root logger
-            mock_root_logger.addHandler.assert_called_once_with(
-                mock_file_handler_instance
-            )
+def _console_handlers(logger: logging.Logger) -> list[logging.Handler]:
+    """Handlers writing to the current stderr, where the spinner also writes.
 
-    def test_setup_logging_custom_level(self):
-        """Test setup_logging with custom logging level."""
-        with (
-            patch("logging.basicConfig") as mock_basic_config,
-            patch("logging.getLogger") as mock_get_logger,
-            patch("logging.FileHandler") as mock_file_handler,
-            patch.dict("os.environ", {}, clear=True),
-        ):
-            # Mock the root logger to have no handlers
-            mock_root_logger = MagicMock()
-            mock_root_logger.handlers = []
-            mock_root_logger.level = logging.NOTSET
-            mock_get_logger.return_value = mock_root_logger
-            mock_file_handler_instance = MagicMock()
-            mock_file_handler.return_value = mock_file_handler_instance
+    pytest attaches its own capture handlers to the root logger, so the
+    test cannot simply count every StreamHandler.
+    """
+    return [
+        h
+        for h in logger.handlers
+        if isinstance(h, logging.StreamHandler)
+        and not isinstance(h, logging.FileHandler)
+        and getattr(h, "stream", None) is sys.stderr
+    ]
 
-            setup_logging(level=logging.DEBUG)
 
-            mock_basic_config.assert_not_called()
-            mock_root_logger.setLevel.assert_called_once_with(logging.DEBUG)
-            mock_file_handler.assert_called_once_with(ANY)
-            # Check that the argument is a Path with the correct name
-            from pathlib import Path
+class TestConfigureLogging:
+    """The single entry point that installs handlers and sets the level."""
 
-            call_arg = mock_file_handler.call_args[0][0]
-            assert isinstance(call_arg, Path)
-            assert str(call_arg) == "audify.log"
-            mock_root_logger.addHandler.assert_called_once_with(
-                mock_file_handler_instance
-            )
+    def test_info_reaches_the_log_file(self, clean_logging, tmp_path):
+        """An INFO record from an audify logger lands in the log file.
 
-    def test_setup_logging_custom_format(self):
-        """Test setup_logging with custom format string."""
-        custom_format = "%(levelname)s: %(message)s"
-        with (
-            patch("logging.basicConfig") as mock_basic_config,
-            patch("logging.getLogger") as mock_get_logger,
-            patch("logging.FileHandler") as mock_file_handler,
-            patch("logging.Formatter") as mock_formatter,
-            patch.dict("os.environ", {}, clear=True),
-        ):
-            # Mock the root logger to have no handlers
-            mock_root_logger = MagicMock()
-            mock_root_logger.handlers = []
-            mock_root_logger.level = logging.NOTSET
-            mock_get_logger.return_value = mock_root_logger
-            mock_file_handler_instance = MagicMock()
-            mock_file_handler.return_value = mock_file_handler_instance
-            mock_formatter_instance = MagicMock()
-            mock_formatter.return_value = mock_formatter_instance
+        This is bug B1: the level was lowered only when the root logger was
+        NOTSET, which never happens, so the log file recorded nothing below
+        a warning while the docs tell users to read it.
+        """
+        log_file = tmp_path / "audify.log"
 
-            setup_logging(format_string=custom_format)
+        configure_logging(verbose=False, log_file=log_file)
+        logging.getLogger("audify.cli").info("chapter 1 synthesized")
+        for handler in _file_handlers(clean_logging):
+            handler.flush()
 
-            mock_basic_config.assert_not_called()
-            # Formatter should be created with custom format
-            mock_formatter.assert_called_once_with(
-                custom_format, datefmt="%Y-%m-%d %H:%M:%S"
-            )
-            mock_file_handler_instance.setFormatter.assert_called_once_with(
-                mock_formatter_instance
-            )
-            mock_root_logger.addHandler.assert_called_once_with(
-                mock_file_handler_instance
-            )
+        assert "chapter 1 synthesized" in log_file.read_text()
 
-    def test_setup_logging_custom_module_name(self):
-        """Test setup_logging with custom module name."""
-        module_name = "test.module"
-        with (
-            patch("logging.basicConfig"),
-            patch("logging.getLogger") as mock_get_logger,
-        ):
-            mock_logger = MagicMock()
-            mock_get_logger.return_value = mock_logger
+    def test_audify_loggers_are_enabled_for_info(self, clean_logging, tmp_path):
+        """Package loggers are enabled for INFO once logging is configured."""
+        assert not logging.getLogger("audify.cli").isEnabledFor(logging.INFO)
 
-            logger = setup_logging(module_name=module_name)
+        configure_logging(verbose=False, log_file=tmp_path / "audify.log")
 
-            mock_get_logger.assert_called_with(module_name)
-            assert logger == mock_logger
+        assert logging.getLogger("audify.cli").isEnabledFor(logging.INFO)
 
-    def test_setup_logging_already_configured(self):
-        """Test setup_logging when logging is already configured."""
-        with (
-            patch("logging.basicConfig") as mock_basic_config,
-            patch("logging.getLogger") as mock_get_logger,
-        ):
-            # Mock root logger with existing handlers
-            mock_root_logger = MagicMock()
-            mock_root_logger.handlers = [MagicMock()]  # Has handlers
-            mock_get_logger.return_value = mock_root_logger
+    def test_verbose_adds_a_console_handler_at_info(self, clean_logging, tmp_path):
+        """A verbose run also writes records to the console, on stderr.
 
-            setup_logging()
+        The progress spinner owns that stream, so records share a cursor
+        with it instead of being overwritten by the next frame.
+        """
+        configure_logging(verbose=True, log_file=tmp_path / "audify.log")
 
-            # basicConfig should not be called when handlers exist
-            mock_basic_config.assert_not_called()
+        console_handlers = _console_handlers(clean_logging)
+        assert len(console_handlers) == 1
+        assert console_handlers[0].level == logging.INFO
 
-    def test_setup_logging_caller_detection_success(self):
-        """Test setup_logging caller detection when frame is available."""
-        with (
-            patch("logging.basicConfig"),
-            patch("logging.getLogger") as mock_get_logger,
-            patch("inspect.currentframe") as mock_frame,
-        ):
-            # Mock frame structure
-            mock_back_frame = MagicMock()
-            mock_back_frame.f_globals = {"__name__": "test.caller.module"}
-            mock_current_frame = MagicMock()
-            mock_current_frame.f_back = mock_back_frame
-            mock_frame.return_value = mock_current_frame
+    def test_quiet_run_removes_the_console_handler(self, clean_logging, tmp_path):
+        """A quiet run leaves the console free of log records."""
+        configure_logging(verbose=True, log_file=tmp_path / "audify.log")
+        configure_logging(verbose=False, log_file=tmp_path / "audify.log")
 
-            setup_logging()
+        assert _console_handlers(clean_logging) == []
 
-            mock_get_logger.assert_called_with("test.caller.module")
+    def test_a_console_handler_of_the_caller_is_left_alone(
+        self, clean_logging, tmp_path
+    ):
+        """Only the handler this module installed is removed again."""
+        host_handler = logging.StreamHandler(sys.stderr)
+        clean_logging.addHandler(host_handler)
 
-    def test_setup_logging_caller_detection_no_frame(self):
-        """Test setup_logging caller detection when no frame is available."""
-        with (
-            patch("logging.basicConfig"),
-            patch("logging.getLogger") as mock_get_logger,
-            patch("inspect.currentframe") as mock_frame,
-        ):
-            mock_frame.return_value = None
+        configure_logging(verbose=False, log_file=tmp_path / "audify.log")
 
-            setup_logging()
+        assert host_handler in clean_logging.handlers
 
-            mock_get_logger.assert_called_with("audify")
+    def test_a_record_clears_the_spinner_line_on_a_terminal(
+        self, clean_logging, tmp_path, monkeypatch
+    ):
+        """On a terminal, a record blanks the spinner's line before printing.
 
-    def test_setup_logging_caller_detection_no_back_frame(self):
-        """Test setup_logging caller detection when no back frame is available."""
-        with (
-            patch("logging.basicConfig"),
-            patch("logging.getLogger") as mock_get_logger,
-            patch("inspect.currentframe") as mock_frame,
-        ):
-            mock_current_frame = MagicMock()
-            mock_current_frame.f_back = None
-            mock_frame.return_value = mock_current_frame
+        The spinner animates on stderr with a carriage return and no
+        newline, so without this the record lands beside the current frame
+        and the next frame paints over it.
+        """
+        read_fd, write_fd = pty.openpty()
+        terminal = os.fdopen(write_fd, "w")
+        monkeypatch.setattr(sys, "stderr", terminal)
+        try:
+            configure_logging(verbose=True, log_file=tmp_path / "audify.log")
+            logging.getLogger("audify.cli").info("chapter 1 script generated")
+            terminal.flush()
+            readable, _, _ = select.select([read_fd], [], [], 5)
+            written = os.read(read_fd, 4096).decode() if readable else ""
+        finally:
+            terminal.close()
+            os.close(read_fd)
 
-            setup_logging()
+        assert written.startswith("\r" + " " * LINE_WIDTH + "\r")
+        assert "chapter 1 script generated" in written
 
-            mock_get_logger.assert_called_with("audify")
+    def test_repeated_calls_do_not_duplicate_handlers(self, clean_logging, tmp_path):
+        """Entry points may configure logging more than once."""
+        configure_logging(verbose=True, log_file=tmp_path / "audify.log")
+        configure_logging(verbose=True, log_file=tmp_path / "audify.log")
 
-    def test_setup_logging_adds_stream_handler_when_verbose(self):
-        """Test setup_logging adds a stream handler when verbose is enabled."""
-        with (
-            patch("logging.getLogger") as mock_get_logger,
-            patch("logging.FileHandler") as mock_file_handler,
-            patch("logging.StreamHandler") as mock_stream_handler,
-            patch.dict("os.environ", {"AUDIFY_VERBOSE": "true"}, clear=True),
-        ):
-            mock_root_logger = MagicMock()
-            mock_root_logger.handlers = []
-            mock_root_logger.level = logging.NOTSET
+        assert len(_file_handlers(clean_logging)) == 1
+        assert len(_console_handlers(clean_logging)) == 1
 
-            def mock_get_logger_func(name=None):
-                if name is None or name == "":
-                    return mock_root_logger
-                return MagicMock()
+    def test_open_log_file_is_kept_when_none_is_requested(
+        self, clean_logging, tmp_path, monkeypatch
+    ):
+        """With no file named, the caller's own log file stays in place."""
+        monkeypatch.chdir(tmp_path)
+        existing = logging.FileHandler(tmp_path / "existing.log")
+        clean_logging.addHandler(existing)
 
-            mock_get_logger.side_effect = mock_get_logger_func
+        configure_logging(verbose=False)
 
-            mock_file_handler_instance = MagicMock()
-            mock_stream_handler_instance = MagicMock()
-            mock_file_handler.return_value = mock_file_handler_instance
-            mock_stream_handler.return_value = mock_stream_handler_instance
+        assert _file_handlers(clean_logging) == [existing]
+        assert not (tmp_path / "audify.log").exists()
 
-            setup_logging()
+    def test_requested_log_file_replaces_another_destination(
+        self, clean_logging, tmp_path
+    ):
+        """A named log file is the file that gets written.
 
-            mock_stream_handler.assert_called_once()
-            mock_stream_handler_instance.setFormatter.assert_called_once()
-            mock_root_logger.addHandler.assert_any_call(mock_stream_handler_instance)
+        The handler was previously installed only when no file handler was
+        open at all, so a caller that named a path got whichever file some
+        earlier call had opened.
+        """
+        clean_logging.addHandler(logging.FileHandler(tmp_path / "existing.log"))
+        requested = tmp_path / "chosen-by-caller.log"
+
+        configure_logging(verbose=False, log_file=requested)
+        logging.getLogger("audify.cli").info("chapter 1 synthesized")
+        for handler in _file_handlers(clean_logging):
+            handler.flush()
+
+        assert "chapter 1 synthesized" in requested.read_text()
+        assert "chapter 1 synthesized" not in (tmp_path / "existing.log").read_text()
+
+    def test_the_same_log_file_is_not_opened_twice(self, clean_logging, tmp_path):
+        """Naming the file that is already open changes nothing."""
+        configure_logging(verbose=False, log_file=tmp_path / "audify.log")
+        opened = _file_handlers(clean_logging)
+
+        configure_logging(verbose=False, log_file=tmp_path / "audify.log")
+
+        assert _file_handlers(clean_logging) == opened
+
+    def test_verbosity_does_not_leak_into_the_environment(
+        self, clean_logging, tmp_path, monkeypatch
+    ):
+        """Verbosity travels as an argument, not through the environment."""
+        monkeypatch.delenv("AUDIFY_VERBOSE", raising=False)
+
+        configure_logging(verbose=True, log_file=tmp_path / "audify.log")
+
+        assert "AUDIFY_VERBOSE" not in os.environ
+
+    def test_environment_supplies_the_default_verbosity(
+        self, clean_logging, tmp_path, monkeypatch
+    ):
+        """An unstated verbosity falls back to AUDIFY_VERBOSE."""
+        monkeypatch.setenv("AUDIFY_VERBOSE", "true")
+
+        configure_logging(log_file=tmp_path / "audify.log")
+
+        assert len(_console_handlers(clean_logging)) == 1
+
+    def test_requested_level_reaches_the_log_file(self, clean_logging, tmp_path):
+        """A DEBUG record lands in the file when DEBUG is what was asked for.
+
+        Asserting only ``isEnabledFor`` would pass while the record was
+        dropped by a handler or by an ancestor's level.
+        """
+        log_file = tmp_path / "audify.log"
+
+        configure_logging(verbose=False, log_file=log_file, level=logging.DEBUG)
+        logging.getLogger("audify.cli").debug("chapter 1 scored 0.42")
+        for handler in _file_handlers(clean_logging):
+            handler.flush()
+
+        assert "chapter 1 scored 0.42" in log_file.read_text()
+
+    def test_environment_supplies_the_default_level(
+        self, clean_logging, tmp_path, monkeypatch
+    ):
+        """An unstated level falls back to AUDIFY_LOG_LEVEL."""
+        monkeypatch.setenv("AUDIFY_LOG_LEVEL", "debug")
+
+        configure_logging(verbose=False, log_file=tmp_path / "audify.log")
+
+        assert logging.getLogger("audify.cli").isEnabledFor(logging.DEBUG)
+
+    def test_numeric_environment_level_is_accepted(
+        self, clean_logging, tmp_path, monkeypatch
+    ):
+        """AUDIFY_LOG_LEVEL also takes the numeric form logging uses."""
+        monkeypatch.setenv("AUDIFY_LOG_LEVEL", str(logging.WARNING))
+
+        configure_logging(verbose=False, log_file=tmp_path / "audify.log")
+
+        assert not logging.getLogger("audify.cli").isEnabledFor(logging.INFO)
+
+    def test_unknown_environment_level_is_refused(
+        self, clean_logging, tmp_path, monkeypatch
+    ):
+        """A level nobody can honour is reported, not silently ignored."""
+        monkeypatch.setenv("AUDIFY_LOG_LEVEL", "chatty")
+
+        with pytest.raises(ValueError, match="AUDIFY_LOG_LEVEL"):
+            configure_logging(verbose=False, log_file=tmp_path / "audify.log")
 
 
 class TestGetLogger:
-    """Test cases for get_logger function."""
+    """Name resolution for ad hoc loggers."""
 
-    def test_get_logger_with_name(self):
-        """Test get_logger with explicit name."""
-        with patch("logging.getLogger") as mock_get_logger:
-            mock_logger = MagicMock()
-            mock_get_logger.return_value = mock_logger
+    def test_with_explicit_name(self):
+        assert get_logger("audify.explicit").name == "audify.explicit"
 
-            logger = get_logger("test.module")
+    def test_detects_the_calling_module(self):
+        assert get_logger().name == __name__
 
-            mock_get_logger.assert_called_once_with("test.module")
-            assert logger == mock_logger
+    def test_installs_no_handlers(self, clean_logging, tmp_path, monkeypatch):
+        """Asking for a logger is not asking for a logging configuration."""
+        monkeypatch.chdir(tmp_path)
+        host_handler = logging.StreamHandler(sys.stdout)
+        clean_logging.addHandler(host_handler)
 
-    def test_get_logger_caller_detection_success(self):
-        """Test get_logger caller detection when frame is available."""
-        with (
-            patch("logging.getLogger") as mock_get_logger,
-            patch("inspect.currentframe") as mock_frame,
-        ):
-            # Mock frame structure
-            mock_back_frame = MagicMock()
-            mock_back_frame.f_globals = {"__name__": "calling.module"}
-            mock_current_frame = MagicMock()
-            mock_current_frame.f_back = mock_back_frame
-            mock_frame.return_value = mock_current_frame
+        get_logger("audify.test_module")
 
-            get_logger()
+        assert host_handler in clean_logging.handlers
+        assert _file_handlers(clean_logging) == []
+        assert logging.getLogger(LOGGER_NAME).level == logging.NOTSET
 
-            mock_get_logger.assert_called_once_with("calling.module")
 
-    def test_get_logger_caller_detection_no_frame(self):
-        """Test get_logger caller detection when no frame is available."""
-        with (
-            patch("logging.getLogger") as mock_get_logger,
-            patch("inspect.currentframe") as mock_frame,
-        ):
-            mock_frame.return_value = None
+class TestImportSideEffects:
+    """What an audify import is allowed to do to the importing process."""
 
-            get_logger()
+    def test_importing_a_module_leaves_host_logging_alone(
+        self, clean_logging, tmp_path, monkeypatch
+    ):
+        """An embedding application keeps the handlers and level it chose.
 
-            mock_get_logger.assert_called_once_with("audify")
+        Module level ``configure_logging()`` used to remove the host's
+        console handler, pin the ``audify`` logger at INFO (which makes the
+        package's own DEBUG records unreachable from the root logger) and
+        open ``audify.log`` in whatever directory the host started in.
+        """
+        monkeypatch.chdir(tmp_path)
+        host_handler = logging.StreamHandler(sys.stdout)
+        clean_logging.addHandler(host_handler)
 
-    def test_get_logger_caller_detection_no_back_frame(self):
-        """Test get_logger caller detection when no back frame is available."""
-        with (
-            patch("logging.getLogger") as mock_get_logger,
-            patch("inspect.currentframe") as mock_frame,
-        ):
-            mock_current_frame = MagicMock()
-            mock_current_frame.f_back = None
-            mock_frame.return_value = mock_current_frame
+        importlib.reload(importlib.import_module("audify.prompts.manager"))
 
-            get_logger()
-
-            mock_get_logger.assert_called_once_with("audify")
-
-    def test_get_logger_caller_detection_no_name_in_globals(self):
-        """Test get_logger when __name__ is not in caller's globals."""
-        with (
-            patch("logging.getLogger") as mock_get_logger,
-            patch("inspect.currentframe") as mock_frame,
-        ):
-            # Mock frame structure without __name__
-            mock_back_frame = MagicMock()
-            mock_back_frame.f_globals = {}  # No __name__ key
-            mock_current_frame = MagicMock()
-            mock_current_frame.f_back = mock_back_frame
-            mock_frame.return_value = mock_current_frame
-
-            get_logger()
-
-            mock_get_logger.assert_called_once_with("audify")
-
-
-class TestConfigureModuleLogging:
-    """Test cases for configure_module_logging function."""
-
-    def test_configure_module_logging_default_parameters(self):
-        """Test configure_module_logging with default parameters."""
-        with patch("audify.utils.logging_utils.setup_logging") as mock_setup_logging:
-            mock_logger = MagicMock()
-            mock_setup_logging.return_value = mock_logger
-
-            logger = configure_module_logging("test.module")
-
-            mock_setup_logging.assert_called_once_with(
-                logging.INFO, None, "test.module"
-            )
-            assert logger == mock_logger
-
-    def test_configure_module_logging_custom_parameters(self):
-        """Test configure_module_logging with custom parameters."""
-        custom_format = "%(name)s - %(message)s"
-        with patch("audify.utils.logging_utils.setup_logging") as mock_setup_logging:
-            mock_logger = MagicMock()
-            mock_setup_logging.return_value = mock_logger
-
-            logger = configure_module_logging(
-                "test.module", level=logging.DEBUG, format_string=custom_format
-            )
-
-            mock_setup_logging.assert_called_once_with(
-                logging.DEBUG, custom_format, "test.module"
-            )
-            assert logger == mock_logger
-
-
-class TestConfigureCliLogging:
-    """Test cases for configure_cli_logging function."""
-
-    def test_configure_cli_logging_verbose_adds_stream_and_file_handlers(self):
-        """Test verbose CLI logging adds stdout/file handlers and sets env."""
-        with (
-            patch("logging.getLogger") as mock_get_logger,
-            patch("logging.FileHandler") as mock_file_handler,
-            patch("logging.StreamHandler") as mock_stream_handler,
-            patch.dict("os.environ", {}, clear=True),
-        ):
-            mock_root_logger = MagicMock()
-            mock_root_logger.handlers = []
-            mock_root_logger.level = logging.NOTSET
-            mock_get_logger.return_value = mock_root_logger
-
-            mock_file_handler_instance = MagicMock()
-            mock_stream_handler_instance = MagicMock()
-            mock_file_handler.return_value = mock_file_handler_instance
-            mock_stream_handler.return_value = mock_stream_handler_instance
-
-            configure_cli_logging(verbose=True, log_file="custom.log")
-
-            assert "AUDIFY_VERBOSE" in __import__("os").environ
-            assert __import__("os").environ["AUDIFY_VERBOSE"] == "true"
-            mock_stream_handler.assert_called_once()
-            mock_file_handler.assert_called_once_with("custom.log")
-            mock_root_logger.addHandler.assert_any_call(mock_stream_handler_instance)
-            mock_root_logger.addHandler.assert_any_call(mock_file_handler_instance)
-            mock_root_logger.setLevel.assert_called_once_with(logging.INFO)
-
-    def test_configure_cli_logging_removes_existing_stdout_handler(self):
-        """Test existing stdout stream handlers are removed before reconfiguring."""
-        existing_stdout_handler = logging.StreamHandler(__import__("sys").stdout)
-        with (
-            patch("logging.getLogger") as mock_get_logger,
-            patch.dict("os.environ", {"AUDIFY_VERBOSE": "true"}, clear=True),
-        ):
-            mock_root_logger = MagicMock()
-            mock_root_logger.handlers = [existing_stdout_handler]
-            mock_root_logger.level = logging.INFO
-            mock_get_logger.return_value = mock_root_logger
-
-            configure_cli_logging(verbose=False)
-
-            mock_root_logger.removeHandler.assert_called_once_with(
-                existing_stdout_handler
-            )
-
-    def test_configure_cli_logging_skips_file_handler_when_present(self):
-        """Test file handler is not re-added when one already exists."""
-        existing_file_handler = logging.FileHandler("/tmp/existing_audify.log")
-        try:
-            with (
-                patch("logging.getLogger") as mock_get_logger,
-                patch.dict("os.environ", {}, clear=True),
-            ):
-                mock_root_logger = MagicMock()
-                mock_root_logger.handlers = [existing_file_handler]
-                mock_root_logger.level = logging.INFO
-                mock_get_logger.return_value = mock_root_logger
-
-                configure_cli_logging(verbose=False)
-
-                mock_root_logger.addHandler.assert_not_called()
-        finally:
-            existing_file_handler.close()
-
-
-class TestLoggerMixin:
-    """Test cases for LoggerMixin class."""
-
-    def test_logger_mixin_initialization(self):
-        """Test LoggerMixin initialization."""
-
-        class TestClass(LoggerMixin):
-            pass
-
-        instance = TestClass()
-        assert instance._logger is None
-
-    def test_logger_mixin_logger_property_first_access(self):
-        """Test LoggerMixin logger property on first access."""
-
-        class TestClass(LoggerMixin):
-            pass
-
-        with patch("audify.utils.logging_utils.get_logger") as mock_get_logger:
-            mock_logger = MagicMock()
-            mock_get_logger.return_value = mock_logger
-
-            instance = TestClass()
-            logger = instance.logger
-
-            expected_name = f"{TestClass.__module__}.{TestClass.__name__}"
-            mock_get_logger.assert_called_once_with(expected_name)
-            assert logger == mock_logger
-            assert instance._logger == mock_logger
-
-    def test_logger_mixin_logger_property_cached(self):
-        """Test LoggerMixin logger property caching."""
-
-        class TestClass(LoggerMixin):
-            pass
-
-        with patch("audify.utils.logging_utils.get_logger") as mock_get_logger:
-            mock_logger = MagicMock()
-            mock_get_logger.return_value = mock_logger
-
-            instance = TestClass()
-            # Access logger twice
-            logger1 = instance.logger
-            logger2 = instance.logger
-
-            # get_logger should only be called once due to caching
-            mock_get_logger.assert_called_once()
-            assert logger1 == logger2 == mock_logger
-
-    def test_logger_mixin_with_inheritance(self):
-        """Test LoggerMixin with class inheritance."""
-
-        class BaseClass(LoggerMixin):
-            def __init__(self):
-                super().__init__()
-
-        class DerivedClass(BaseClass):
-            def __init__(self):
-                super().__init__()
-
-        instance = DerivedClass()
-        assert instance._logger is None
-
-        with patch("audify.utils.logging_utils.get_logger") as mock_get_logger:
-            mock_logger = MagicMock()
-            mock_get_logger.return_value = mock_logger
-
-            logger = instance.logger
-
-            expected_name = f"{DerivedClass.__module__}.{DerivedClass.__name__}"
-            mock_get_logger.assert_called_once_with(expected_name)
-            assert logger == mock_logger
-
-    def test_logger_mixin_with_multiple_inheritance(self):
-        """Test LoggerMixin with multiple inheritance."""
-
-        class OtherClass:
-            def __init__(self, *args, **kwargs):
-                super().__init__(*args, **kwargs)
-
-        class TestClass(LoggerMixin, OtherClass):
-            def __init__(self):
-                super().__init__()
-
-        instance = TestClass()
-        assert hasattr(instance, "_logger")
-        assert instance._logger is None
-
-    def test_logger_mixin_logger_name_format(self):
-        """Test LoggerMixin logger name formatting."""
-
-        class MyTestClass(LoggerMixin):
-            pass
-
-        with patch("audify.utils.logging_utils.get_logger") as mock_get_logger:
-            instance = MyTestClass()
-            instance.logger  # Access to trigger creation
-
-            expected_name = f"{MyTestClass.__module__}.MyTestClass"
-            mock_get_logger.assert_called_once_with(expected_name)
+        assert host_handler in clean_logging.handlers
+        assert _file_handlers(clean_logging) == []
+        assert logging.getLogger(LOGGER_NAME).level == logging.NOTSET
+        assert not (tmp_path / "audify.log").exists()

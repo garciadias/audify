@@ -107,8 +107,6 @@ class VerifyReport:
     extra: list[ExtraChapter] = field(default_factory=list)
     order_violations: list[OrderViolation] = field(default_factory=list)
     matched: int = 0
-    unmatched_source: list[tuple[int, str]] = field(default_factory=list)
-    unmatched_audio: list[tuple[int, str]] = field(default_factory=list)
     duration_hint: Optional[DurationHint] = None
 
     _audio_processor = None  # lazy import
@@ -139,14 +137,6 @@ class VerifyReport:
 
     def has_extra_chapters(self) -> bool:
         return bool(self.extra)
-
-    def _has_correct_position_after(self, chapter_number: int) -> bool:
-        """Check if a chapter ends up at the right position relative to others."""
-        for v in self.order_violations:
-            if v.number == chapter_number:
-                return False
-        # Also verify ordering by checking neighbors
-        return True
 
     def _get_audio_processor(self):
         """Lazy-import AudioProcessor."""
@@ -188,12 +178,13 @@ class VerifyReport:
 # EPUB extraction
 # ---------------------------------------------------------------------------
 
-def extract_epub_chapters(epub_path: str | Path) -> list[Chapter]:
-    """Extract chapters from an EPUB file using EpubReader.
+def extract_epub_chapters(reader: EpubReader) -> list[Chapter]:
+    """Extract chapters from an already parsed EPUB.
 
+    The reader owns the file, so the path is not passed again: naming it
+    twice would let a caller label one book's chapters with another's name.
     Returns a list of chapters in spine order (index starts from 1).
     """
-    reader = EpubReader(Path(epub_path))
     raw_chapters = reader.get_chapters()  # type: list[str]
 
     chapters: list[Chapter] = []
@@ -204,12 +195,13 @@ def extract_epub_chapters(epub_path: str | Path) -> list[Chapter]:
     return chapters
 
 
-def extract_pdf_chapters(pdf_path: str | Path) -> list[Chapter]:
-    """Extract content from a PDF file using PdfReader.
+def extract_pdf_chapters(reader: PdfReader) -> list[Chapter]:
+    """Extract content from an already parsed PDF.
 
-    Returns a single-chapter list since PdfReader doesn't have TOC-aware chapter splits.
+    The chapter is titled from the reader's own path, so that is the only
+    path this needs. Returns a single-chapter list since PdfReader doesn't
+    have TOC-aware chapter splits.
     """
-    reader = PdfReader(Path(pdf_path))
     chapters: list[Chapter] = []
     chapters.append(Chapter(number=1, title=reader.path.stem, index=0))
     return chapters
@@ -233,14 +225,6 @@ def extract_pdf_chapters(pdf_path: str | Path) -> list[Chapter]:
 # title=<title>
 # [CHAPTER]
 # ...
-
-
-def _is_metadata_atom(data: bytes, offset: int) -> bool:
-    """Check if an atom at *offset* is of type 'mdat' with FFMETADATA1."""
-    if offset + 8 > len(data):
-        return False
-    atom_type = data[offset : offset + 4]
-    return atom_type == b"moov"
 
 
 def extract_chapters_from_m4b(m4b_path: str | Path) -> list[Chapter]:
@@ -415,22 +399,32 @@ def _parse_ffmetadata_from_bytes(data: bytes) -> list[Chapter]:
 # PDF word count for duration estimation
 # ---------------------------------------------------------------------------
 
-def _count_pdf_words(pdf_path: str | Path) -> int:
-    """Estimate word count from a PDF file."""
-    reader = PdfReader(Path(pdf_path))
+def _count_pdf_words(reader: PdfReader) -> int:
+    """Estimate word count from an already parsed PDF."""
     text = reader.cleaned_text
     return len(text.split())
 
 
-def _count_epub_words(epub_path: str | Path) -> int:
-    """Estimate word count from an EPUB file by scanning chapter content."""
-    reader = EpubReader(Path(epub_path))
+def _count_epub_words(reader: EpubReader) -> int:
+    """Estimate word count from an EPUB by scanning its chapter content."""
     chapters = reader.get_chapters()
     total = 0
     for chapter_html in chapters:
         text = reader.extract_text(chapter_html)
         total += len(text.split())
     return total
+
+
+def _load_epub_source(epub_path: str | Path) -> tuple[list[Chapter], int]:
+    """Parse an EPUB once and return its chapters and its word count."""
+    reader = EpubReader(Path(epub_path))
+    return extract_epub_chapters(reader), _count_epub_words(reader)
+
+
+def _load_pdf_source(pdf_path: str | Path) -> tuple[list[Chapter], int]:
+    """Parse a PDF once and return its chapters and its word count."""
+    reader = PdfReader(Path(pdf_path))
+    return extract_pdf_chapters(reader), _count_pdf_words(reader)
 
 
 # ---------------------------------------------------------------------------
@@ -459,22 +453,20 @@ class AudiobookVerifier:
         if not self.audiobook_path.exists():
             raise FileNotFoundError(f"Audio file not found: {self.audiobook_path}")
 
-        # Extract source chapters
+        # Parse the source once: chapters and word count come from one reader.
         self.source_type = self._detect_source_type()
         self._raw_chapters: list[Chapter] = []
+        word_count = 0
         if self.source_type == "epub":
-            self._raw_chapters = extract_epub_chapters(self.source_path)
+            self._raw_chapters, word_count = _load_epub_source(self.source_path)
         elif self.source_type == "pdf":
-            self._raw_chapters = extract_pdf_chapters(self.source_path)
+            self._raw_chapters, word_count = _load_pdf_source(self.source_path)
 
         # Extract audiobook chapters — supports multi-part auto-detection
         self._audiobook_chapters, self._audio_paths = self._extract_audiobook_chapters()
 
         # Word count for duration estimation
-        if self.source_type == "epub":
-            self._word_count = _count_epub_words(self.source_path)
-        else:
-            self._word_count = _count_pdf_words(self.source_path)
+        self._word_count = word_count
 
     # ------------------------------------------------------------------
     # Multi-part support
@@ -646,18 +638,6 @@ class AudiobookVerifier:
                             actual_position=audio_pos,
                         )
                     )
-
-        # Report unmatched chapters
-        report.unmatched_source = [
-            (c.number, c.title)
-            for c in self._raw_chapters
-            if c.title.lower() in missing_titles
-        ]
-        report.unmatched_audio = [
-            (c.number, c.title)
-            for c in self._audiobook_chapters
-            if c.title.lower() in extra_titles
-        ]
 
         # Duration analysis (uses combined duration for multi-part audiobooks)
         total_duration = self._get_total_duration()

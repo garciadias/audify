@@ -472,7 +472,7 @@ class TestSynthesizeNode:
         creator = MagicMock()
         creator.progress = MagicMock()
         creator.synthesize_episode.side_effect = TTSSynthesisError(
-            "TTS failed", failed_batches=1, total_batches=1
+            "TTS failed", failed_sentences=1, attempted_sentences=1
         )
 
         state = {
@@ -558,7 +558,7 @@ class TestResynthesize:
 
         creator = self._retry_creator(tmp_path)
         creator.synthesize_episode.side_effect = TTSSynthesisError(
-            "TTS failed", failed_batches=1, total_batches=1
+            "TTS failed", failed_sentences=1, attempted_sentences=1
         )
 
         state = {
@@ -583,12 +583,26 @@ class TestResynthesize:
         with pytest.raises(RuntimeError):
             synthesize_node(state)
 
-    def test_tts_base_length_returns_none_on_error(self):
-        from audify.qa.nodes.synthesize import _tts_base_length
+    def test_tts_batch_limit_falls_back_on_error(self):
+        from audify.qa.nodes.synthesize import _tts_batch_limit
 
         creator = MagicMock()
         creator._get_tts_config.side_effect = RuntimeError("no config")
-        assert _tts_base_length(creator) is None
+        assert _tts_batch_limit(creator) == (None, "chars")
+
+    def test_tts_batch_limit_reports_the_provider_unit(self):
+        """Google and AWS measure their batch limit in bytes, not characters."""
+        from audify.qa.nodes.synthesize import _tts_batch_limit
+        from audify.utils.api_config import GoogleTTSConfig, KokoroTTSConfig
+
+        creator = MagicMock()
+        google = GoogleTTSConfig()
+        creator._get_tts_config.return_value = google
+        assert _tts_batch_limit(creator) == (google.max_text_length, "bytes")
+
+        kokoro = KokoroTTSConfig()
+        creator._get_tts_config.return_value = kokoro
+        assert _tts_batch_limit(creator) == (kokoro.max_text_length, "chars")
 
 
 class TestReportNode:
