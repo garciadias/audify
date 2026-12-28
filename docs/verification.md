@@ -76,6 +76,12 @@ An LLM-scripted audiobook summarizes its source, so a ratio well below 1 is
 normal for it. The ratio is most telling for the `direct` task, which reads
 the text as written.
 
+When the file sits inside a Library item, the item manifest (`.audify.json`)
+is read as well. An item whose run never produced some Episodes records their
+numbers, and the report names them, in the printed summary and under
+`summary.item_missing_episodes` in the JSON. That tells a book that was
+published incomplete apart from one that is merely shorter than expected.
+
 ## Auditing a whole library
 
 Two scripts in `scripts/` run the comparison in bulk:

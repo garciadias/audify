@@ -13,6 +13,7 @@ from audify.library.assembly import (
     _plan_parts,
     assemble_audio,
     chapter_marks,
+    missing_episode_numbers,
 )
 from audify.utils.audio import AudioProcessor
 from tests.fixtures.audio import aac_track, bit_rate, m4b_tags, silent_mp3, tone_mp3
@@ -273,3 +274,26 @@ def test_a_track_with_no_readable_duration_gets_no_chapter(tmp_path):
     silent = Track(tmp_path / "quiet.mp3", "Quiet")
     with patch.object(AudioProcessor, "get_duration", return_value=0.0):
         assert chapter_marks([silent]) == ()
+
+
+def test_a_gap_in_the_episode_numbers_is_reported(tmp_path):
+    """Which Episodes a run never produced, for the item that publishes it."""
+    episodes = tmp_path / "episodes"
+    episodes.mkdir()
+    assert missing_episode_numbers(episodes) == ()
+    assert missing_episode_numbers(None) == ()
+
+    (episodes / "episode_001.mp3").write_bytes(b"")
+    (episodes / "episode_004.mp3").write_bytes(b"")
+    assert missing_episode_numbers(episodes) == (2, 3)
+
+    # A run of part of a book holds only its own Episodes, and no gap.
+    selection = tmp_path / "selection"
+    selection.mkdir()
+    (selection / "episode_003.mp3").write_bytes(b"")
+    (selection / "episode_004.mp3").write_bytes(b"")
+    assert missing_episode_numbers(selection) == ()
+
+    # A file with no number in its name says nothing about the gaps.
+    (selection / "episode_.mp3").write_bytes(b"")
+    assert missing_episode_numbers(selection) == ()

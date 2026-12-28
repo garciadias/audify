@@ -18,6 +18,8 @@ from audify.library.publish import (
     apply_publish,
     audio_names,
     check_separate,
+    describe_missing_episodes,
+    item_missing_episodes,
     item_relative_dir,
     plan_publish,
     publish_item,
@@ -372,3 +374,72 @@ def test_a_rendition_without_an_ebook_never_carries_one(tmp_path):
     assert not [name for name in plan.writes if name.endswith(".epub")]
     assert plan.identity is not None
     assert plan.identity.task == "podcast"
+
+
+# --- an incomplete book --------------------------------------------------
+
+
+def test_a_book_with_a_gap_is_published_and_marked_incomplete(tmp_path):
+    """The audio reaches the library; the item says which Episodes it lacks."""
+    item = publish_item(
+        _request(tmp_path, _files(tmp_path, "slug.m4b"), missing_episodes=[3, 2])
+    )
+
+    assert (item / "A Ordem do Capital.m4b").exists()
+    manifest = json.loads((item / MANIFEST).read_text(encoding="utf-8"))
+    assert manifest["missing_episodes"] == [2, 3]
+    assert manifest["manifest_version"] == 1
+    assert item_missing_episodes(item) == (2, 3)
+    assert describe_missing_episodes(item_missing_episodes(item)) == (
+        "Episodes 2, 3 are missing"
+    )
+
+
+def test_a_complete_re_publish_clears_the_incomplete_mark(tmp_path):
+    """The book was narrated in full the second time, so the mark goes."""
+    item = publish_item(
+        _request(tmp_path, _files(tmp_path, "slug.m4b"), missing_episodes=[2])
+    )
+    assert item_missing_episodes(item) == (2,)
+
+    again = publish_item(
+        _request(tmp_path, [_file_with(tmp_path / "b" / "b.m4b", b"whole")])
+    )
+
+    assert again == item
+    assert item_missing_episodes(item) == ()
+    assert "missing_episodes" not in json.loads((item / MANIFEST).read_text())
+
+
+def test_an_item_that_says_nothing_about_its_episodes_is_whole(tmp_path):
+    """An item from before the field, or with junk in it, reads as complete."""
+    item = tmp_path / "item"
+    item.mkdir()
+    assert item_missing_episodes(item) == ()
+    (item / MANIFEST).write_text(json.dumps({"folder": "A/B"}))
+    assert item_missing_episodes(item) == ()
+    (item / MANIFEST).write_text(json.dumps({"missing_episodes": "two"}))
+    assert item_missing_episodes(item) == ()
+    (item / MANIFEST).write_text(json.dumps({"missing_episodes": [2, "x", 1]}))
+    assert item_missing_episodes(item) == (1, 2)
+    assert describe_missing_episodes([4]) == "Episode 4 is missing"
+
+
+def test_a_run_with_a_gap_publishes_an_item_marked_incomplete(tmp_path, caplog):
+    """End to end: the Episodes on disk decide what the manifest records."""
+    episodes = tmp_path / "episodes"
+    episodes.mkdir()
+    (episodes / "episode_001.mp3").write_bytes(b"audio")
+    (episodes / "episode_003.mp3").write_bytes(b"audio")
+    creator = _creator_with_item(
+        tmp_path,
+        m4b_outputs=_files(tmp_path, "slug.m4b"),
+        episodes_path=episodes,
+    )
+
+    with caplog.at_level("WARNING"):
+        item = creator._publish_library_item()
+
+    assert item is not None
+    assert item_missing_episodes(item) == (2,)
+    assert any("Episode 2 is missing" in r.getMessage() for r in caplog.records)

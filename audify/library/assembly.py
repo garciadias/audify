@@ -120,6 +120,41 @@ class AssembledAudio:
     failures: tuple[str, ...] = ()
 
 
+def _numbered_episodes(
+    episodes_path: Optional[Path],
+) -> list[tuple[Path, Optional[int]]]:
+    """Each ``episode_*.mp3`` in name order, with the number it carries.
+
+    The number is None for a file whose name holds none. One parser, so the
+    tracks and the gaps between them always agree about what is on disk.
+    """
+    if episodes_path is None:
+        return []
+    found: list[tuple[Path, Optional[int]]] = []
+    for mp3_file in sorted(Path(episodes_path).glob("episode_*.mp3")):
+        try:
+            found.append((mp3_file, int(mp3_file.stem.split("_")[1])))
+        except (IndexError, ValueError):
+            found.append((mp3_file, None))
+    return found
+
+
+def missing_episode_numbers(episodes_path: Optional[Path]) -> tuple[int, ...]:
+    """The Episode numbers with no file, between the first and the last one.
+
+    A run whose Episode 2 failed leaves a gap. Only numbers inside the range
+    on disk are counted, so a run of part of a book (``--chapters 3-5``) that
+    produced 3, 4 and 5 has no gap, while one that produced 3 and 5 is
+    missing Episode 4.
+    """
+    numbers = {
+        number for _, number in _numbered_episodes(episodes_path) if number is not None
+    }
+    if not numbers:
+        return ()
+    return tuple(sorted(set(range(min(numbers), max(numbers) + 1)) - numbers))
+
+
 def episode_tracks(
     episodes_path: Optional[Path], chapter_titles: Sequence[str]
 ) -> list[Track]:
@@ -129,14 +164,11 @@ def episode_tracks(
     run whose Episode 2 failed still names chapter three correctly; the
     position among the files on disk would name it after chapter two.
     """
-    if episodes_path is None:
-        return []
     tracks: list[Track] = []
-    files = sorted(Path(episodes_path).glob("episode_*.mp3"))
-    for position, mp3_file in enumerate(files, start=1):
-        try:
-            number = int(mp3_file.stem.split("_")[1])
-        except (IndexError, ValueError):
+    for position, (mp3_file, number) in enumerate(
+        _numbered_episodes(episodes_path), start=1
+    ):
+        if number is None:
             # Its audio still belongs in the book, so title it by position.
             logger.warning(
                 f"{mp3_file.name} carries no episode number; "

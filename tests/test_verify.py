@@ -3,6 +3,7 @@
 Unit tests for the verify module (audiobook verification/comparison).
 """
 
+import json
 from dataclasses import fields
 from pathlib import Path
 from unittest.mock import patch
@@ -331,7 +332,58 @@ class TestVerifyReportFields:
             "order_violations",
             "matched",
             "duration_hint",
+            "missing_episodes",
         }
+
+
+class TestIncompleteLibraryItem:
+    """An audiobook inside an item the run published as incomplete."""
+
+    @patch("audify.verify._load_epub_source")
+    @patch("audify.verify.extract_chapters_from_m4b")
+    def test_the_report_names_the_episodes_the_item_lacks(
+        self, mock_audio, mock_source, tmp_path, capsys
+    ):
+        chapters = [Chapter(1, "Chapter One", 0)]
+        mock_source.return_value = (chapters, 500)
+        mock_audio.return_value = chapters
+        item = tmp_path / "Author" / "A Book"
+        item.mkdir(parents=True)
+        (item / ".audify.json").write_text(
+            json.dumps({"missing_episodes": [2, 5]}), encoding="utf-8"
+        )
+        audiobook = item / "A Book.m4b"
+        audiobook.write_bytes(b"not really audio")
+        source = tmp_path / "book.epub"
+        source.write_bytes(b"not really an epub")
+
+        verifier = AudiobookVerifier(source, audiobook)
+
+        assert verifier.verify().missing_episodes == (2, 5)
+        assert verifier.generate_report()["summary"]["item_missing_episodes"] == [
+            2,
+            5,
+        ]
+        verifier.print_report()
+        printed = capsys.readouterr().out
+        assert "Episodes 2, 5 are missing" in printed
+
+    @patch("audify.verify._load_epub_source")
+    @patch("audify.verify.extract_chapters_from_m4b")
+    def test_an_audiobook_outside_a_library_item_says_nothing(
+        self, mock_audio, mock_source, tmp_path
+    ):
+        mock_source.return_value = ([], 0)
+        mock_audio.return_value = []
+        audiobook = tmp_path / "work" / "a_book.m4b"
+        audiobook.parent.mkdir()
+        audiobook.write_bytes(b"not really audio")
+        source = tmp_path / "book.epub"
+        source.write_bytes(b"not really an epub")
+
+        report = AudiobookVerifier(source, audiobook).verify()
+
+        assert report.missing_episodes == ()
 
 
 class TestSourceParsedOnce:
