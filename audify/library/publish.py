@@ -21,6 +21,7 @@ from typing import Any, Callable, Optional, Sequence
 from audify.library.identity import ItemIdentity
 from audify.library.metadata import BookMetadata, normalize_language
 from audify.utils.chapter_selection import folder_selection, same_selection
+from audify.utils.file_utils import MAX_FILESYSTEM_NAME_BYTES
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +36,6 @@ _TMP_PREFIX = ".audify-publishing-"
 # Characters that are invalid on Windows or FAT/exFAT SD cards (the library is
 # synced to an Android phone), plus control characters.
 _UNSAFE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
-_MAX_NAME_BYTES = 120
 
 
 @dataclass(frozen=True)
@@ -52,8 +52,9 @@ def safe_name(name: str) -> str:
     cleaned = _UNSAFE.sub(" ", name)
     cleaned = re.sub(r"\s+", " ", cleaned).strip(" .")
     encoded = cleaned.encode("utf-8")
-    if len(encoded) > _MAX_NAME_BYTES:
-        cleaned = encoded[:_MAX_NAME_BYTES].decode("utf-8", "ignore").strip(" .")
+    if len(encoded) > MAX_FILESYSTEM_NAME_BYTES:
+        cleaned = encoded[:MAX_FILESYSTEM_NAME_BYTES].decode("utf-8", "ignore")
+        cleaned = cleaned.strip(" .")
     return cleaned
 
 

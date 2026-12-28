@@ -669,7 +669,10 @@ class AudiobookCreator(BaseSynthesizer):
             logger.info(f"Creating output base directory: {self.output_base_dir}")
             self.output_base_dir.mkdir(parents=True, exist_ok=True)
 
-        folder_safe_name = re.sub(r"[^\w\s-]", "", file_name_base.stem).strip()
+        # file_name_base is already a cleaned work name. Filtering it again
+        # with \w would drop the combining marks it keeps (Devanagari and Thai
+        # vowel signs), so titles that differ only in them would share a folder.
+        folder_safe_name = file_name_base.stem
         folder_safe_name += selection_folder_suffix(
             getattr(self, "chapter_selection", None)
         )
@@ -1926,7 +1929,8 @@ class DirectoryAudiobookCreator:
             logger.info(f"Creating output base directory: {self.output_base_dir}")
             self.output_base_dir.mkdir(parents=True, exist_ok=True)
 
-        folder_safe_name = re.sub(r"[^\w\s-]", "", file_name_base.stem).strip()
+        # Already a cleaned work name; see AudiobookCreator._setup_paths.
+        folder_safe_name = file_name_base.stem
         self.audiobook_path = self.output_base_dir / folder_safe_name
         self.audiobook_path.mkdir(parents=True, exist_ok=True)
         self.scripts_path = self.audiobook_path / "scripts"
