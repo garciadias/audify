@@ -1,5 +1,6 @@
 """Tests for Qwen TTS API configuration."""
 
+import logging
 import os
 import socket
 import subprocess
@@ -9,7 +10,11 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from audify.utils.api_config import _DEFAULT_MAX_RETRIES, QwenTTSConfig
+from audify.utils.api_config import (
+    _DEFAULT_MAX_RETRIES,
+    _HEALTH_MAX_RETRY_DELAY,
+    QwenTTSConfig,
+)
 
 
 def _free_port() -> int:
@@ -145,6 +150,52 @@ class TestQwenTTSConfig:
         with pytest.raises(TypeError):
             config.is_available()
         assert mock_get.call_count == 1
+
+    @patch("time.sleep")
+    @patch("audify.utils.api_config.requests.get")
+    def test_health_probe_backoff_stays_under_its_ceiling(
+        self, mock_get, mock_sleep, monkeypatch
+    ):
+        """A raised QWEN_HEALTH_RETRIES costs seconds, not minutes.
+
+        The probe shares the synthesis retry helper, whose delay doubles on
+        every attempt, so it declares a ceiling of its own; without one, eight
+        attempts wait over a minute in front of a run the documentation tells
+        operators to make more resilient.
+        """
+        monkeypatch.setenv("QWEN_HEALTH_RETRIES", "8")
+        mock_response = Mock()
+        mock_response.status_code = 503
+        mock_get.return_value = mock_response
+
+        config = QwenTTSConfig()
+        assert config.health_retries == 8
+        assert config.is_available() is False
+
+        delays = [call.args[0] for call in mock_sleep.call_args_list]
+        assert len(delays) == 7
+        assert max(delays) <= _HEALTH_MAX_RETRY_DELAY
+        assert sum(delays) < 4 * _HEALTH_MAX_RETRY_DELAY * len(delays)
+
+    @patch("time.sleep")
+    @patch("audify.utils.api_config.requests.get")
+    def test_health_probe_exhaustion_is_not_logged_as_an_error(
+        self, mock_get, mock_sleep, caplog
+    ):
+        """A failed preflight is an outcome the run is allowed to tolerate.
+
+        ``AUDIFY_STRICT_TTS_PREFLIGHT=0`` keeps going after it, so the summary
+        line is a warning rather than an error.
+        """
+        import requests
+
+        mock_get.side_effect = requests.ConnectionError("connection refused")
+
+        config = QwenTTSConfig()
+        with caplog.at_level(logging.DEBUG, logger="audify.utils.api_config"):
+            assert config.is_available() is False
+
+        assert [r.message for r in caplog.records if r.levelno >= logging.ERROR] == []
 
     def test_get_available_voices(self):
         """Test get_available_voices returns default voice list."""
