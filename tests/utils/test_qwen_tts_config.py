@@ -114,6 +114,25 @@ class TestQwenTTSConfig:
         assert config.is_available() is False
         assert mock_get.call_count == config.health_retries
 
+    @pytest.mark.parametrize("body", [None, [{"status": "healthy"}], "healthy"])
+    @patch("time.sleep")
+    @patch("audify.utils.api_config.requests.get")
+    def test_is_available_false_on_a_non_object_body(self, mock_get, mock_sleep, body):
+        """A JSON body that is not an object is an unusable answer.
+
+        A null, an array or a bare string parses, so reading the status off
+        it used to raise an AttributeError that escaped is_available instead
+        of answering False.
+        """
+        mock_response = Mock()
+        mock_response.status_code = 200
+        mock_response.json.return_value = body
+        mock_get.return_value = mock_response
+
+        config = QwenTTSConfig()
+        assert config.is_available() is False
+        assert mock_get.call_count == config.health_retries
+
     @patch("time.sleep")
     @patch("audify.utils.api_config.requests.get")
     def test_is_available_false_on_error(self, mock_get, mock_sleep):

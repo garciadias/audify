@@ -1203,6 +1203,13 @@ class QwenTTSConfig(TTSAPIConfig):
                 raise ProviderResponseError(
                     f"health check returned invalid JSON: {exc}"
                 ) from exc
+            if not isinstance(data, dict):
+                # A JSON null or array parses, so reading fields off it would
+                # raise an AttributeError that no caller of is_available
+                # expects; it is an unusable answer like any other.
+                raise ProviderResponseError(
+                    f"health check returned a non-object body: {data!r}"
+                )
             if not (
                 data.get("status") == "healthy" and data.get("model_loaded", False)
             ):
