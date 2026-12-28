@@ -5,6 +5,7 @@ These exercise real loggers and real handlers. The previous suite mocked
 setup that discarded every INFO record stayed green (EDGE-19, bug B1).
 """
 
+import importlib
 import logging
 import os
 import sys
@@ -15,7 +16,6 @@ from audify.utils.logging_utils import (
     LOGGER_NAME,
     configure_logging,
     get_logger,
-    setup_logging,
 )
 
 
@@ -23,8 +23,8 @@ from audify.utils.logging_utils import (
 def clean_logging():
     """Run with no handlers installed and restore the process state after.
 
-    The audify package configures logging on import, so without this the
-    tests would inherit (and then keep) the session's handlers.
+    The session's own handlers would otherwise be inherited (and then kept),
+    which hides what a call under test installed.
     """
     root_logger = logging.getLogger()
     audify_logger = logging.getLogger(LOGGER_NAME)
@@ -142,42 +142,49 @@ class TestConfigureLogging:
 
         assert len(_stream_handlers(clean_logging)) == 1
 
-    def test_custom_level_is_applied(self, clean_logging, tmp_path):
-        """The caller can ask for a level other than INFO."""
-        configure_logging(
-            verbose=False, log_file=tmp_path / "audify.log", level=logging.DEBUG
-        )
+    def test_requested_level_reaches_the_log_file(self, clean_logging, tmp_path):
+        """A DEBUG record lands in the file when DEBUG is what was asked for.
+
+        Asserting only ``isEnabledFor`` would pass while the record was
+        dropped by a handler or by an ancestor's level.
+        """
+        log_file = tmp_path / "audify.log"
+
+        configure_logging(verbose=False, log_file=log_file, level=logging.DEBUG)
+        logging.getLogger("audify.cli").debug("chapter 1 scored 0.42")
+        for handler in _file_handlers(clean_logging):
+            handler.flush()
+
+        assert "chapter 1 scored 0.42" in log_file.read_text()
+
+    def test_environment_supplies_the_default_level(
+        self, clean_logging, tmp_path, monkeypatch
+    ):
+        """An unstated level falls back to AUDIFY_LOG_LEVEL."""
+        monkeypatch.setenv("AUDIFY_LOG_LEVEL", "debug")
+
+        configure_logging(verbose=False, log_file=tmp_path / "audify.log")
 
         assert logging.getLogger("audify.cli").isEnabledFor(logging.DEBUG)
 
-
-class TestSetupLogging:
-    """The helper modules use to get their logger."""
-
-    def test_returns_logger_for_explicit_module_name(
+    def test_numeric_environment_level_is_accepted(
         self, clean_logging, tmp_path, monkeypatch
     ):
-        monkeypatch.chdir(tmp_path)
+        """AUDIFY_LOG_LEVEL also takes the numeric form logging uses."""
+        monkeypatch.setenv("AUDIFY_LOG_LEVEL", str(logging.WARNING))
 
-        logger = setup_logging(module_name="audify.test_module")
+        configure_logging(verbose=False, log_file=tmp_path / "audify.log")
 
-        assert logger.name == "audify.test_module"
+        assert not logging.getLogger("audify.cli").isEnabledFor(logging.INFO)
 
-    def test_detects_the_calling_module(self, clean_logging, tmp_path, monkeypatch):
-        monkeypatch.chdir(tmp_path)
+    def test_unknown_environment_level_is_refused(
+        self, clean_logging, tmp_path, monkeypatch
+    ):
+        """A level nobody can honour is reported, not silently ignored."""
+        monkeypatch.setenv("AUDIFY_LOG_LEVEL", "chatty")
 
-        logger = setup_logging()
-
-        assert logger.name == __name__
-
-    def test_configures_logging(self, clean_logging, tmp_path, monkeypatch):
-        """Importing a module is enough to get a usable log file."""
-        monkeypatch.chdir(tmp_path)
-
-        setup_logging(module_name="audify.test_module")
-
-        assert len(_file_handlers(clean_logging)) == 1
-        assert logging.getLogger("audify.test_module").isEnabledFor(logging.INFO)
+        with pytest.raises(ValueError, match="AUDIFY_LOG_LEVEL"):
+            configure_logging(verbose=False, log_file=tmp_path / "audify.log")
 
 
 class TestGetLogger:
@@ -188,3 +195,40 @@ class TestGetLogger:
 
     def test_detects_the_calling_module(self):
         assert get_logger().name == __name__
+
+    def test_installs_no_handlers(self, clean_logging, tmp_path, monkeypatch):
+        """Asking for a logger is not asking for a logging configuration."""
+        monkeypatch.chdir(tmp_path)
+        host_handler = logging.StreamHandler(sys.stdout)
+        clean_logging.addHandler(host_handler)
+
+        get_logger("audify.test_module")
+
+        assert host_handler in clean_logging.handlers
+        assert _file_handlers(clean_logging) == []
+        assert logging.getLogger(LOGGER_NAME).level == logging.NOTSET
+
+
+class TestImportSideEffects:
+    """What an audify import is allowed to do to the importing process."""
+
+    def test_importing_a_module_leaves_host_logging_alone(
+        self, clean_logging, tmp_path, monkeypatch
+    ):
+        """An embedding application keeps the handlers and level it chose.
+
+        Module level ``configure_logging()`` used to remove the host's
+        console handler, pin the ``audify`` logger at INFO (which makes the
+        package's own DEBUG records unreachable from the root logger) and
+        open ``audify.log`` in whatever directory the host started in.
+        """
+        monkeypatch.chdir(tmp_path)
+        host_handler = logging.StreamHandler(sys.stdout)
+        clean_logging.addHandler(host_handler)
+
+        importlib.reload(importlib.import_module("audify.prompts.manager"))
+
+        assert host_handler in clean_logging.handlers
+        assert _file_handlers(clean_logging) == []
+        assert logging.getLogger(LOGGER_NAME).level == logging.NOTSET
+        assert not (tmp_path / "audify.log").exists()
