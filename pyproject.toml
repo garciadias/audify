@@ -133,6 +133,7 @@ explicit = true
 
 [tool.taskipy.tasks]
 test = "uv run pytest --cov=audify --cov-report=term-missing --cov-report=xml"
+integration-test = "uv run pytest -m integration"
 format = "ruff check ./audify ./tests --fix"
 pre_test = "task format && mypy ./audify ./tests --ignore-missing-imports"
 post_test = "uv run coverage html"

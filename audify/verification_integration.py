@@ -22,10 +22,6 @@ logger = logging.getLogger(__name__)
 class ChapterDurationChecker:
     """Check individual chapter duration against expected length."""
 
-    # Expected words per minute for audiobook narration.
-    # Defined once in audify.utils.narration.
-    WORDS_PER_MINUTE = WORDS_PER_MINUTE
-
     @staticmethod
     def estimate_duration(word_count: int) -> float:
         """Estimate duration in seconds based on word count.
@@ -207,7 +203,7 @@ class VerificationPrompts:
             f"\n⚠️  WARNING: Episode {chapter_number} ({chapter_title}) "
             f"is shorter than expected\n"
             f"   Expected duration: "
-            f"~{ChapterDurationChecker.WORDS_PER_MINUTE} words/min\n"
+            f"~{WORDS_PER_MINUTE} words/min\n"
             f"   Actual ratio: {ratio:.1%}\n"
             f"\n"
             f"   Continue anyway? (y/N): "

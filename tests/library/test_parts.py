@@ -2,9 +2,21 @@
 
 import pytest
 
+from audify.utils.constants import MAX_PART_HOURS
 from tests.fixtures.audio import silent_mp3
 from tests.fixtures.capabilities import needs_ffmpeg
 from tests.fixtures.creators import make_creator
+
+
+def test_the_published_split_threshold_is_fourteen_hours():
+    """Pin the threshold, because six user-facing strings restate it.
+
+    audify/text_to_speech.py and audify/audiobook_creator.py write "14 hours"
+    into log lines and messages rather than deriving it from the constant, so
+    moving MAX_PART_HOURS without this test leaves those strings wrong and
+    nothing else notices.
+    """
+    assert MAX_PART_HOURS == 14.0
 
 
 @needs_ffmpeg
