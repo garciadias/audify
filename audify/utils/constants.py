@@ -5,26 +5,48 @@ from pathlib import Path
 MODULE_PATH = Path(__file__).parents[2].resolve()
 OUTPUT_BASE_DIR = MODULE_PATH / "data" / "output"
 
-KEYS_FILE = MODULE_PATH / ".keys"
-_keys_config: dict[str, str] = {}
+# The settings file every setting falls back to, and the variable that names a
+# different one. The file is read when a setting is asked for, not while this
+# module is imported, so a test suite or an application that embeds audify can
+# point at its own file (an empty one, to be sure that nothing in the
+# machine's own file reaches it).
+KEYS_FILE_VARIABLE = "AUDIFY_KEYS_FILE"
+DEFAULT_KEYS_FILE = MODULE_PATH / ".keys"
 
-if KEYS_FILE.exists():
-    with open(KEYS_FILE, "r") as f:
-        for line in f:
-            line = line.strip()
-            if not line or line.startswith("#"):
-                continue
-            if "=" in line:
-                key, _, value = line.partition("=")
-                key = key.strip()
-                value = value.strip()
-                if key and value:
-                    _keys_config[key] = value
+
+def keys_file() -> Path:
+    """The settings file in force: AUDIFY_KEYS_FILE, else the project's own."""
+    named = os.getenv(KEYS_FILE_VARIABLE, "").strip()
+    return Path(named) if named else DEFAULT_KEYS_FILE
+
+
+def keys_config() -> dict[str, str]:
+    """Every ``NAME=value`` in the settings file; nothing when it is absent.
+
+    Blank lines, comments and lines without a value are skipped. The file is
+    parsed on each call: it is a few lines long, and reading it when a setting
+    is asked for is what lets AUDIFY_KEYS_FILE be set after audify has been
+    imported.
+    """
+    path = keys_file()
+    if not path.exists():
+        return {}
+    values: dict[str, str] = {}
+    for line in path.read_text().splitlines():
+        key, _, value = line.strip().partition("=")
+        key = key.strip()
+        value = value.strip()
+        if key and value and not key.startswith("#"):
+            values[key] = value
+    return values
 
 
 def _get_config(key: str, default: str = "") -> str:
     """Get configuration value with priority: env var > .keys file > default."""
-    return os.getenv(key, _keys_config.get(key, default))
+    value = os.getenv(key)
+    if value is not None:
+        return value
+    return keys_config().get(key, default)
 
 
 def _get_first_config(keys: tuple[str, ...], default: str = "") -> str:
@@ -39,8 +61,9 @@ def _get_first_config(keys: tuple[str, ...], default: str = "") -> str:
         value = os.getenv(key)
         if value:
             return value
+    from_file = keys_config()
     for key in keys:
-        value = _keys_config.get(key)
+        value = from_file.get(key)
         if value:
             return value
     return default

@@ -275,10 +275,17 @@ class TestTTSEnvNames:
     KEYS = ("TTS_API_URL", "KOKORO_API_URL")
 
     @pytest.fixture(autouse=True)
-    def _clean(self, monkeypatch):
+    def _clean(self, monkeypatch, tmp_path):
         for name in self.KEYS:
             monkeypatch.delenv(name, raising=False)
-        monkeypatch.setattr(constants, "_keys_config", {})
+        self.keys_file = tmp_path / "run.keys"
+        monkeypatch.setenv(constants.KEYS_FILE_VARIABLE, str(self.keys_file))
+
+    def _write_keys(self, **values):
+        """Put *values* in the keys file this test reads."""
+        self.keys_file.write_text(
+            "".join(f"{name}={value}\n" for name, value in values.items())
+        )
 
     def test_new_name_wins(self, monkeypatch):
         monkeypatch.setenv("TTS_API_URL", "http://new:1/v1")
@@ -289,25 +296,19 @@ class TestTTSEnvNames:
         monkeypatch.setenv("KOKORO_API_URL", "http://old:2/v1")
         assert constants._get_first_config(self.KEYS, "d") == "http://old:2/v1"
 
-    def test_old_name_from_keys_file(self, monkeypatch):
-        monkeypatch.setattr(
-            constants, "_keys_config", {"KOKORO_API_URL": "http://keys:3/v1"}
-        )
+    def test_old_name_from_keys_file(self):
+        self._write_keys(KOKORO_API_URL="http://keys:3/v1")
         assert constants._get_first_config(self.KEYS, "d") == "http://keys:3/v1"
 
     def test_exported_old_name_beats_new_name_in_keys_file(self, monkeypatch):
         """Adopting .keys.example must not override an exported endpoint."""
-        monkeypatch.setattr(
-            constants, "_keys_config", {"TTS_API_URL": "http://localhost:8887/v1"}
-        )
+        self._write_keys(TTS_API_URL="http://localhost:8887/v1")
         monkeypatch.setenv("KOKORO_API_URL", "http://exported:2/v1")
         assert constants._get_first_config(self.KEYS, "d") == "http://exported:2/v1"
 
-    def test_new_name_wins_within_keys_file(self, monkeypatch):
-        monkeypatch.setattr(
-            constants,
-            "_keys_config",
-            {"TTS_API_URL": "http://new:1/v1", "KOKORO_API_URL": "http://old:2/v1"},
+    def test_new_name_wins_within_keys_file(self):
+        self._write_keys(
+            TTS_API_URL="http://new:1/v1", KOKORO_API_URL="http://old:2/v1"
         )
         assert constants._get_first_config(self.KEYS, "d") == "http://new:1/v1"
 

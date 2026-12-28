@@ -65,6 +65,41 @@ def test_an_exported_model_does_not_change_the_llm_client_defaults() -> None:
     assert result.returncode == 0, result.stdout[-2000:]
 
 
+def test_a_keys_file_in_the_environment_does_not_reach_the_suite(
+    tmp_path: Path,
+) -> None:
+    """Every setting falls back to the keys file, so the suite names its own.
+
+    The variable is exported for the child session here; the suite's own
+    conftest must override it before any test module imports audify, or a
+    model named in a keys file decides what the test below sees.
+    """
+    keys = tmp_path / ".keys"
+    keys.write_text("OLLAMA_MODEL=llama3.1\nOLLAMA_API_URL=http://x:1\n")
+    env = {**os.environ, "AUDIFY_KEYS_FILE": str(keys)}
+    target = "tests/test_audiobook_creator.py::TestLLMClient::test_init_default_values"
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+            "--no-cov",
+            target,
+        ],
+        cwd=REPO,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+    assert result.returncode == 0, result.stdout[-2000:]
+
+
 _SWALLOWS_THE_CONNECTION_ERROR = """
 import socket
 

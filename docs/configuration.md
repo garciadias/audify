@@ -12,6 +12,14 @@ Create a `.keys` file in the project root (or your working directory):
 cp .keys.example .keys
 ```
 
+The file is read when a setting is asked for, so `AUDIFY_KEYS_FILE` can name a
+different one (an application that embeds audify, or a test suite that wants
+none of the machine's settings):
+
+```bash
+export AUDIFY_KEYS_FILE=/etc/audify/production.keys
+```
+
 ```ini
 # TTS provider (kokoro, openai, aws, google)
 TTS_PROVIDER=kokoro

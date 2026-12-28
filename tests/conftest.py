@@ -8,6 +8,7 @@ import pytest
 pytest_plugins = ["tests.fixtures.readers", "tests.fixtures.no_network"]
 
 CONSTANTS_MODULE = Path(__file__).parents[1] / "audify" / "utils" / "constants.py"
+EMPTY_KEYS_FILE = Path(__file__).parent / "fixtures" / "empty.keys"
 
 
 def import_time_settings(source: Path = CONSTANTS_MODULE) -> tuple[str, ...]:
@@ -42,6 +43,13 @@ def import_time_settings(source: Path = CONSTANTS_MODULE) -> tuple[str, ...]:
 _import_time_env = pytest.MonkeyPatch()
 for _name in import_time_settings():
     _import_time_env.delenv(_name, raising=False)
+
+# Settings also fall back to the keys file, which no variable can clear: a
+# value in the checkout's own .keys reached the suite whatever the environment
+# said. The suite reads an empty keys file instead, named here, before any
+# test module imports audify. A test that wants one writes it under tmp_path
+# and points AUDIFY_KEYS_FILE at it.
+_import_time_env.setenv("AUDIFY_KEYS_FILE", str(EMPTY_KEYS_FILE))
 
 # litellm resolves its model cost map over HTTPS while it is being imported,
 # and audify.utils.api_config imports litellm, so collecting the suite fetched

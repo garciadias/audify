@@ -53,7 +53,7 @@ from audify.utils.constants import (
     QWEN_TTS_VOICE,
     TTS_API_BASE_URL,
     TTS_MODEL,
-    _keys_config,
+    keys_config,
 )
 
 # google.api_core warns at import time about the running Python's support
@@ -1153,14 +1153,15 @@ class QwenTTSConfig(TTSAPIConfig):
         )
         self.base_url = base_url or QWEN_API_BASE_URL
         self._available_voices: Optional[List[str]] = None
+        from_file = keys_config()
         self.health_timeout = self._parse_positive_int(
             os.getenv("QWEN_HEALTH_TIMEOUT")
-            or _keys_config.get("QWEN_HEALTH_TIMEOUT", "8"),
+            or from_file.get("QWEN_HEALTH_TIMEOUT", "8"),
             default=8,
         )
         self.health_retries = self._parse_positive_int(
             os.getenv("QWEN_HEALTH_RETRIES")
-            or _keys_config.get("QWEN_HEALTH_RETRIES", "3"),
+            or from_file.get("QWEN_HEALTH_RETRIES", "3"),
             default=3,
         )
 
@@ -1483,9 +1484,10 @@ class CommercialAPIConfig(APIConfig):
             "GOOGLE": "GEMINI_API_KEY",
         }
 
+        from_file = keys_config()
         for key_name, env_var in key_mappings.items():
-            if key_name in _keys_config and not os.getenv(env_var):
-                os.environ[env_var] = _keys_config[key_name]
+            if key_name in from_file and not os.getenv(env_var):
+                os.environ[env_var] = from_file[key_name]
 
     def generate(
         self,
