@@ -26,7 +26,19 @@ class TestNarrationHeuristic:
 
     def test_estimate_scales_with_word_count(self):
         # 1500 words at 75 wpm = 20 minutes = 1200 seconds
-        assert estimate_narration_seconds(1500) == pytest.approx(1200)
+        assert estimate_narration_seconds(1500, minimum_minutes=0.5) == pytest.approx(
+            1200
+        )
+
+    def test_the_floor_has_to_be_stated(self):
+        """No default floor: each check says which one it means.
+
+        The old default was half a minute, which two of the three callers did
+        not want, so a caller that forgot the argument got an expectation
+        quietly different from the one it had chosen.
+        """
+        with pytest.raises(TypeError):
+            estimate_narration_seconds(1500)  # type: ignore[call-arg]
 
     def test_minimum_minutes_is_a_floor(self):
         assert estimate_narration_seconds(10, minimum_minutes=0.5) == 30
