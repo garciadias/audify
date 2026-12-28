@@ -447,12 +447,15 @@ class BaseSynthesizer:
         title: Optional[str],
         output_wav_path: Path,
         pause_ms: int = CHAPTER_TITLE_PAUSE_MS,
+        translate_title: bool = True,
     ) -> None:
         """Prepend a spoken *title* followed by a short pause to *output_wav_path*.
 
         Announcing the chapter title (and pausing briefly afterwards) tells the
         listener a new chapter has started. When translation is enabled the
-        title is translated so the announcement matches the narration language.
+        title is translated so the announcement matches the narration language,
+        unless *translate_title* is False because the caller passes a title
+        that is already translated.
 
         Best-effort: any synthesis or audio-processing failure is logged and
         leaves the already-synthesized chapter audio untouched.
@@ -467,7 +470,7 @@ class BaseSynthesizer:
             )
             return
 
-        if self.translate and self.language:
+        if translate_title and self.translate and self.language:
             try:
                 announcement = translate_sentence(
                     sentence=announcement,
