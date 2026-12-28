@@ -65,6 +65,7 @@ CLI_DEFAULT_VOICE = "af_bella"
 # Reasons a run delivers nothing. They are logged, so they read as prose.
 NOT_CONFIGURED = "no Library root is configured"
 INNER_RUN = "it is one file of a directory run"
+DIRECTORY_RUN = "a folder of files is not one book, so it has no Library item"
 
 
 @dataclass(frozen=True)
@@ -262,6 +263,28 @@ class RunSettings:
         return replace(settings, checks=replace(settings.checks, use_graph=use_graph))
 
     @classmethod
+    def for_directory(
+        cls,
+        source: str | Path,
+        *,
+        skip_confirmation: bool = False,
+        **keywords: Any,
+    ) -> "RunSettings":
+        """Settings for a folder of files narrated as one audiobook.
+
+        The same door as :meth:`for_book`, with the one rule a folder adds: a
+        folder of mixed files has no Book key, so it has no Library item
+        identity and Re-publish could never find one. Neither the directory
+        run nor the per file runs inside it deliver anything, whatever
+        Library root is configured; the finished audio stays in the work
+        folder, tagged with the folder's name so a player orders its Parts.
+        """
+        settings = cls.for_book(
+            source, skip_confirmation=skip_confirmation, **keywords
+        )
+        return replace(settings, delivery=NoDelivery(DIRECTORY_RUN))
+
+    @classmethod
     def for_upload(
         cls,
         source: str | Path,
@@ -399,16 +422,18 @@ class RunSettings:
         the scope is the whole file, nothing is asked at a terminal, and no
         quality check of the directory run applies to a single file.
 
-        The delivery is the directory run's as well, which is what happens
-        today: one Library item per file. A folder of articles is not a book,
-        so whether such a run should deliver anything at all, and as what, is
-        the owner's call; until it is made, nothing here changes.
+        It delivers nothing. One file of a folder is a chapter of the
+        directory run's audio, not a book of its own, so publishing it would
+        put half finished items in the library beside the audio nobody asked
+        for; the directory run's own output has no Library identity either
+        (:meth:`for_directory`).
         """
         return replace(
             self,
             source=Path(source),
             work_dir=Path(work_dir).resolve(),
             scope=Scope(),
+            delivery=NoDelivery(INNER_RUN),
             # The thresholds and the services are the directory run's; what
             # it verifies about the whole directory is not asked of one file.
             checks=replace(

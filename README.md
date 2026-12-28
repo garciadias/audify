@@ -306,6 +306,13 @@ The directory mode will:
 - Use the filename as the episode title
 - Combine all episodes into a single M4B audiobook with chapter markers
 - Synthesize the title audio for each episode
+- Name the output after the folder (title and artist tags, and a track number
+  on each Part), so a player shows one album and plays it in order
+
+A folder of mixed files is not one book, so it has no library identity: a
+directory run publishes nothing, and neither do the per file runs inside it,
+whatever `--library-root` or `AUDIFY_LIBRARY_ROOT` says. The finished M4B stays
+in the work folder, where `publish --adopt` can take it later.
 
 ### Two-Stage Workflow
 

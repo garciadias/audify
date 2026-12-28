@@ -455,3 +455,63 @@ class TestInnerRun:
 
         assert parent.source == book
         assert parent.scope.max_chapters == 2
+
+    def test_one_file_of_a_folder_publishes_nothing(
+        self, tmp_path: Path, book: Path
+    ) -> None:
+        """One file is a chapter of the directory run, not a book.
+
+        Every file used to be published as a Library item of its own, which
+        left N half finished books in the library and no item for the audio
+        the run was asked for.
+        """
+        parent = RunSettings.for_book(
+            book, work_dir=tmp_path / "work", library_root=tmp_path / "library"
+        )
+
+        inner = parent.inner_run(
+            source=tmp_path / "article.epub", work_dir=tmp_path / "work" / "temp_001"
+        )
+
+        assert isinstance(inner.delivery, NoDelivery)
+        assert inner.publishes is False
+        assert "directory run" in inner.delivery.reason
+        assert inner.enriches is False
+
+
+class TestDirectoryRun:
+    """A folder of files is narrated as one audiobook and published nowhere."""
+
+    def test_it_publishes_nothing_even_with_a_configured_root(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("AUDIFY_LIBRARY_ROOT", str(tmp_path / "configured"))
+        folder = tmp_path / "articles"
+        folder.mkdir()
+
+        settings = RunSettings.for_directory(folder, work_dir=tmp_path / "work")
+
+        assert isinstance(settings.delivery, NoDelivery)
+        assert settings.publishes is False
+        assert "Library item" in settings.delivery.reason
+
+    def test_it_takes_the_rest_of_the_settings_like_a_book(
+        self, tmp_path: Path
+    ) -> None:
+        folder = tmp_path / "articles"
+        folder.mkdir()
+
+        settings = RunSettings.for_directory(
+            folder,
+            work_dir=tmp_path / "work",
+            voice="pf_dora",
+            task="podcast",
+            mode="process",
+            skip_confirmation=True,
+        )
+
+        assert settings.source == folder
+        assert settings.narration.voice == "pf_dora"
+        assert settings.scripting.task == "podcast"
+        assert settings.mode == "process"
+        assert settings.checks.confirm is False

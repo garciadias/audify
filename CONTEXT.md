@@ -283,7 +283,9 @@ without conditional edges.
   into parts. Every part carries the same title tags and a track number `n/N`, so
   the server plays them in order. The book's one continuous **chapter list**
   (offsets across all parts) lives in `metadata.json`, not only in each part's
-  embedded chapters.
+  embedded chapters. Audio that is not a book (a directory run's output) is
+  tagged from the folder's name instead, by the same rule: a part says what it
+  belongs to and where in it.
 - **Adopt:** Publish applied to an output made before Library items existed
   (`audify publish --adopt`). It needs no new TTS. It pairs the old M4B with
   its Source ebook by Book key, writes tags, `metadata.json` and the Item

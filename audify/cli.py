@@ -707,7 +707,7 @@ def cli(
         )
 
         try:
-            dir_settings = RunSettings.for_book(
+            dir_settings = RunSettings.for_directory(
                 path_str,
                 work_dir=output,
                 language=language,
@@ -724,9 +724,9 @@ def cli(
                 skip_confirmation=confirm,
                 warn_stop=warn_stop,
                 enrich=enrich,
-                # --library-root names where one book is published; a
-                # directory run publishes one item per file, into the
-                # configured root, as it always has.
+                # --library-root names where one book is published, and a
+                # folder of files is not one book: a directory run publishes
+                # nothing, and neither do its per file runs.
             )
             dir_creator = DirectoryAudiobookCreator(settings=dir_settings)
             relocate_log_file(dir_creator.audiobook_path)

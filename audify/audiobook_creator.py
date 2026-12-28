@@ -15,6 +15,7 @@ from audify.library.assembly import (
     assemble_audio,
     chapter_marks,
     episode_tracks,
+    folder_tags,
     missing_episode_numbers,
 )
 from audify.library.catalogue import default_catalogues, lookup_enabled
@@ -2053,6 +2054,9 @@ class DirectoryAudiobookCreator:
                 tracks=tracks,
                 work_dir=self.audiobook_path,
                 name=str(self.file_name),
+                # The folder's name is all this audio has: it names the
+                # output so a player shows one album and plays it in order.
+                tags=folder_tags(self.title),
                 max_part_hours=self.settings.max_part_hours,
             )
         )
