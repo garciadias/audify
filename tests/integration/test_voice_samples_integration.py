@@ -89,6 +89,7 @@ class TestVoiceSamplesIntegration:
                 output_dir=None,
                 llm_model=None,
                 llm_base_url="http://localhost:11434",
+                voice="af_bella",
             )
             mock_synthesizer.synthesize.assert_called_once()
 
