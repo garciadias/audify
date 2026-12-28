@@ -132,11 +132,34 @@ class TestQwenTTSConfig:
         """Test is_available returns False on non-200 status."""
         mock_response = Mock()
         mock_response.status_code = 500
+        mock_response.text = ""
         mock_get.return_value = mock_response
 
         config = QwenTTSConfig()
         assert config.is_available() is False
         assert mock_get.call_count == config.health_retries
+
+    @pytest.mark.parametrize("status_code", [401, 404])
+    @patch("time.sleep")
+    @patch("audify.utils.api_config.requests.get")
+    def test_is_available_stops_on_a_permanent_status(
+        self, mock_get, mock_sleep, status_code
+    ):
+        """A wrong port (404) or a gated endpoint (401) is not retried.
+
+        Those answers will not change, so the probe gives the status to the
+        shared retry policy and gives up on the first attempt, where a 503
+        keeps retrying.
+        """
+        mock_response = Mock()
+        mock_response.status_code = status_code
+        mock_response.text = ""
+        mock_get.return_value = mock_response
+
+        config = QwenTTSConfig()
+        assert config.is_available() is False
+        assert mock_get.call_count == 1
+        mock_sleep.assert_not_called()
 
     @patch("time.sleep")
     @patch("audify.utils.api_config.requests.get")

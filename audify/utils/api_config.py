@@ -1175,14 +1175,20 @@ class QwenTTSConfig(TTSAPIConfig):
 
         Retries through the shared helper so a blip under load does not read
         as "not available"; a server that answers but reports its model as
-        not loaded is treated as transient for the same reason.
+        not loaded is treated as transient for the same reason. A status the
+        helper judges permanent (a 4xx other than 408 or 429) stops the probe
+        on the first attempt.
         """
 
         def _probe() -> bool:
             response = requests.get(self.health_url, timeout=self.health_timeout)
             if response.status_code != 200:
-                raise ProviderResponseError(
-                    f"health check returned HTTP {response.status_code}"
+                # An HTTPError carries the status where _retry_request can
+                # read it, so the shared policy stops on a wrong port (404)
+                # or a gated endpoint (401) instead of retrying it like a 503.
+                raise requests.HTTPError(
+                    f"health check returned HTTP {response.status_code}",
+                    response=response,
                 )
             try:
                 data = response.json()
