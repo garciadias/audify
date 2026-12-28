@@ -955,7 +955,9 @@ def compare(source_file: str, audiobook_file: str, json: bool, verbose: bool):
 @click.option(
     "--narrator",
     default=None,
-    help='Narrator label for adopted books, e.g. "Kokoro (af_bella)".',
+    help='Narrator label for adopted books, e.g. "Kokoro (af_bella)". Taken '
+    "as given, so an older voice no current setting can name is kept; a "
+    "label of another shape is reported and adopted anyway.",
 )
 @click.option(
     "--apply",
@@ -980,12 +982,19 @@ def publish(
     folders keep their scripts and episodes, only the old M4B goes.
     """
     from audify.library.adopt import adopt as run_adopt
+    from audify.library.metadata import looks_like_narrator
     from audify.library.publish import check_separate
 
     try:
         check_separate(library_root, output_dir)
     except ValueError as e:
         raise click.ClickException(str(e))
+    if narrator and not looks_like_narrator(narrator):
+        click.echo(
+            f'Warning: --narrator "{narrator}" does not read as '
+            '"Engine (voice)", the form Audify writes (for example '
+            '"Kokoro (af_bella)"). Adopting it as given.'
+        )
     run_adopt(
         output_dir,
         library_root,

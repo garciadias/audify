@@ -422,6 +422,21 @@ def narrator_label(
     return f"{pretty} ({voice})" if voice else pretty
 
 
+# ``Engine (voice)``: an engine, then a voice in brackets, and nothing else.
+_NARRATOR_LABEL_RE = re.compile(r"^[^()]+\([^()]+\)$")
+
+
+def looks_like_narrator(label: str) -> bool:
+    """Whether *label* has the shape :func:`narrator_label` writes.
+
+    Used to warn about a hand-typed Narrator rather than to refuse one: a
+    book made by an older Audify may genuinely name a voice today's
+    configuration cannot produce, and rebuilding the label from current
+    settings would be a guess.
+    """
+    return bool(_NARRATOR_LABEL_RE.match(label.strip()))
+
+
 def title_from_filename(path: Path) -> str:
     """A readable title from a file name: ``the_wandering-earth`` becomes
     ``The Wandering Earth``. Used only when the source has no title."""

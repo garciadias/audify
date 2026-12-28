@@ -707,7 +707,10 @@ the other is reported as `SKIP` and keeps its M4B. The item records the
 selection read from the folder name. That is a best guess: `--max-chapters`
 is not part of a folder name, so such a run is recorded as the whole book. A
 `metadata.override.json` in the old folder is applied first, so wrong titles
-can be fixed before applying. Once the Library item exists, only the old M4B
+can be fixed before applying. `--narrator` is taken as given, because a book
+made by an older Audify may name a voice no current setting can produce; a
+label that does not read as `Engine (voice)` is reported and adopted anyway.
+Once the Library item exists, only the old M4B
 and `cover.jpg` are removed; the folder keeps its scripts and episodes.
 Outputs with no ebook are published without one and reported. Running it
 again does nothing.

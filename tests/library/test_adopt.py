@@ -284,6 +284,40 @@ def test_cli_refuses_overlapping_folders(tmp_path):
     assert result.exit_code != 0
 
 
+def _adopt_cli(tmp_path: Path, *extra: str):
+    out = tmp_path / "out"
+    out.mkdir(exist_ok=True)
+    return CliRunner().invoke(
+        cli,
+        [
+            "publish",
+            "--adopt",
+            "--output",
+            str(out),
+            "--library-root",
+            str(tmp_path / "lib"),
+            *extra,
+        ],
+    )
+
+
+def test_cli_reports_a_narrator_of_another_shape_and_adopts_it(tmp_path):
+    """A typo in --narrator silently became library data.
+
+    It is still accepted: a book made by an older Audify may name a voice no
+    current setting can produce, so the label is reported, not refused.
+    """
+    reported = _adopt_cli(tmp_path, "--narrator", "kokoro af_bella")
+
+    assert reported.exit_code == 0, reported.output
+    assert "does not read as" in reported.output
+
+    accepted = _adopt_cli(tmp_path, "--narrator", "Kokoro (af_bella)")
+
+    assert accepted.exit_code == 0, accepted.output
+    assert "does not read as" not in accepted.output
+
+
 def test_selection_and_full_run_are_not_parts_of_one_book(tmp_path):
     out = tmp_path / "out"
     for rel in ["f/f.m4b", "f_chapters_2-5/f.m4b"]:
