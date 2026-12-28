@@ -304,6 +304,51 @@ class TestDelivery:
         assert local.publishes is False
 
 
+class TestEnrichment:
+    """Whether the run may spend catalogue and LLM calls on its metadata."""
+
+    def test_a_publishing_run_enriches_by_default(
+        self, tmp_path: Path, book: Path
+    ) -> None:
+        settings = RunSettings.for_book(
+            book, work_dir=tmp_path / "work", library_root=tmp_path / "library"
+        )
+
+        assert settings.enrich_metadata is None
+        assert settings.enriches is True
+
+    def test_a_run_that_publishes_nothing_does_not_enrich_by_default(
+        self, tmp_path: Path, book: Path
+    ) -> None:
+        settings = RunSettings.for_book(book, work_dir=tmp_path / "work")
+
+        assert settings.enriches is False
+
+    def test_enrichment_can_be_asked_for_without_publishing(
+        self, tmp_path: Path, book: Path
+    ) -> None:
+        """The two questions are separate: spend now, publish later."""
+        settings = RunSettings.for_book(
+            book, work_dir=tmp_path / "work", mode="process", enrich=True
+        )
+
+        assert settings.publishes is False
+        assert settings.enriches is True
+
+    def test_a_publishing_run_can_refuse_enrichment(
+        self, tmp_path: Path, book: Path
+    ) -> None:
+        settings = RunSettings.for_book(
+            book,
+            work_dir=tmp_path / "work",
+            library_root=tmp_path / "library",
+            enrich=False,
+        )
+
+        assert settings.publishes is True
+        assert settings.enriches is False
+
+
 class TestScope:
     """The chapters the run asked for, as the Item manifest records them."""
 

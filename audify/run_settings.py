@@ -13,10 +13,13 @@ The value says what the run is *for*, not only which values it was given:
   from other chapters may be replaced) or it does not (:class:`NoDelivery`,
   which carries the reason, so a log line can say why nothing was published).
   There is no nullable library root to forget to pass.
-- :attr:`RunSettings.publishes` and :meth:`RunSettings.selection_label` answer
-  the two questions the creator and the Library modules ask about a run, so
-  they do not have to re-derive them. Metadata enrichment, for instance, is
-  worth its catalogue calls exactly when the run publishes.
+- :attr:`RunSettings.publishes`, :attr:`RunSettings.enriches` and
+  :meth:`RunSettings.selection_label` answer the questions the creator and the
+  Library modules ask about a run, so they do not have to re-derive them.
+  Metadata enrichment is a question of its own ("may I spend catalogue and LLM
+  calls"), which is not the same question as "may I write into the library":
+  it follows the delivery only until the run states it
+  (:attr:`RunSettings.enrich_metadata`).
 
 Where the rules live. Invariants that hold for every run are checked in
 :meth:`RunSettings.__post_init__`: the mode is one of the three the graph
@@ -155,6 +158,12 @@ class RunSettings:
     delivery: Delivery = NoDelivery(NOT_CONFIGURED)
     mode: Mode = "full"
     checks: Checks = field(default_factory=Checks)
+    # Whether Metadata enrichment may spend catalogue and LLM calls on this
+    # run. None means "follow the delivery", which is the default: a run that
+    # publishes an item has somewhere to put the fields, a run that does not
+    # usually wants neither the spend nor the wait. A run that says so either
+    # way is obeyed (``--enrich``/``--no-enrich``).
+    enrich_metadata: Optional[bool] = None
     # Longest single M4B this run writes, in hours; longer books become
     # ordered Parts.
     max_part_hours: float = MAX_PART_HOURS
@@ -172,6 +181,20 @@ class RunSettings:
     def publishes(self) -> bool:
         """Whether this run ends by publishing a Library item."""
         return isinstance(self.delivery, PublishTo)
+
+    @property
+    def enriches(self) -> bool:
+        """Whether Metadata enrichment may run for this run.
+
+        The run's own answer when it gave one, and otherwise the delivery's:
+        a run that publishes fills the item's empty fields, a run that keeps
+        its audio in the work folder spends nothing on them. The global kill
+        switch (``AUDIFY_METADATA_LOOKUP``) is a property of the machine, not
+        of the run, so it is read where the catalogues are.
+        """
+        if self.enrich_metadata is None:
+            return self.publishes
+        return self.enrich_metadata
 
     def selection_label(self) -> Optional[str]:
         """The chapters this run asked for, canonically; None for the book."""
@@ -304,6 +327,7 @@ class RunSettings:
         max_part_hours: float = MAX_PART_HOURS,
         library_root: Optional[str | Path] = None,
         replace_item: bool = False,
+        enrich: Optional[bool] = None,
     ) -> "RunSettings":
         """Settings named one option at a time, with the defaults filled in.
 
@@ -341,6 +365,7 @@ class RunSettings:
             ),
             delivery=_delivery(library_root, replace_item),
             mode=_mode(mode),
+            enrich_metadata=enrich,
             checks=Checks(
                 fidelity_check=fidelity_check,
                 warn_stop=warn_stop,

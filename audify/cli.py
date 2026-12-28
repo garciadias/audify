@@ -353,6 +353,15 @@ def _contains_audio_artifacts(output_path: Path) -> bool:
     "it, such a run is not published and its M4B stays in the work folder.",
 )
 @click.option(
+    "--enrich/--no-enrich",
+    "enrich",
+    default=None,
+    help="Fill the book's empty metadata fields from the public catalogues "
+    "and from the run's LLM. Default: on when the run publishes to "
+    "--library-root, off otherwise. AUDIFY_METADATA_LOOKUP=0 turns both "
+    "lookups off whatever this says.",
+)
+@click.option(
     "--tts-provider",
     "-tp",
     type=click.Choice(AVAILABLE_TTS_PROVIDERS, case_sensitive=False),
@@ -481,6 +490,7 @@ def cli(
     output: str | None,
     library_root: str | None,
     replace_item: bool,
+    enrich: bool | None,
     tts_provider: str,
     task: str,
     prompt_file: str | None,
@@ -713,6 +723,7 @@ def cli(
                 mode=mode,
                 skip_confirmation=confirm,
                 warn_stop=warn_stop,
+                enrich=enrich,
                 # --library-root names where one book is published; a
                 # directory run publishes one item per file, into the
                 # configured root, as it always has.
@@ -781,6 +792,7 @@ def cli(
                 fidelity_check=fidelity_check,
                 library_root=library_root,
                 replace_item=replace_item,
+                enrich=enrich,
             )
             creator = convert_module.get_creator(file_extension, run_settings)
             # The creator names the work folder, so this is the first moment

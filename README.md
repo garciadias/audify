@@ -667,6 +667,14 @@ Small local models can get details of a blurb wrong, so review fields marked
 `llm` in `.audify.json` and correct them in the override. Set
 `AUDIFY_METADATA_LOOKUP=0` to turn both lookups off.
 
+Both rungs run when the run publishes and are skipped when it does not, because
+a run that keeps its audio in the work folder has nothing to fill. Say so
+explicitly with `--enrich` or `--no-enrich`: `--enrich` fills `metadata.json`
+in the work folder (useful before a later `publish --adopt`) without a library
+root, and `--no-enrich` publishes a book with only what the ebook and the
+override say. `AUDIFY_METADATA_LOOKUP=0` still turns both lookups off for every
+run on the machine, whatever the flag says.
+
 Accepted fields: `title`, `subtitle`, `authors`, `narrators`, `series`,
 `genres`, `tags`, `published_date`, `publisher`, `description`, `isbn`,
 `language`.

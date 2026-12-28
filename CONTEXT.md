@@ -189,7 +189,9 @@ without conditional edges.
   never replaced, and rung 2 never replaces rung 1. Every filled field records
   its **provenance**: `override`, `ebook`, the catalogue's name, or `llm`. A
   missing cover is filled by rung 1 only (Open Library, by ISBN). A cover is
-  never generated.
+  never generated. Both rungs are a spend of catalogue and LLM calls, so a run
+  states whether it wants them (`--enrich`/`--no-enrich`); by default a run
+  that publishes does and a run that does not publish does not.
 - **Text-derivable field:** a Book metadata field that the book's own text can
   support: description, genres, tags, and a subtitle shown on the title page.
   Only these may come from LLM inference. **Factual fields** (ISBN, published
