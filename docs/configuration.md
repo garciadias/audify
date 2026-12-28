@@ -171,7 +171,27 @@ when an entry point, the CLI or the REST API, configures logging:
 |----------|---------|-------------|
 | `AUDIFY_VERBOSE` | unset | Set to `1`, `true` or `yes` to also write log records to the console, as `--verbose` does |
 | `AUDIFY_LOG_LEVEL` | `INFO` | Level name (`DEBUG`, `INFO`, `WARNING`, `ERROR`) or number for the `audify` loggers; an unknown value is rejected at startup |
+| `AUDIFY_THIRD_PARTY_LOG_LEVEL` | `WARNING` | The same, for the libraries audify calls (httpx, litellm, urllib3 and the rest); raise it to see what was sent to a provider |
+| `AUDIFY_API_LOG_FILE` | `audify.log` | Path the REST API writes its log file to; the compose service sets it to `/app/logs/audify.log`, mounted on the `api_logs` volume |
 
-Records always go to `audify.log` in the working directory, which rotates at
-10 MB and keeps 3 older files. Importing audify from another application
-configures nothing, so that application keeps its own handlers and levels.
+The two levels are separate because the two questions are:
+`AUDIFY_LOG_LEVEL=DEBUG` asks what audify decided, not what every HTTP request
+header was. A run wanting both sets `AUDIFY_THIRD_PARTY_LOG_LEVEL=DEBUG` too.
+
+### Where the log file is
+
+A command line run starts logging into a temporary directory, because it does
+not yet know the name of its work folder: the creator takes that from the title
+of the book. Once the work folder exists the log is moved into it
+(`<work folder>/audify.log`) and the rest of the run is logged there, next to
+`scripts/` and the M4B. A re-run of the same book appends to the log already in
+the folder.
+
+A run that ends before it has a work folder (a rejected option, a listing, a
+failure while the creator is built) leaves its log in the temporary directory
+and prints the path on stderr, as `Log file: /tmp/audify-log-.../audify.log`.
+
+The REST API has no work folder, so it keeps a file of its own at
+`AUDIFY_API_LOG_FILE`. Every log file rotates at 10 MB and keeps 3 older files.
+Importing audify from another application configures nothing, so that
+application keeps its own handlers and levels.

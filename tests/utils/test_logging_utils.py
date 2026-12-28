@@ -11,13 +11,23 @@ import os
 import pty
 import select
 import sys
+import tempfile
 
 import pytest
 
+from audify.utils import logging_utils
+from audify.utils.constants import (
+    DEFAULT_LOG_FILE,
+    api_log_file_default,
+    third_party_log_level_default,
+)
 from audify.utils.logging_utils import (
     LOGGER_NAME,
     configure_logging,
+    current_log_file,
     get_logger,
+    relocate_log_file,
+    temporary_log_file,
 )
 from audify.utils.progress import LINE_WIDTH
 
@@ -27,13 +37,19 @@ def clean_logging():
     """Run with no handlers installed and restore the process state after.
 
     The session's own handlers would otherwise be inherited (and then kept),
-    which hides what a call under test installed.
+    which hides what a call under test installed. The levels of the
+    libraries audify pins are restored too, because those loggers are
+    global and a test asking them for DEBUG would leave them there.
     """
     root_logger = logging.getLogger()
     audify_logger = logging.getLogger(LOGGER_NAME)
     saved_handlers = root_logger.handlers[:]
     saved_root_level = root_logger.level
     saved_audify_level = audify_logger.level
+    saved_library_levels = {
+        name: logging.getLogger(name).level
+        for name in logging_utils.THIRD_PARTY_LOGGERS
+    }
 
     root_logger.handlers = []
     audify_logger.setLevel(logging.NOTSET)
@@ -45,10 +61,30 @@ def clean_logging():
         root_logger.handlers = saved_handlers
         root_logger.setLevel(saved_root_level)
         audify_logger.setLevel(saved_audify_level)
+        for name, level in saved_library_levels.items():
+            logging.getLogger(name).setLevel(level)
 
 
 def _file_handlers(logger: logging.Logger) -> list[logging.Handler]:
     return [h for h in logger.handlers if isinstance(h, logging.FileHandler)]
+
+
+@pytest.fixture
+def temporary_log_dir(tmp_path, monkeypatch):
+    """Keep the directory a run logs into under the test's own tmp_path.
+
+    The module remembers the directory it made, so the memory is cleared
+    too: a directory an earlier test left behind is not this test's.
+    """
+    made = tmp_path / "run-log"
+    monkeypatch.setattr(logging_utils, "_temporary_log_dir", None)
+
+    def _mkdtemp(*_args, **_kwargs):
+        made.mkdir(exist_ok=True)
+        return str(made)
+
+    monkeypatch.setattr(tempfile, "mkdtemp", _mkdtemp)
+    return made
 
 
 def _console_handlers(logger: logging.Logger) -> list[logging.Handler]:
@@ -261,6 +297,183 @@ class TestConfigureLogging:
 
         with pytest.raises(ValueError, match="AUDIFY_LOG_LEVEL"):
             configure_logging(verbose=False, log_file=tmp_path / "audify.log")
+
+
+class TestTheRunsOwnLogFile:
+    """Where a run's log starts, and where it ends up.
+
+    With no file named, logging used to open ``audify.log`` in whatever
+    directory the command was started from, so running the CLI (or the
+    suite) from a checkout left a log file in it.
+    """
+
+    def test_the_default_log_file_is_in_a_temporary_directory(
+        self, clean_logging, temporary_log_dir, tmp_path, monkeypatch
+    ):
+        monkeypatch.chdir(tmp_path)
+
+        configure_logging(verbose=False)
+
+        assert current_log_file() == temporary_log_dir / "audify.log"
+        assert not (tmp_path / "audify.log").exists()
+
+    def test_records_follow_the_log_into_the_work_folder(
+        self, clean_logging, temporary_log_dir, tmp_path
+    ):
+        """What was logged before the move is kept, and logging continues."""
+        work_folder = tmp_path / "Test Book"
+        configure_logging(verbose=False)
+        logging.getLogger("audify.cli").info("settings reported")
+
+        moved = relocate_log_file(work_folder)
+
+        logging.getLogger("audify.cli").info("chapter 1 synthesized")
+        for handler in _file_handlers(clean_logging):
+            handler.flush()
+
+        assert moved == work_folder / "audify.log"
+        assert "settings reported" in moved.read_text()
+        assert "chapter 1 synthesized" in moved.read_text()
+        assert not (temporary_log_dir / "audify.log").exists()
+
+    def test_a_log_already_in_the_work_folder_is_appended_to(
+        self, clean_logging, temporary_log_dir, tmp_path
+    ):
+        """A resumed run keeps the record of the run before it."""
+        work_folder = tmp_path / "Test Book"
+        work_folder.mkdir()
+        (work_folder / "audify.log").write_text("the earlier run\n")
+        configure_logging(verbose=False)
+        logging.getLogger("audify.cli").info("this run")
+
+        moved = relocate_log_file(work_folder)
+
+        assert moved is not None
+        assert "the earlier run" in moved.read_text()
+        assert "this run" in moved.read_text()
+
+    def test_a_named_log_file_is_never_moved(
+        self, clean_logging, temporary_log_dir, tmp_path
+    ):
+        """The REST API names its own path, so nothing relocates it."""
+        named = tmp_path / "server.log"
+        configure_logging(verbose=False, log_file=named)
+
+        assert temporary_log_file() is None
+        assert relocate_log_file(tmp_path / "elsewhere") is None
+        assert current_log_file() == named
+
+    def test_a_run_that_never_moved_its_log_can_report_it(
+        self, clean_logging, temporary_log_dir
+    ):
+        configure_logging(verbose=False)
+
+        assert temporary_log_file() == temporary_log_dir / "audify.log"
+
+    def test_a_moved_log_is_no_longer_reported_as_left_behind(
+        self, clean_logging, temporary_log_dir, tmp_path
+    ):
+        configure_logging(verbose=False)
+
+        relocate_log_file(tmp_path / "Test Book")
+
+        assert temporary_log_file() is None
+
+
+class TestTheThirdPartyLevel:
+    """The level of the libraries audify calls, which is its own setting.
+
+    ``AUDIFY_LOG_LEVEL=DEBUG`` asks for audify's own reasoning; asking httpx
+    and litellm for theirs at the same time is a different question, so it
+    has a knob of its own.
+    """
+
+    def test_libraries_stay_at_warning_while_audify_debugs(
+        self, clean_logging, tmp_path
+    ):
+        log_file = tmp_path / "audify.log"
+
+        configure_logging(verbose=False, log_file=log_file, level=logging.DEBUG)
+        logging.getLogger("httpx").debug("GET /audio/voices")
+        logging.getLogger("audify.cli").debug("chapter 1 scored 0.42")
+        for handler in _file_handlers(clean_logging):
+            handler.flush()
+
+        written = log_file.read_text()
+        assert "chapter 1 scored 0.42" in written
+        assert "GET /audio/voices" not in written
+
+    def test_the_third_party_level_reaches_the_log_file(
+        self, clean_logging, tmp_path
+    ):
+        """What a library logged lands in the file when it was asked for."""
+        log_file = tmp_path / "audify.log"
+
+        configure_logging(
+            verbose=False, log_file=log_file, third_party_level=logging.DEBUG
+        )
+        logging.getLogger("httpx").debug("GET /audio/voices")
+        logging.getLogger("litellm").debug("POST /chat/completions")
+        for handler in _file_handlers(clean_logging):
+            handler.flush()
+
+        written = log_file.read_text()
+        assert "GET /audio/voices" in written
+        assert "POST /chat/completions" in written
+
+    def test_the_environment_supplies_the_third_party_level(
+        self, clean_logging, tmp_path, monkeypatch
+    ):
+        monkeypatch.setenv("AUDIFY_THIRD_PARTY_LOG_LEVEL", "debug")
+
+        configure_logging(verbose=False, log_file=tmp_path / "audify.log")
+
+        assert logging.getLogger("httpx").isEnabledFor(logging.DEBUG)
+
+    def test_the_default_leaves_libraries_at_warning(
+        self, clean_logging, tmp_path, monkeypatch
+    ):
+        monkeypatch.delenv("AUDIFY_THIRD_PARTY_LOG_LEVEL", raising=False)
+
+        configure_logging(verbose=False, log_file=tmp_path / "audify.log")
+
+        assert third_party_log_level_default() == logging.WARNING
+        assert not logging.getLogger("httpx").isEnabledFor(logging.INFO)
+
+    def test_an_unknown_third_party_level_is_refused(
+        self, clean_logging, tmp_path, monkeypatch
+    ):
+        monkeypatch.setenv("AUDIFY_THIRD_PARTY_LOG_LEVEL", "chatty")
+
+        with pytest.raises(ValueError, match="AUDIFY_THIRD_PARTY_LOG_LEVEL"):
+            configure_logging(verbose=False, log_file=tmp_path / "audify.log")
+
+    def test_a_verbose_run_shows_what_either_level_admitted(
+        self, clean_logging, tmp_path
+    ):
+        """The console handler does not re-filter what the levels allowed."""
+        configure_logging(
+            verbose=True,
+            log_file=tmp_path / "audify.log",
+            level=logging.INFO,
+            third_party_level=logging.DEBUG,
+        )
+
+        assert _console_handlers(clean_logging)[0].level == logging.DEBUG
+
+
+class TestTheApiLogFileSetting:
+    """The path the REST API writes, which no run relocates."""
+
+    def test_the_default_is_the_log_file_name(self, monkeypatch):
+        monkeypatch.delenv("AUDIFY_API_LOG_FILE", raising=False)
+
+        assert api_log_file_default() == DEFAULT_LOG_FILE
+
+    def test_the_environment_names_another_path(self, monkeypatch):
+        monkeypatch.setenv("AUDIFY_API_LOG_FILE", "/var/log/audify/api.log")
+
+        assert api_log_file_default() == "/var/log/audify/api.log"
 
 
 class TestGetLogger:

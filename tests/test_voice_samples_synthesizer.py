@@ -1,12 +1,17 @@
 """Tests for VoiceSamplesSynthesizer class."""
 
+import tempfile
 from pathlib import Path
 from unittest.mock import MagicMock, Mock, mock_open, patch
 
 import pytest
 import requests
 
-from audify.text_to_speech import VoiceSamplesSynthesizer
+from audify.text_to_speech import (
+    VoiceSamplesSynthesizer,
+    voice_sample_combinations,
+)
+from audify.utils.constants import DEFAULT_SPEAKER
 
 
 class TestVoiceSamplesSynthesizer:
@@ -141,6 +146,29 @@ class TestVoiceSamplesSynthesizer:
 
         assert models == ["kokoro"]
         assert voices == ["af_bella", "bf_emma"]
+
+    @patch("requests.get")
+    def test_voices_404_keeps_the_models_already_listed(self, mock_get, synthesizer):
+        """A server with no voice endpoint still has its models reported.
+
+        The listing used to treat the 404 as a failed request and throw away
+        the model list it had already fetched, so the command printed nothing
+        at all against a server that simply does not list voices.
+        """
+        mock_models_response = Mock()
+        mock_models_response.status_code = 200
+        mock_models_response.raise_for_status.return_value = None
+        mock_models_response.json.return_value = {"data": [{"id": "phonon"}]}
+        mock_voices_response = Mock()
+        mock_voices_response.status_code = 404
+        mock_get.side_effect = lambda url, **kwargs: (
+            mock_models_response if "models" in url else mock_voices_response
+        )
+
+        models, voices = synthesizer._get_available_models_and_voices()
+
+        assert models == ["phonon"]
+        assert voices == []
 
     @patch("time.sleep")
     @patch("requests.get")
@@ -495,3 +523,54 @@ class TestVoiceSamplesSynthesizer:
 
             # Should still call finalize despite one file failing
             synthesizer._finalize_m4b.assert_called_once()
+
+
+class TestVoiceSampleCombinations:
+    """Which model and voice pairs the sample listing records."""
+
+    def test_every_model_is_paired_with_every_voice(self):
+        combinations = voice_sample_combinations(
+            ["kokoro", "tts-1"], ["af_bella", "bf_emma"], "af_heart"
+        )
+
+        assert combinations == [
+            ("kokoro", "af_bella"),
+            ("kokoro", "bf_emma"),
+            ("tts-1", "af_bella"),
+            ("tts-1", "bf_emma"),
+        ]
+
+    def test_a_server_listing_no_voices_falls_back_to_the_configured_one(
+        self, caplog
+    ):
+        """Models still get one sample each, spoken by the run's own voice."""
+        combinations = voice_sample_combinations(["phonon"], [], "af_heart")
+
+        assert combinations == [("phonon", "af_heart")]
+        assert "af_heart" in caplog.text
+
+    def test_no_models_leaves_nothing_to_sample(self):
+        assert voice_sample_combinations([], [], "af_heart") == []
+
+
+@pytest.fixture
+def build_synthesizer(tmp_path, monkeypatch):
+    """Build real synthesizers whose directories stay under tmp_path."""
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.setattr(tempfile, "mkdtemp", lambda *a, **k: str(scratch))
+
+    def build(**kwargs):
+        return VoiceSamplesSynthesizer(output_dir=tmp_path / "out", **kwargs)
+
+    return build
+
+
+class TestConfiguredVoice:
+    """The voice a listing falls back to."""
+
+    def test_the_named_voice_is_the_one_sampled(self, build_synthesizer):
+        assert build_synthesizer(voice="af_heart").voice == "af_heart"
+
+    def test_naming_none_uses_the_speech_layer_default(self, build_synthesizer):
+        assert build_synthesizer().voice == DEFAULT_SPEAKER

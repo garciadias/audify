@@ -29,6 +29,15 @@ def _response(status_code=200, payload=None):
     return response
 
 
+def _non_object_response(payload):
+    """A 200 whose JSON body is exactly *payload*, object or not."""
+    response = Mock()
+    response.status_code = 200
+    response.raise_for_status.return_value = None
+    response.json.return_value = payload
+    return response
+
+
 class TestParseVoiceList:
     def test_object_voices_use_id(self):
         voices = [
@@ -242,6 +251,24 @@ class TestKokoroEndpoints:
         assert config.get_available_voices() == []
         assert config.get_available_voices() == []
         assert mock_get.call_count == 2
+
+    @pytest.mark.parametrize("body", [None, ["af_bella"], "af_bella", 7])
+    @patch("audify.utils.api_config.requests.get")
+    def test_a_voice_list_that_is_not_an_object_is_no_voices(
+        self, mock_get, caplog, body
+    ):
+        """A null, an array or a bare string is an unusable answer, not a crash.
+
+        Reading the voices field straight off the parsed body raised an
+        AttributeError out of a method whose callers expect a list.
+        """
+        mock_get.return_value = _non_object_response(body)
+        config = KokoroTTSConfig(base_url="http://host/v1/audio")
+
+        with caplog.at_level("WARNING", logger="audify.utils.api_config"):
+            assert config.get_available_voices() == []
+
+        assert "non-object body" in caplog.text
 
     @patch("audify.utils.api_config.requests.get")
     def test_available_via_voices(self, mock_get):

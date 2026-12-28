@@ -958,6 +958,25 @@ class PdfSynthesizer(BaseSynthesizer):
             raise
 
 
+def voice_sample_combinations(
+    models: List[str], voices: List[str], fallback_voice: str
+) -> List[Tuple[str, str]]:
+    """Pair every model with every voice, or with *fallback_voice*.
+
+    A speech server that lists models but has no voice endpoint leaves the
+    listing with no voice to sample. The models it did list are still worth
+    hearing, so each is sampled once with the voice the run is configured
+    with instead of reporting nothing at all.
+    """
+    if models and not voices:
+        logger.warning(
+            f"The speech API lists no voices; sampling {len(models)} "
+            f"model(s) with the configured voice '{fallback_voice}'"
+        )
+        return [(model, fallback_voice) for model in models]
+    return [(model, voice) for model in models for voice in voices]
+
+
 class VoiceSamplesSynthesizer:
     """Synthesizer for creating voice samples with all available combinations."""
 
@@ -970,12 +989,16 @@ class VoiceSamplesSynthesizer:
         output_dir: Optional[str | Path] = None,
         llm_model: Optional[str] = None,
         llm_base_url: Optional[str] = None,
+        voice: Optional[str] = None,
     ):
         self.language = language
         self.translate = translate
         self.llm_model = llm_model
         self.llm_base_url = llm_base_url
         self.max_samples = max_samples
+        #: Sampled against a server that lists no voices of its own; the
+        #: speech layer's own configured voice when the caller named none.
+        self.voice = voice or DEFAULT_SPEAKER
         self.sample_text = sample_text or (
             "Bean on bread is a simple yet delightful snack."
             "Hello, this is a sample of the text-to-speech synthesis. "
@@ -998,43 +1021,40 @@ class VoiceSamplesSynthesizer:
         self.metadata_path = self.output_path / "voice_samples_metadata.txt"
 
     def _get_available_models_and_voices(self) -> Tuple[List[str], List[str]]:
-        """Get available models and voices from Kokoro API."""
+        """Get available models and voices from the speech API.
+
+        A server that lists models but answers 404 on its voice endpoint
+        (Ollama's TTS has no ``/audio/voices``) still reports its models:
+        the voice list comes back empty and the listing samples those models
+        with the configured voice.
+        """
         from audify.utils.api_config import (
             KokoroTTSConfig,
             ProviderRequestError,
             _retry_request,
-            parse_voice_list,
         )
 
         api_config = KokoroTTSConfig()
 
-        def _fetch():
+        def _fetch_models() -> List[str]:
             models_response = requests.get(api_config.models_url, timeout=10)
             models_response.raise_for_status()
             models_data = models_response.json().get("data", [])
-            models = sorted(
-                [m.get("id") for m in models_data if "id" in m]
-            )
-
-            voices_response = requests.get(
-                api_config.voices_url, timeout=10
-            )
-            voices_response.raise_for_status()
-            voices_data = voices_response.json().get("voices", [])
-            voices = sorted(parse_voice_list(voices_data))
-
-            logger.info(
-                f"Found {len(models)} models and {len(voices)} voices"
-            )
-            return models, voices
+            return sorted([m.get("id") for m in models_data if "id" in m])
 
         try:
-            return _retry_request(
-                _fetch,
+            models = _retry_request(
+                _fetch_models,
                 api_name=f"Kokoro API ({tts_api_base_url_default()})",
             )
         except ProviderRequestError:
             return [], []
+
+        # The provider configuration owns what a 404 from the voice endpoint
+        # means, so both paths read it the same way.
+        voices = sorted(api_config.get_available_voices())
+        logger.info(f"Found {len(models)} models and {len(voices)} voices")
+        return models, voices
 
     def _create_sample_for_combination(
         self, model: str, voice: str, chapter_index: int
@@ -1195,14 +1215,14 @@ class VoiceSamplesSynthesizer:
         # Get available models and voices
         models, voices = self._get_available_models_and_voices()
 
-        if not models or not voices:
-            logger.error("No models or voices available. Cannot create samples.")
+        if not models:
+            logger.error("No models available. Cannot create samples.")
             return self.final_m4b_path
 
         # Create all combinations
-        model_voice_combinations = [
-            (model, voice) for model in models for voice in voices
-        ]
+        model_voice_combinations = voice_sample_combinations(
+            models, voices, self.voice
+        )
 
         # Limit samples if max_samples is specified
         if self.max_samples and len(model_voice_combinations) > self.max_samples:

@@ -9,6 +9,7 @@ the branches can be shown not to change what a user sees.
 
 import logging
 import os
+import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -18,7 +19,7 @@ import pytest
 from click.testing import CliRunner, Result
 
 from audify.cli import cli
-from audify.utils import progress
+from audify.utils import logging_utils, progress
 from audify.utils.constants import ollama_model_default, tts_provider_default
 
 WIDTH = 80
@@ -33,12 +34,47 @@ NO_ARTIFACTS_MESSAGE = (
 
 
 @pytest.fixture(autouse=True)
-def pinned_runtime(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Pin the terminal width and keep audify.log out of the repository."""
+def pinned_runtime(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> Iterator[Path]:
+    """Pin the terminal width and the directory the run's log starts in.
+
+    A run logs into a temporary directory until its work folder exists, so
+    the directory is pinned under tmp_path here and the file handler of an
+    earlier run is taken off the root logger: with one still installed, this
+    run would keep writing to the file that run opened and never open its
+    own.
+    """
     monkeypatch.setattr(
         os, "get_terminal_size", lambda *args: os.terminal_size((WIDTH, 24))
     )
     monkeypatch.chdir(tmp_path)
+
+    log_dir = tmp_path / "run-log"
+    monkeypatch.setattr(logging_utils, "_temporary_log_dir", None)
+
+    def _mkdtemp(*_args: object, **_kwargs: object) -> str:
+        log_dir.mkdir(exist_ok=True)
+        return str(log_dir)
+
+    monkeypatch.setattr(tempfile, "mkdtemp", _mkdtemp)
+
+    root_logger = logging.getLogger()
+    inherited = [
+        h for h in root_logger.handlers if isinstance(h, logging.FileHandler)
+    ]
+    for handler in inherited:
+        root_logger.removeHandler(handler)
+    try:
+        yield log_dir
+    finally:
+        for handler in [
+            h for h in root_logger.handlers if isinstance(h, logging.FileHandler)
+        ]:
+            root_logger.removeHandler(handler)
+            handler.close()
+        for handler in inherited:
+            root_logger.addHandler(handler)
 
 
 @pytest.fixture(autouse=True)
@@ -100,12 +136,25 @@ def _empty_output(tmp_path: Path) -> Path:
     return output
 
 
+def _work_folder() -> Path:
+    """A real work folder for a stand-in creator to name.
+
+    The CLI moves the run's log into the folder the creator named, which a
+    bare ``Mock`` answers with another mock.
+    """
+    folder = Path("work")
+    folder.mkdir(exist_ok=True)
+    return folder
+
+
 def _run_file(args: list[str], creator: Mock) -> Result:
+    creator.audiobook_path = _work_folder()
     with patch("audify.convert.get_creator", return_value=creator):
         return CliRunner().invoke(cli, args)
 
 
 def _run_directory(args: list[str], creator: Mock) -> Result:
+    creator.audiobook_path = _work_folder()
     with patch("audify.cli.DirectoryAudiobookCreator", return_value=creator):
         return CliRunner().invoke(cli, args)
 
@@ -631,3 +680,51 @@ def test_directory_run_keeps_a_creator_click_error_on_the_logging_arm(
         ]
     )
     assert result.stderr == ""
+
+
+def test_single_file_run_keeps_its_log_in_the_work_folder(tmp_path: Path) -> None:
+    """The run's log moves into the work folder and is not reported as stray.
+
+    A run used to write audify.log into the directory it was started from,
+    which is the one thing left that made a run depend on where it ran.
+    """
+    book = _book(tmp_path)
+    output = _output_with_m4b(tmp_path)
+    creator = Mock()
+    creator.synthesize.return_value = str(output)
+
+    result = _run_file([str(book)], creator)
+
+    assert result.exit_code == 0
+    assert "Log file:" not in result.output
+    assert (tmp_path / "work" / "audify.log").exists()
+    assert not (tmp_path / "audify.log").exists()
+
+
+def test_directory_run_keeps_its_log_in_the_output_folder(tmp_path: Path) -> None:
+    """A directory run moves the log into the folder of the directory run."""
+    directory = _book_directory(tmp_path)
+    output = _output_with_m4b(tmp_path)
+    creator = Mock()
+    creator.synthesize.return_value = str(output)
+
+    result = _run_directory([str(directory)], creator)
+
+    assert result.exit_code == 0
+    assert (tmp_path / "work" / "audify.log").exists()
+
+
+def test_a_run_without_a_work_folder_reports_where_its_log_is(
+    tmp_path: Path, pinned_runtime: Path
+) -> None:
+    """A run that fails before the creator exists says where its records are."""
+    book = _book(tmp_path)
+
+    with patch(
+        "audify.convert.get_creator", side_effect=RuntimeError("no reader")
+    ):
+        result = CliRunner().invoke(cli, [str(book)])
+
+    assert result.exit_code == 1
+    assert result.stderr == f"Log file: {pinned_runtime / 'audify.log'}\n"
+    assert "no reader" in (pinned_runtime / "audify.log").read_text()

@@ -41,7 +41,11 @@ from audify.utils.constants import (
     tts_model_default,
     tts_provider_default,
 )
-from audify.utils.logging_utils import configure_logging
+from audify.utils.logging_utils import (
+    configure_logging,
+    relocate_log_file,
+    temporary_log_file,
+)
 from audify.utils.text import get_file_extension
 
 
@@ -87,9 +91,9 @@ class SubcommandAwareGroup(click.Group):
 
 # Suppress verbose output from external libraries
 warnings.filterwarnings("ignore", category=UserWarning)
-logging.getLogger("litellm").setLevel(logging.WARNING)
-logging.getLogger("httpx").setLevel(logging.WARNING)
-logging.getLogger("urllib3").setLevel(logging.WARNING)
+# The level of the libraries audify calls is a setting of its own
+# (AUDIFY_THIRD_PARTY_LOG_LEVEL), applied by configure_logging; pinning them
+# here would have importing the CLI change how the importing process logs.
 
 # Ignore UserWarning from pkg_resources about package metadata
 warnings.filterwarnings("ignore", category=UserWarning, module="pkg_resources")
@@ -98,6 +102,20 @@ try:
     __version__ = importlib.metadata.version("audify-cli")
 except importlib.metadata.PackageNotFoundError:
     __version__ = "0.1.0"
+
+
+def _report_stray_log() -> None:
+    """Say where the log is when a run ended before it had a work folder.
+
+    A run writes to a temporary directory until its work folder exists and
+    the log moves in there; a run that never gets that far (a rejected
+    option, a listing, a failure while the creator is built) would otherwise
+    leave its records in a directory nobody can guess. A log with no records
+    in it is not worth a line.
+    """
+    stray = temporary_log_file()
+    if stray is not None and stray.exists() and stray.stat().st_size:
+        click.echo(f"Log file: {stray}", err=True)
 
 
 def _report_settings(
@@ -487,6 +505,7 @@ def cli(
     path_str = path
 
     configure_logging(verbose=verbose)
+    ctx.call_on_close(_report_stray_log)
     logger = logging.getLogger(__name__)
 
     try:
@@ -550,6 +569,7 @@ def cli(
             output_dir=output,
             llm_model=llm_model,
             llm_base_url=llm_base_url,
+            voice=voice,
         )
         synthesizer.synthesize()
         return
@@ -698,6 +718,7 @@ def cli(
                 # configured root, as it always has.
             )
             dir_creator = DirectoryAudiobookCreator(settings=dir_settings)
+            relocate_log_file(dir_creator.audiobook_path)
             _finish_run(
                 Path(dir_creator.synthesize()),
                 mode,
@@ -762,6 +783,9 @@ def cli(
                 replace_item=replace_item,
             )
             creator = convert_module.get_creator(file_extension, run_settings)
+            # The creator names the work folder, so this is the first moment
+            # the run has somewhere of its own to keep its log.
+            relocate_log_file(creator.audiobook_path)
             if graph:
                 from audify.qa.graph import run_graph
 
