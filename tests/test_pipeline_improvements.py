@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, Mock, patch
 import pytest
 
 from audify.audiobook_creator import AudiobookCreator, _env_flag
+from audify.run_settings import RunSettings
 
 
 # ---------------------------------------------------------------------------
@@ -423,25 +424,17 @@ class TestSynthesizeEpisodeError:
 # ---------------------------------------------------------------------------
 class TestModeValidation:
     def test_invalid_mode_raises(self):
-        with patch(
-            "audify.audiobook_creator.EpubReader"
-        ) as mock_reader_cls, patch(
-            "audify.audiobook_creator.BaseSynthesizer.__init__",
-            return_value=None,
-        ):
-            mock_reader = MagicMock()
-            mock_reader.get_language.return_value = "en"
-            mock_reader.title = "Test"
-            mock_reader_cls.return_value = mock_reader
+        """A creator cannot hold a mode the graph cannot dispatch on.
 
+        The settings refuse it, which is before the source is even opened.
+        """
+        with patch("audify.audiobook_creator.EpubReader") as mock_reader_cls:
             with pytest.raises(ValueError, match="Invalid mode 'bogus'"):
                 AudiobookCreator(
-                    path="test.epub",
-                    language="en",
-                    voice="af_bella",
-                    model_name="kokoro",
-                    mode="bogus",
+                    settings=RunSettings.from_options("test.epub", mode="bogus")
                 )
+
+            mock_reader_cls.assert_not_called()
 
 
 # ---------------------------------------------------------------------------

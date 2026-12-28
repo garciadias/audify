@@ -86,9 +86,9 @@ def test_a_book_within_the_limit_is_one_m4b_with_its_chapters(tmp_path):
 def test_a_book_over_the_limit_becomes_ordered_parts(tmp_path, monkeypatch):
     """Over the limit: numbered Parts, each tagged n/N, and no whole book file."""
     # Five seconds of Part: the first two Episodes fit, the third does not.
-    monkeypatch.setattr("audify.audiobook_creator.MAX_PART_HOURS", 5 / 3600)
     creator = make_creator(
         tmp_path,
+        max_part_hours=5 / 3600,
         episodes_path=_episodes(tmp_path, 2, 2, 2),
         chapter_titles=["One", "Two", "Three"],
     )

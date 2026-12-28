@@ -8,10 +8,11 @@ import pytest
 pytest_plugins = ["tests.fixtures.readers", "tests.fixtures.no_network"]
 
 CONSTANTS_MODULE = Path(__file__).parents[1] / "audify" / "utils" / "constants.py"
+EMPTY_KEYS_FILE = Path(__file__).parent / "fixtures" / "empty.keys"
 
 
 def import_time_settings(source: Path = CONSTANTS_MODULE) -> tuple[str, ...]:
-    """Name every variable that ``audify.utils.constants`` reads on import.
+    """Name every variable ``audify.utils.constants`` reads from the shell.
 
     The names are read from the module's source, not from a list kept here, so
     a setting added to the module is cleared without anyone remembering to add
@@ -34,14 +35,22 @@ def import_time_settings(source: Path = CONSTANTS_MODULE) -> tuple[str, ...]:
     return tuple(dict.fromkeys(names))
 
 
-# The settings above are read once, when the constants module is imported, and
-# some are then captured as default arguments (LLMClient's model and URL). A
-# per-test fixture runs too late for those, so they are removed here, while
-# pytest loads this file and before any test module imports audify. The
-# environment is restored when the session ends.
+# Some of the settings above are read while the constants module is imported,
+# and a few of those are then captured as default arguments. A per-test
+# fixture runs too late for them, so they are removed here, while pytest loads
+# this file and before any test module imports audify; the ones a run reads
+# when it starts are removed with them, so no test depends on the developer's
+# shell either. The environment is restored when the session ends.
 _import_time_env = pytest.MonkeyPatch()
 for _name in import_time_settings():
     _import_time_env.delenv(_name, raising=False)
+
+# Settings also fall back to the keys file, which no variable can clear: a
+# value in the checkout's own .keys reached the suite whatever the environment
+# said. The suite reads an empty keys file instead, named here, before any
+# test module imports audify. A test that wants one writes it under tmp_path
+# and points AUDIFY_KEYS_FILE at it.
+_import_time_env.setenv("AUDIFY_KEYS_FILE", str(EMPTY_KEYS_FILE))
 
 # litellm resolves its model cost map over HTTPS while it is being imported,
 # and audify.utils.api_config imports litellm, so collecting the suite fetched

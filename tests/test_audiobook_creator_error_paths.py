@@ -5,11 +5,8 @@ import tempfile
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from audify.audiobook_creator import (
-    AudiobookCreator,
-    DirectoryAudiobookCreator,
-    LLMClient,
-)
+from audify.audiobook_creator import AudiobookCreator, LLMClient
+from tests.fixtures.creators import make_directory_creator
 
 
 class TestAudiobookCreatorOutputDirCreation:
@@ -22,9 +19,7 @@ class TestAudiobookCreatorOutputDirCreation:
             output_dir = Path(tmpdir) / "new_output"
             assert not output_dir.exists()
 
-            DirectoryAudiobookCreator(
-                directory_path=tmpdir, output_dir=str(output_dir)
-            )
+            make_directory_creator(tmpdir, work_dir=str(output_dir))
 
             assert output_dir.exists()
 
@@ -71,9 +66,7 @@ class TestDirectoryCreatorProcessSingleFileNoEpisodes:
     def test_no_episodes_generated(self, mock_epub_creator, mock_base_synth):
         """Test _process_single_file returns None when no episodes (lines 981-982)."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            creator = DirectoryAudiobookCreator(
-                directory_path=tmpdir, output_dir=tmpdir
-            )
+            creator = make_directory_creator(tmpdir, work_dir=tmpdir)
 
             test_file = Path(tmpdir) / "test.epub"
             test_file.touch()
@@ -102,9 +95,7 @@ class TestDirectoryCreatorTitleAudioHandling:
     ):
         """Test _process_single_file with title audio present (lines 992-998)."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            creator = DirectoryAudiobookCreator(
-                directory_path=tmpdir, output_dir=tmpdir
-            )
+            creator = make_directory_creator(tmpdir, work_dir=tmpdir)
 
             test_file = Path(tmpdir) / "test.epub"
             test_file.touch()
@@ -146,9 +137,7 @@ class TestDirectoryCreatorTitleAudioHandling:
     ):
         """Test _process_single_file when title audio load fails (lines 997-998)."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            creator = DirectoryAudiobookCreator(
-                directory_path=tmpdir, output_dir=tmpdir
-            )
+            creator = make_directory_creator(tmpdir, work_dir=tmpdir)
 
             test_file = Path(tmpdir) / "test.epub"
             test_file.touch()
@@ -192,9 +181,7 @@ class TestDirectoryCreatorTextFileTranslationFallback:
     ):
         """Test translation falls back to original on exception (lines 1057-1064)."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            creator = DirectoryAudiobookCreator(
-                directory_path=tmpdir, output_dir=tmpdir, translate="es"
-            )
+            creator = make_directory_creator(tmpdir, work_dir=tmpdir, translate="es")
 
             test_file = Path(tmpdir) / "test.txt"
             test_file.write_text("Hello world. This is a test.")
@@ -241,9 +228,7 @@ class TestDirectoryCreatorTextFileTitleAudio:
     ):
         """Test _process_text_file with title audio (lines 1073-1075)."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            creator = DirectoryAudiobookCreator(
-                directory_path=tmpdir, output_dir=tmpdir
-            )
+            creator = make_directory_creator(tmpdir, work_dir=tmpdir)
 
             test_file = Path(tmpdir) / "test.txt"
             test_file.write_text("Test content for audiobook creation.")
@@ -287,7 +272,7 @@ class TestDirectoryCreatorCleanTextHTML:
     def test_clean_text_with_html(self, mock_exists, mock_mkdir, mock_base_synth):
         """Test _clean_text_for_audiobook strips HTML tags (line 1098)."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            creator = DirectoryAudiobookCreator(directory_path=tmpdir)
+            creator = make_directory_creator(tmpdir)
 
             html_text = "<p>This is <b>bold</b> text</p>"
             cleaned = creator._clean_text_for_audiobook(html_text)
@@ -305,9 +290,7 @@ class TestDirectoryCreatorSetupPathsExistingDir:
         """Test _setup_paths creates output_base_dir (lines 876-877)."""
         with tempfile.TemporaryDirectory() as tmpdir:
             output_dir = Path(tmpdir) / "deep" / "nested" / "output"
-            DirectoryAudiobookCreator(
-                directory_path=tmpdir, output_dir=str(output_dir)
-            )
+            make_directory_creator(tmpdir, work_dir=str(output_dir))
             assert output_dir.exists()
 
 
