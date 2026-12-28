@@ -502,6 +502,10 @@ A book already in progress under a work folder whose name is longer than
 under the shortened name on the next run, and the old folder stays behind
 with its finished episodes; rename it (or move its episodes) before that
 run if you want the book to resume rather than start over.
+The same applies to a stem that mixes non-Latin and Latin words, such as
+`三体 Evo.epub`: earlier versions dropped the non-Latin letters and wrote to
+`evo/`, and the book now uses `三体_evo/`, so rename the old folder (or move
+its episodes) before the next run.
 If an older run wrote episodes directly under the output root or into a
 shared folder, check which book they belong to before moving them.
 
