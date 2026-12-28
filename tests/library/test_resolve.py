@@ -439,7 +439,7 @@ def test_both_entry_points_read_one_override_in_one_work_directory(tmp_path):
     out = tmp_path / "out"
     _write_override(out / get_file_name_title("A Ordem do Capital"))
 
-    creator = make_creator(tmp_path, source=source, output_dir=out)
+    creator = make_creator(tmp_path, source=source, work_dir=out)
     synthesizer = EpubSynthesizer(path=source, output_dir=out, confirm=False)
 
     assert creator.audiobook_path == synthesizer.audiobook_path
