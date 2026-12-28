@@ -94,6 +94,20 @@ book fits inside the duration limit, otherwise ordered Parts, each carrying
 the book's tags and its track number. Returns the Parts, the book's one
 continuous chapter list and what failed; publishing is the caller's step.
 
+### QA pipeline (`audify/qa/`)
+
+`run_graph(creator)` drives a creator through the LangGraph pipeline
+(`docs/graph.md` has the topology). What it needs from a creator is declared
+in `audify/qa/creator.py` as the `QaCreator` Protocol: the eighteen members
+every node reads or sets without a default. Nothing inherits from it; the
+graph's state types its `creator` field as the Protocol, so the type checker
+catches a node reading something no creator has. A dozen further names
+(`mode`, `fidelity_check`, `wer_threshold`, `llm_client`, `stt_client` and
+the rest) are read through `getattr` with a default and are deliberately not
+in the Protocol, so a creator without them still runs. `AudiobookCreator`
+satisfies the interface; `DirectoryAudiobookCreator` does not and is narrated
+by its own path.
+
 ## External Services
 
 Configured via `docker-compose.yml`:

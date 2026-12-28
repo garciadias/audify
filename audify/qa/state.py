@@ -8,13 +8,13 @@ from typing_extensions import Literal, TypeAlias, TypedDict
 if TYPE_CHECKING:
     # Only imported for type-checkers; the runtime field is kept as ``Any``
     # because LangGraph resolves TypedDict annotations via
-    # ``typing.get_type_hints``, which would fail on a forward reference to
-    # ``AudiobookCreator`` (importing it at runtime here causes a cycle).
+    # ``typing.get_type_hints``, and a Protocol in a TypedDict field is not
+    # something it needs to resolve at runtime.
     # The graph pipeline only operates on single-file creators; directory
     # processing has its own non-graph path (see audify/cli.py).
-    from audify.audiobook_creator import AudiobookCreator
+    from audify.qa.creator import QaCreator
 
-    CreatorT: TypeAlias = AudiobookCreator
+    CreatorT: TypeAlias = QaCreator
 else:
     CreatorT = Any
 
@@ -65,10 +65,11 @@ class GraphState(TypedDict):
     their own slots lazily as they fire.
     """
 
-    # ``CreatorT`` is ``Any`` at runtime (LangGraph evaluates this) and
-    # ``AudiobookCreator`` under mypy, so node bodies still get attribute-level
-    # type checking when annotated against this state. Directory processing
-    # does not flow through the graph, so a union is not needed here.
+    # ``CreatorT`` is ``Any`` at runtime (LangGraph evaluates this) and the
+    # ``QaCreator`` Protocol under mypy, so node bodies get attribute-level
+    # type checking against the declared interface rather than against one
+    # concrete class. Directory processing does not flow through the graph,
+    # so a union is not needed here.
     creator: CreatorT
     chapters: list[str]
     chapter_titles: list[str]

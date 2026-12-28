@@ -130,6 +130,10 @@ without conditional edges.
 - **Graph state:** the shared object LangGraph carries between nodes and across
   back-edges — per-chapter retry budget, best-so-far WER, and the flags that
   feed the final quality report.
+- **Creator interface:** what the graph needs from the creator it drives,
+  declared as the `QaCreator` Protocol in `audify/qa/creator.py`. Required
+  members are the ones a node reads or sets without a default; names read
+  through `getattr` with a default stay optional and out of it.
 
 ## Library delivery
 
