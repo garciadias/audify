@@ -15,7 +15,7 @@ from audify.library.assembly import (
     chapter_marks,
 )
 from audify.utils.audio import AudioProcessor
-from tests.fixtures.audio import aac_track, m4b_tags, silent_mp3
+from tests.fixtures.audio import aac_track, bit_rate, m4b_tags, silent_mp3, tone_mp3
 from tests.fixtures.capabilities import needs_ffmpeg
 
 
@@ -33,6 +33,16 @@ def _tracks(tmp_path, *titled_durations) -> list:
     audio.mkdir(parents=True, exist_ok=True)
     return [
         Track(silent_mp3(audio / f"track_{index:03d}.mp3", seconds), title)
+        for index, (title, seconds) in enumerate(titled_durations, start=1)
+    ]
+
+
+def _audible_tracks(tmp_path, *titled_durations) -> list:
+    """The same, with real sound in it, so the encoding density is readable."""
+    audio = tmp_path / "audible"
+    audio.mkdir(parents=True, exist_ok=True)
+    return [
+        Track(tone_mp3(audio / f"track_{index:03d}.mp3", seconds), title)
         for index, (title, seconds) in enumerate(titled_durations, start=1)
     ]
 
@@ -110,6 +120,36 @@ def test_a_long_book_becomes_ordered_parts(tmp_path):
     )
     assert not list(work.glob("chapters_part*.txt"))
     assert not list(work.glob("*.tmp.m4b"))
+
+
+@needs_ffmpeg
+def test_every_part_is_as_dense_as_a_book_that_fits_in_one_file(tmp_path):
+    """A long book is not encoded more thinly than a short one."""
+    tracks = _audible_tracks(tmp_path, ("One", 2), ("Two", 2), ("Three", 2))
+    whole = tmp_path / "whole"
+    whole.mkdir()
+    split = tmp_path / "split"
+    split.mkdir()
+
+    one_file = assemble_audio(
+        AssemblyRequest(tracks=tracks, work_dir=whole, name="a_book")
+    )
+    parts = assemble_audio(
+        AssemblyRequest(
+            tracks=tracks,
+            work_dir=split,
+            name="a_book",
+            # Five seconds of Part: the first two tracks fit, the third does not.
+            max_part_hours=5 / 3600,
+        )
+    )
+
+    assert len(parts.parts) == 2
+    reference = bit_rate(one_file.parts[0])
+    assert [bit_rate(part) for part in parts.parts] == [
+        pytest.approx(reference, rel=0.2),
+        pytest.approx(reference, rel=0.2),
+    ]
 
 
 @needs_ffmpeg

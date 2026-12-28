@@ -38,12 +38,9 @@ logger = logging.getLogger(__name__)
 # when ffprobe is unavailable. A Part's chapter file is a working file.
 WHOLE_BOOK_METADATA = "chapters.txt"
 
-# Audio density. A book that fits in one file is encoded at 64 kbps while a
-# book cut into Parts is encoded at 40 kbps, so today a book's quality
-# depends on its length. Both values live here, in one place, until one of
-# them is chosen.
-WHOLE_BOOK_BITRATE = "64k"
-PART_BITRATE = "40k"
+# Audio density. One bitrate for a book that fits in one file and for every
+# Part of a longer book, so a book's quality does not depend on its length.
+M4B_BITRATE = "64k"
 
 
 class PartTags(Protocol):
@@ -90,8 +87,7 @@ class AssemblyRequest:
         tags: the book's global tags, asked once per Part.
         cover: the image to attach, when there is one.
         max_part_hours: how long one file may be before the book is cut.
-        bitrate: encoding density of a book that fits in one file.
-        part_bitrate: encoding density of each Part of a longer book.
+        bitrate: encoding density of the audio, every Part included.
     """
 
     tracks: Sequence[Track]
@@ -100,8 +96,7 @@ class AssemblyRequest:
     tags: PartTags = field(default=order_tags)
     cover: Optional[Path] = None
     max_part_hours: float = MAX_PART_HOURS
-    bitrate: str = WHOLE_BOOK_BITRATE
-    part_bitrate: str = PART_BITRATE
+    bitrate: str = M4B_BITRATE
 
 
 @dataclass(frozen=True)
@@ -353,7 +348,7 @@ def _assemble_parts(
         metadata_path = request.work_dir / f"chapters_part{number}.txt"
 
         _combine(
-            part_tracks, temp, request.part_bitrate, f"Combining Part {number}"
+            part_tracks, temp, request.bitrate, f"Combining Part {number}"
         )
         if not temp.exists():
             logger.error(f"Failed to create the temporary M4B for part {number}")
