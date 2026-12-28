@@ -251,10 +251,16 @@ without conditional edges.
 - **Re-publish:** Publish into a Library item that already exists. It replaces
   the M4B, `metadata.json` and `cover.jpg`, keeps the Source ebook, and keeps
   every file Audify did not create. The folder path does not change, so the
-  server keeps the same book and every listener's progress.
+  server keeps the same book and every listener's progress. The one exception
+  is a Translated item whose folder no longer matches its translated title:
+  that folder is renamed, as part of the publish plan, so the folder, the
+  audio and the metadata agree. The server then treats it as a new book, and
+  any link or playlist to the old path breaks; a rename onto a name that is
+  already taken is skipped, with a warning, and the item keeps its folder.
 - **Item manifest:** `.audify.json` inside a Library item (the dot prefix keeps
   the server from scanning it). It records the item's identity, the folder path
-  fixed at first Publish, the **selection** (the chapters the item was made
+  fixed at first Publish (a renamed Translated item records where it went),
+  the **selection** (the chapters the item was made
   from, `"2-14"`, or `null` for the whole book), and every file Audify wrote
   together with its hash. Re-publish uses it in three ways. It refuses a run
   of other chapters than the selection, unless `--replace-item` is given

@@ -631,6 +631,15 @@ is kept, even when the title or author changed. Files you replaced by hand (for
 example `cover.jpg`) are kept. Other tasks publish separate items:
 `Title (Podcast)` for derived works, and `Title [pt]` for `--translate pt`.
 
+A translated item is the one exception to the folder staying put: when its
+translated title changes between runs (the first run could not reach the
+model, or you corrected the wording in `translations.<lang>.json`), the
+folder is renamed with the audio and the metadata, so all three agree. The
+rename is listed in the plan a dry run prints. The server treats the new
+path as a new book, so progress on it starts over and any link or playlist
+pointing at the old folder breaks; if a folder of the new name is already
+there, the rename is skipped with a warning and the item keeps its own.
+
 Items published by an older version with `--translate` set to the book's own
 language (`-l en -t en`) recorded that language in `.audify.json`, where a run
 records none today, and the fallback that still recognised them is gone. Such

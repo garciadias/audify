@@ -14,7 +14,13 @@ from audify.library.identity import (
     book_key_from_text,
 )
 from audify.library.metadata import BookMetadata
-from audify.library.publish import MANIFEST, find_library_item, publish_item
+from audify.library.publish import (
+    MANIFEST,
+    apply_publish,
+    find_library_item,
+    plan_publish,
+    publish_item,
+)
 from tests.fixtures.books import Chapter, make_epub
 from tests.fixtures.publishing import make_request
 
@@ -453,3 +459,122 @@ def test_an_adopted_long_selection_accepts_the_same_chapters(tmp_path):
     again = _publish(root, tmp_path, b"new", selection=selection_label(numbers, None))
     assert again == item
     assert (item / "The Book.m4b").read_bytes() == b"new"
+
+
+def _translated(root, tmp_path, title, content, authors=("Ann Author",)):
+    """Publish the Portuguese rendition of one book, titled *title*."""
+    return make_request(
+        root,
+        _meta(title=title, authors=list(authors), language="pt"),
+        [_file(tmp_path / f"w-{content.decode()}" / "book.m4b", content)],
+        book_key="v1:abc",
+        translate_to="pt",
+        folder_title=f"{title} [pt]",
+    )
+
+
+def test_a_republished_translated_item_is_renamed_to_match_its_contents(tmp_path):
+    """The first run could not translate the title, so the folder, the audio
+    and the metadata disagreed until the folder followed the book."""
+    root = tmp_path / "library"
+    first = publish_item(_translated(root, tmp_path, "The Book", b"one"))
+    assert first == root / "Ann Author" / "The Book [pt]"
+
+    request = _translated(root, tmp_path, "O Livro", b"two", authors=["Ana Autora"])
+    plan = plan_publish(request)
+    assert "rename: Ann Author/The Book [pt]/" in plan.describe()
+    again = apply_publish(plan)
+
+    assert again == root / "Ana Autora" / "O Livro [pt]"
+    assert (again / "O Livro.m4b").read_bytes() == b"two"
+    assert json.loads((again / "metadata.json").read_text())["title"] == "O Livro"
+    assert json.loads((again / MANIFEST).read_text())["folder"] == (
+        "Ana Autora/O Livro [pt]"
+    )
+    assert len(list(root.rglob(MANIFEST))) == 1
+    assert not (root / "Ann Author").exists()  # no empty folder left behind
+
+
+def test_a_translated_item_is_not_renamed_over_an_existing_folder(tmp_path, caplog):
+    root = tmp_path / "library"
+    item = publish_item(_translated(root, tmp_path, "The Book", b"one"))
+    (root / "Ann Author" / "O Livro [pt]").mkdir(parents=True)
+
+    with caplog.at_level(logging.WARNING):
+        again = publish_item(_translated(root, tmp_path, "O Livro", b"two"))
+
+    assert again == item
+    assert (item / "O Livro.m4b").read_bytes() == b"two"
+    assert json.loads((item / MANIFEST).read_text())["folder"] == (
+        "Ann Author/The Book [pt]"
+    )
+    assert any("already exists" in r.getMessage() for r in caplog.records)
+
+
+def test_an_untranslated_item_is_not_renamed_when_its_title_changes(tmp_path):
+    """Only a Translated item follows its title; every other folder is fixed
+    at first Publish, so the server keeps the book and its progress."""
+    root = tmp_path / "library"
+    item = publish_item(
+        make_request(
+            root,
+            _meta(),
+            [_file(tmp_path / "w1" / "book.m4b", b"one")],
+            book_key="v1:abc",
+        )
+    )
+    again = publish_item(
+        make_request(
+            root,
+            _meta(title="Renamed"),
+            [_file(tmp_path / "w2" / "book.m4b", b"two")],
+            book_key="v1:abc",
+        )
+    )
+    assert again == item == root / "Ann Author" / "The Book"
+
+
+def test_a_translated_item_whose_title_is_unchanged_plans_no_rename(tmp_path):
+    root = tmp_path / "library"
+    item = publish_item(_translated(root, tmp_path, "O Livro", b"one"))
+    plan = plan_publish(_translated(root, tmp_path, "O Livro", b"two"))
+    assert plan.renamed_from is None
+    assert "rename:" not in plan.describe()
+    assert apply_publish(plan) == item
+
+
+def test_a_rename_is_skipped_when_the_folder_is_taken_after_planning(
+    tmp_path, caplog
+):
+    """The library can change between planning and applying, so the rename
+    is checked again; the item keeps its folder rather than its contents."""
+    root = tmp_path / "library"
+    item = publish_item(_translated(root, tmp_path, "The Book", b"one"))
+    plan = plan_publish(_translated(root, tmp_path, "O Livro", b"two"))
+    (root / "Ann Author" / "O Livro [pt]").mkdir(parents=True)
+
+    with caplog.at_level(logging.WARNING):
+        again = apply_publish(plan)
+    assert again == item
+    assert (item / "O Livro.m4b").read_bytes() == b"two"
+    assert json.loads((item / MANIFEST).read_text())["folder"] == (
+        "Ann Author/The Book [pt]"
+    )
+    assert any("Not renaming" in record.getMessage() for record in caplog.records)
+
+
+def test_a_rename_keeps_an_author_folder_another_item_still_uses(tmp_path):
+    root = tmp_path / "library"
+    other = publish_item(
+        make_request(
+            root,
+            _meta(title="Another Book"),
+            [_file(tmp_path / "w0" / "book.m4b", b"other")],
+            book_key="v1:other",
+        )
+    )
+    publish_item(_translated(root, tmp_path, "The Book", b"one"))
+    again = publish_item(_translated(root, tmp_path, "O Livro", b"two"))
+
+    assert again == root / "Ann Author" / "O Livro [pt]"
+    assert other.exists()  # the shared author folder stays

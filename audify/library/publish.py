@@ -14,7 +14,7 @@ import os
 import re
 import shutil
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 from typing import Any, Mapping, Optional, Sequence
@@ -453,7 +453,10 @@ class PublishPlan:
         action: Create a Library item, Re-publish one, or refuse.
         target: The item folder, relative to the Library root.
         existing: The item being Re-published, None when creating one.
-        folder: The folder the Item manifest records (fixed at first Publish).
+        folder: The folder the Item manifest records (fixed at first Publish,
+            except for a Translated item whose folder is renamed).
+        renamed_from: The item's current folder, when this Re-publish moves
+            it to *target*; None when the folder stays as it is.
         ebook: The Source ebook's name inside the item, None without one.
         writes: Name to source path or content, for every file written.
         keeps: Name to why the existing item keeps its own file.
@@ -467,6 +470,7 @@ class PublishPlan:
     target: Path
     existing: Optional[Path] = None
     folder: str = ""
+    renamed_from: Optional[Path] = None
     ebook: Optional[str] = None
     writes: Mapping[str, Path | bytes] = field(default_factory=dict)
     keeps: Mapping[str, KeptFile] = field(default_factory=dict)
@@ -478,6 +482,8 @@ class PublishPlan:
         if self.action is PublishAction.REFUSE:
             return f"{indent}refused: {self.refusal}"
         lines = [f"{indent}target: {self.target}/"]
+        if self.renamed_from is not None:
+            lines.append(f"{indent}  rename: {self.renamed_from}/")
         lines += [f"{indent}  {name}" for name in self.writes]
         lines += [
             f"{indent}  keep: {name} ({kept.reason.value})"
@@ -485,6 +491,30 @@ class PublishPlan:
         ]
         lines += [f"{indent}  delete: {name}" for name in self.deletes]
         return "\n".join(lines)
+
+
+def _translated_rename(request: PublishRequest, item_dir: Path) -> Optional[Path]:
+    """The folder a Re-published Translated item moves to, or None to stay.
+
+    A Translated item's folder carries its translated title, so a run that
+    translates the title differently (the first one was made before the
+    translation worked, or its wording was corrected in the cache) would
+    otherwise leave a folder that disagrees with the audio and the metadata
+    inside it. The folder of every other rendition is fixed at first Publish.
+    """
+    if not request.rendition.translation_target:
+        return None
+    current = item_dir.relative_to(request.library_root)
+    wanted = item_relative_dir(request.metadata, request.rendition.folder_title)
+    if wanted == current:
+        return None
+    if (request.library_root / wanted).exists():
+        logger.warning(
+            f"Keeping the Library item folder {current}: it no longer matches "
+            f"the book, and {wanted} already exists."
+        )
+        return None
+    return wanted
 
 
 def _republish_plan(
@@ -535,13 +565,23 @@ def _republish_plan(
         and (item_dir / name).exists()
         and _sha256(item_dir / name) == digest
     ]
+    current = item_dir.relative_to(library_root)
+    renamed_to = _translated_rename(request, item_dir)
+    # A renamed item records where it went; every other item records the
+    # folder fixed at first Publish, which its owner may have moved by hand.
+    folder = (
+        renamed_to.as_posix()
+        if renamed_to
+        else manifest.get("folder") or current.as_posix()
+    )
     return PublishPlan(
         request=request,
         identity=identity,
         action=PublishAction.REPUBLISH,
-        target=item_dir.relative_to(library_root),
+        target=renamed_to or current,
         existing=item_dir,
-        folder=manifest.get("folder") or item_dir.relative_to(library_root).as_posix(),
+        folder=folder,
+        renamed_from=current if renamed_to else None,
         ebook=ebook or old_ebook,
         writes=writes,
         keeps=keeps,
@@ -634,7 +674,47 @@ def apply_publish(plan: PublishPlan) -> Path:
     return _apply_create(plan)
 
 
+def _rename_item_folder(plan: PublishPlan, item_dir: Path) -> Path:
+    """Move *item_dir* to the folder *plan* chose, and return where it is.
+
+    The move is one rename, so the item is never half way between two
+    folders. A name taken since the plan was made (by another run, or by
+    hand) is left alone and the item keeps the folder it has.
+    """
+    if plan.renamed_from is None:
+        return item_dir
+    destination = plan.request.library_root / plan.target
+    if destination.exists():
+        logger.warning(
+            f"Not renaming {item_dir} to {destination}: that folder exists. "
+            "The item keeps its folder; its files are updated as planned."
+        )
+        return item_dir
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    os.rename(item_dir, destination)
+    logger.info(f"Renamed the Library item {item_dir} to {destination}.")
+    _prune_empty_parents(item_dir.parent, plan.request.library_root)
+    return destination
+
+
+def _prune_empty_parents(folder: Path, library_root: Path) -> None:
+    """Remove folders the moved item left empty, up to the Library root."""
+    while folder != library_root and library_root in folder.parents:
+        try:
+            folder.rmdir()
+        except OSError:
+            return
+        folder = folder.parent
+
+
 def _apply_republish(plan: PublishPlan, item_dir: Path) -> Path:
+    item_dir = _rename_item_folder(plan, item_dir)
+    if plan.renamed_from is not None:
+        # Where the item ended up is what its manifest has to record, also
+        # when the rename was skipped.
+        plan = replace(
+            plan, folder=item_dir.relative_to(plan.request.library_root).as_posix()
+        )
     written: dict[str, str] = {}
     for name, source in plan.writes.items():
         dest = item_dir / name
