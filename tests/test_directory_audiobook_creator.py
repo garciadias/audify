@@ -264,7 +264,7 @@ class TestDirectoryAudiobookCreatorProcessSingleFile:
 
     @patch("audify.audiobook_creator.BaseSynthesizer")
     def test_process_single_file_text(self, mock_base_synth):
-        """Test processing a text file routes to _process_text_file."""
+        """Test processing a text file routes to process_text_file."""
         with tempfile.TemporaryDirectory() as tmpdir:
             creator = DirectoryAudiobookCreator(
                 directory_path=tmpdir, output_dir=tmpdir
@@ -273,10 +273,10 @@ class TestDirectoryAudiobookCreatorProcessSingleFile:
             test_file = Path(tmpdir) / "test_article.txt"
             test_file.write_text("This is test content.")
 
-            # Mock _process_text_file
+            # Mock process_text_file
             episode_path = Path(tmpdir) / "episode_001.mp3"
             with patch.object(
-                creator, "_process_text_file", return_value=episode_path
+                creator, "process_text_file", return_value=episode_path
             ) as mock_process:
                 result = creator._process_single_file(test_file, 1)
 
@@ -295,7 +295,7 @@ class TestDirectoryAudiobookCreatorProcessSingleFile:
             test_file.write_text("Test content")
 
             with patch.object(
-                creator, "_process_text_file", side_effect=Exception("Test error")
+                creator, "process_text_file", side_effect=Exception("Test error")
             ):
                 result = creator._process_single_file(test_file, 1)
 
@@ -303,7 +303,7 @@ class TestDirectoryAudiobookCreatorProcessSingleFile:
 
 
 class TestDirectoryAudiobookCreatorProcessTextFile:
-    """Test _process_text_file method."""
+    """Test process_text_file method."""
 
     @patch("audify.audiobook_creator.BaseSynthesizer")
     @patch("audify.audiobook_creator.LLMClient")
@@ -347,7 +347,7 @@ class TestDirectoryAudiobookCreatorProcessTextFile:
 
             # Mock title audio synthesis
             with patch.object(creator, "_synthesize_title_audio", return_value=None):
-                result = creator._process_text_file(test_file, 1, "Test Article")
+                result = creator.process_text_file(test_file, 1, "Test Article")
 
             # Verify result path
             assert result == creator.episodes_path / "episode_001.mp3"
@@ -394,7 +394,7 @@ class TestDirectoryAudiobookCreatorProcessTextFile:
                     return_value="Translated sentence",
                 ),
             ):
-                result = creator._process_text_file(test_file, 1, "Test")
+                result = creator.process_text_file(test_file, 1, "Test")
 
             assert result is not None
 
@@ -409,7 +409,7 @@ class TestDirectoryAudiobookCreatorProcessTextFile:
             # File that doesn't exist
             test_file = Path(tmpdir) / "nonexistent.txt"
 
-            result = creator._process_text_file(test_file, 1, "Test")
+            result = creator.process_text_file(test_file, 1, "Test")
 
             assert result is None
 
@@ -483,7 +483,7 @@ class TestDirectoryAudiobookCreatorAuthFailure:
                 ),
                 pytest.raises(LLMAuthenticationError),
             ):
-                creator._process_text_file(test_file, 1, "Article")
+                creator.process_text_file(test_file, 1, "Article")
 
     @patch("audify.audiobook_creator.BaseSynthesizer")
     def test_single_file_auth_error_propagates(self, mock_base_synth):
@@ -496,7 +496,7 @@ class TestDirectoryAudiobookCreatorAuthFailure:
             with (
                 patch.object(
                     creator,
-                    "_process_text_file",
+                    "process_text_file",
                     side_effect=LLMAuthenticationError("key rejected"),
                 ),
                 pytest.raises(LLMAuthenticationError),

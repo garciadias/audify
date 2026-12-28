@@ -1908,7 +1908,7 @@ class DirectoryAudiobookCreator:
 
             if file_extension in [".txt", ".md"]:
                 # For text files, create a simple episode
-                return self._process_text_file(file_path, episode_number, article_title)
+                return self.process_text_file(file_path, episode_number, article_title)
             if file_extension not in (".epub", ".pdf"):
                 logger.warning(f"Unsupported file format: {file_extension}")
                 return None
@@ -1978,10 +1978,15 @@ class DirectoryAudiobookCreator:
             logger.error(f"Error processing file {file_path.name}: {e}", exc_info=True)
             return None
 
-    def _process_text_file(
+    def process_text_file(
         self, file_path: Path, episode_number: int, article_title: str
     ) -> Optional[Path]:
-        """Process a text file and create an episode.
+        """Turn one TXT or MD file into an episode of the directory audiobook.
+
+        TXT and MD input does not go through a reader: this is where it is
+        read, so it is public and the documentation can point newcomers at
+        it. Returns the episode audio, or None when the mode wrote no audio
+        or the file could not be narrated.
 
         Respects ``self.mode``:
         * ``"process"``: generate and save the script, then return without TTS.

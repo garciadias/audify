@@ -54,7 +54,7 @@ Extract text from source files:
 Abstract interface: `audify/domain/reader.py`
 
 TXT and MD files do not go through a reader. `DirectoryAudiobookCreator`
-opens them inline (`_process_text_file`), so the `Reader` interface covers
+opens them inline (`process_text_file`), so the `Reader` interface covers
 EPUB and PDF only.
 
 ### Task System (`audify/prompts/`)
