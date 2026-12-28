@@ -137,13 +137,16 @@ def test_a_book_missing_a_part_has_no_parts_to_publish(tmp_path):
     assert assembled.written == (work / "a_book_part1.m4b",)
     assert len(assembled.failures) == 1
     assert "Part 2" in assembled.failures[0]
+    # The Part that failed leaves no temporary file for a retry to reuse.
+    assert not list(work.glob("*.tmp.m4b"))
 
 
 @needs_ffmpeg
-def test_an_existing_temporary_file_is_not_encoded_again(tmp_path):
-    """Hours of audio are not re-encoded when a run resumes."""
+def test_a_stale_temporary_file_is_never_reused(tmp_path):
+    """A temporary M4B of another track list must not ship as this book."""
     work = tmp_path / "work"
     work.mkdir()
+    # One second of audio left by an earlier run, four seconds of tracks now.
     aac_track(work / "a_book.tmp.m4b", seconds=1)
     request = AssemblyRequest(
         tracks=_tracks(tmp_path, ("Opening", 2), ("Ending", 2)),
@@ -155,8 +158,9 @@ def test_an_existing_temporary_file_is_not_encoded_again(tmp_path):
     assembled = assemble_audio(request)
 
     m4b = assembled.parts[0]
-    assert AudioProcessor.get_duration(str(m4b)) == pytest.approx(1, abs=0.3)
+    assert AudioProcessor.get_duration(str(m4b)) == pytest.approx(4, abs=0.3)
     assert [mark.title for mark in read_chapters(m4b)] == ["Opening", "Ending"]
+    assert not (work / "a_book.tmp.m4b").exists()
 
 
 @needs_ffmpeg

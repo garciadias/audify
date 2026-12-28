@@ -273,14 +273,15 @@ def _write_metadata(
 def _combine(
     tracks: Sequence[Track], temp: Path, bitrate: str, description: str
 ) -> None:
-    """Concatenate *tracks* into *temp*, or reuse the one already there.
+    """Concatenate *tracks* into *temp*, replacing whatever is there.
 
-    Re-encoding hours of audio is expensive, so a temporary file left by an
-    earlier run is reused. A failed export leaves no half file behind.
+    A temporary M4B left behind by an earlier run was encoded from that
+    run's track list, and nothing in the file says which one: reusing it
+    ships audio these tracks never produced. So it is deleted first and
+    every run re-encodes, however long that takes. A failed export leaves
+    no half file behind either.
     """
-    if temp.exists():
-        logger.info(f"Temporary M4B already exists: {temp}. Skipping.")
-        return
+    temp.unlink(missing_ok=True)
     logger.info(f"Combining {len(tracks)} audio files into {temp.name}...")
     try:
         AudioProcessor.combine_audio_files(
@@ -307,8 +308,6 @@ def _assemble_whole_book(
     metadata_path = request.work_dir / WHOLE_BOOK_METADATA
     logger.info(f"Creating a single M4B: {final}")
 
-    # Written before any combining, so a run that reuses an earlier
-    # temporary M4B still ships its chapter marks.
     _write_metadata(metadata_path, request.tags(), tracks, durations)
 
     try:
@@ -322,7 +321,12 @@ def _assemble_whole_book(
         )
 
     logger.info("Adding metadata and cover image using FFmpeg...")
-    assemble_m4b(temp, metadata_path, final, request.cover)
+    try:
+        assemble_m4b(temp, metadata_path, final, request.cover)
+    finally:
+        # Whether or not FFmpeg accepted it, the temporary file has served
+        # its purpose; a retry encodes the Episodes it finds then.
+        temp.unlink(missing_ok=True)
     logger.info(f"M4B audiobook created: {final}")
     produced = (final,) if final.exists() else ()
     return AssembledAudio(parts=produced, chapters=chapters, written=produced)
@@ -373,6 +377,8 @@ def _assemble_parts(
             logger.error(f"M4B creation failed for part {number}: {e}")
             failures.append(f"Part {number}: {e}")
             continue
+        finally:
+            temp.unlink(missing_ok=True)
         metadata_path.unlink(missing_ok=True)
         built.append(final)
 
