@@ -15,7 +15,7 @@ from unittest.mock import patch
 import pytest
 from ebooklib import epub
 
-from audify.library.adopt import OldOutput, plan_adoption
+from audify.library.adopt import Adoption, OldOutput, plan_adoption
 from audify.library.catalogue import CatalogueRecord
 from audify.library.metadata import BookMetadata, narrator_label
 from audify.library.override import OVERRIDE_FILE
@@ -380,7 +380,7 @@ def test_adoption_resolves_the_ebook_and_the_override(tmp_path):
         tmp_path / "library",
         output,
         {"a_ordem_do_capital": [source]},
-        scratch_dir=tmp_path / "scratch",
+        Adoption(scratch_dir=tmp_path / "scratch"),
     )
 
     assert plan.metadata.title == "A Ordem do Capital"
@@ -400,7 +400,7 @@ def test_adoption_takes_the_cover_from_the_ebook(tmp_path):
         tmp_path / "library",
         output,
         {"a_ordem_do_capital": [source]},
-        scratch_dir=tmp_path / "scratch",
+        Adoption(scratch_dir=tmp_path / "scratch"),
     )
 
     assert plan.cover is not None
@@ -416,11 +416,58 @@ def test_adoption_keeps_a_free_text_narrator(tmp_path):
         tmp_path / "library",
         output,
         {"a_ordem_do_capital": [source]},
-        narrators=["an older Audify"],
-        scratch_dir=tmp_path / "scratch",
+        Adoption(
+            narrators=["an older Audify"], scratch_dir=tmp_path / "scratch"
+        ),
     )
 
     assert plan.metadata.narrators == ["an older Audify"]
+
+
+def test_adoption_infers_from_the_text_only_when_asked(tmp_path):
+    """Adopt has no LLM client of its own and makes no LLM call by default.
+
+    ``publish --adopt --infer`` hands it one, and rung 2 then fills the
+    fields the book's own text supports, as a run does.
+    """
+    source = _epub(tmp_path / "books" / "a_ordem_do_capital.epub")
+    output = _old_output(tmp_path)
+    reply = json.dumps(
+        {
+            "description": "A history of austerity.",
+            "genres": ["History"],
+            "tags": ["economics"],
+            "subtitle": "",
+        }
+    )
+    calls: list[str] = []
+
+    def generate(system_prompt: str, user_prompt: str) -> str:
+        calls.append(user_prompt)
+        return reply
+
+    offline = plan_adoption(
+        tmp_path / "library",
+        output,
+        {"a_ordem_do_capital": [source]},
+        Adoption(scratch_dir=tmp_path / "scratch"),
+    )
+
+    assert offline.metadata.description == ""
+    assert calls == []
+
+    inferred = plan_adoption(
+        tmp_path / "library",
+        output,
+        {"a_ordem_do_capital": [source]},
+        Adoption(infer=generate, scratch_dir=tmp_path / "scratch"),
+    )
+
+    assert inferred.metadata.description == "A history of austerity."
+    assert inferred.metadata.genres == ["History"]
+    assert inferred.metadata.provenance["description"] == "llm"
+    # The prompt carries the book's own text, read off the matched ebook.
+    assert "The ice came early." in calls[0]
 
 
 def test_the_direct_path_reads_the_override_in_its_work_directory(tmp_path):

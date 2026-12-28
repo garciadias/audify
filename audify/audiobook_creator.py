@@ -23,6 +23,7 @@ from audify.library.identity import (
     book_key_from_text,
     epub_spine_text,
 )
+from audify.library.inference import Generate
 from audify.library.metadata import (
     BookMetadata,
     narrator_label,
@@ -301,6 +302,24 @@ class LLMClient:
         return self.generate_script(
             text=chapter_text, prompt=AUDIOBOOK_PROMPT, language=language
         )
+
+
+def metadata_generator(client: LLMClient) -> Generate:
+    """The LLM call rung 2 of Metadata enrichment makes, through *client*.
+
+    The provider configuration is asked directly rather than through
+    ``generate_script``, whose text cleaning would mangle the JSON reply.
+    Built here, once, so a run and an adoption infer the same way.
+    """
+
+    def generate(system_prompt: str, user_prompt: str) -> str:
+        return client.config.generate(
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            **_DEFAULT_LLM_PARAMS,
+        )
+
+    return generate
 
 
 def verify_tts_ready(
@@ -600,18 +619,9 @@ class AudiobookCreator(BaseSynthesizer):
             return Enrichment.off()
         llm_client = self.llm_client
 
-        def generate(system_prompt: str, user_prompt: str) -> str:
-            # The config directly, not generate_script: its text cleaning
-            # would mangle the JSON reply.
-            return llm_client.config.generate(
-                system_prompt=system_prompt,
-                user_prompt=user_prompt,
-                **_DEFAULT_LLM_PARAMS,
-            )
-
         return Enrichment(
             catalogues=default_catalogues(),
-            infer=generate if llm_client is not None else None,
+            infer=metadata_generator(llm_client) if llm_client is not None else None,
             translate_to=getattr(self, "translate", None),
         )
 

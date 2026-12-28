@@ -960,6 +960,32 @@ def compare(source_file: str, audiobook_file: str, json: bool, verbose: bool):
     "label of another shape is reported and adopted anyway.",
 )
 @click.option(
+    "--infer",
+    is_flag=True,
+    default=False,
+    help="Also run LLM inference (rung 2 of metadata enrichment) for each "
+    "adopted book, filling an empty description, genres, tags and subtitle "
+    "from the book's own text. Off by default, so adopting a folder of old "
+    "outputs needs no LLM.",
+)
+@click.option(
+    "--llm-base-url",
+    type=str,
+    default=ollama_api_base_url_default(),
+    help=f"With --infer: base URL for the LLM API "
+    f"(default: {ollama_api_base_url_default()}).",
+)
+@click.option(
+    "--llm-model",
+    "-m",
+    "-lm",
+    type=str,
+    default=None,
+    help=f"With --infer: the LLM model to use "
+    f"(default: {ollama_model_default()}). For commercial APIs: "
+    f"'api:model_name'.",
+)
+@click.option(
     "--apply",
     "apply_changes",
     is_flag=True,
@@ -972,6 +998,9 @@ def publish(
     library_root: Path,
     ebook_dirs: tuple[Path, ...],
     narrator: Optional[str],
+    infer: bool,
+    llm_base_url: str,
+    llm_model: Optional[str],
     apply_changes: bool,
 ):
     """Publish existing outputs into the Library root without new TTS.
@@ -981,6 +1010,7 @@ def publish(
     Author/Title layout. Dry run unless --apply is given; the old work
     folders keep their scripts and episodes, only the old M4B goes.
     """
+    from audify.audiobook_creator import LLMClient, metadata_generator
     from audify.library.adopt import adopt as run_adopt
     from audify.library.metadata import looks_like_narrator
     from audify.library.publish import check_separate
@@ -995,6 +1025,11 @@ def publish(
             '"Engine (voice)", the form Audify writes (for example '
             '"Kokoro (af_bella)"). Adopting it as given.'
         )
+    generate = None
+    if infer:
+        model = llm_model or ollama_model_default()
+        click.echo(f"Inferring metadata with {model} at {llm_base_url}.")
+        generate = metadata_generator(LLMClient(llm_base_url, model))
     run_adopt(
         output_dir,
         library_root,
@@ -1002,6 +1037,7 @@ def publish(
         apply=apply_changes,
         narrators=[narrator] if narrator else None,
         echo=click.echo,
+        infer=generate,
     )
 
 
