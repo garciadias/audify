@@ -96,6 +96,15 @@ def test_a_file_that_cannot_be_read_declares_nothing(tmp_path):
     assert resolve_request_language(None, broken) == "en"
 
 
+def test_a_file_type_audify_does_not_narrate_declares_nothing(tmp_path):
+    """Only the two types the endpoints accept are asked what they declare."""
+    other = tmp_path / "notes.txt"
+    other.write_text("Words.")
+
+    assert declared_language(other) is None
+    assert resolve_request_language(None, other) == "en"
+
+
 @pytest.mark.parametrize("declared", ["pt-BR", "PT", "pt_BR"])
 def test_a_regional_declaration_narrows_to_its_language(tmp_path, declared):
     """Audify speaks languages, not locales: ``pt-BR`` narrates as ``pt``."""

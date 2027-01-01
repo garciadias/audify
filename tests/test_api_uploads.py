@@ -128,6 +128,13 @@ def test_a_nonsense_limit_falls_back_to_the_default(monkeypatch):
     assert max_upload_bytes_default() == 512 * 1024 * 1024
 
 
+def test_a_limit_that_accepts_nothing_falls_back_to_the_default(monkeypatch):
+    """A limit of zero or less would refuse every book, so it is refused."""
+    monkeypatch.setenv("AUDIFY_MAX_UPLOAD_BYTES", "0")
+
+    assert max_upload_bytes_default() == 512 * 1024 * 1024
+
+
 # ---------------------------------------------------------------------------
 # Through the endpoints
 # ---------------------------------------------------------------------------
