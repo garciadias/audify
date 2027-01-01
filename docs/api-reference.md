@@ -47,6 +47,24 @@ Auto-generated documentation for the `audify` Python package.
    :show-inheritance:
 ```
 
+### Request language (`audify.api.language`)
+
+```{eval-rst}
+.. automodule:: audify.api.language
+   :members:
+   :undoc-members:
+   :show-inheritance:
+```
+
+### Uploads (`audify.api.uploads`)
+
+```{eval-rst}
+.. automodule:: audify.api.uploads
+   :members:
+   :undoc-members:
+   :show-inheritance:
+```
+
 ## Readers
 
 ### Domain interface (`audify.domain.reader`)
