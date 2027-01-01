@@ -48,14 +48,14 @@ class TestParseVoiceList:
 
 
 class TestKokoroModelName:
-    def test_default_model_comes_from_constant(self):
-        with patch("audify.utils.api_config.TTS_MODEL", "phonon"):
-            config = KokoroTTSConfig(voice="Zoey")
+    def test_default_model_comes_from_the_setting(self, monkeypatch):
+        monkeypatch.setenv("TTS_MODEL", "phonon")
+        config = KokoroTTSConfig(voice="Zoey")
         assert config.model == "phonon"
 
-    def test_explicit_model_wins(self):
-        with patch("audify.utils.api_config.TTS_MODEL", "kokoro"):
-            config = KokoroTTSConfig(voice="Zoey", model="phonon:40m-en")
+    def test_explicit_model_wins(self, monkeypatch):
+        monkeypatch.setenv("TTS_MODEL", "kokoro")
+        config = KokoroTTSConfig(voice="Zoey", model="phonon:40m-en")
         assert config.model == "phonon:40m-en"
 
     @patch("audify.utils.api_config.requests.post")
@@ -275,10 +275,17 @@ class TestTTSEnvNames:
     KEYS = ("TTS_API_URL", "KOKORO_API_URL")
 
     @pytest.fixture(autouse=True)
-    def _clean(self, monkeypatch):
+    def _clean(self, monkeypatch, tmp_path):
         for name in self.KEYS:
             monkeypatch.delenv(name, raising=False)
-        monkeypatch.setattr(constants, "_keys_config", {})
+        self.keys_file = tmp_path / "run.keys"
+        monkeypatch.setenv(constants.KEYS_FILE_VARIABLE, str(self.keys_file))
+
+    def _write_keys(self, **values):
+        """Put *values* in the keys file this test reads."""
+        self.keys_file.write_text(
+            "".join(f"{name}={value}\n" for name, value in values.items())
+        )
 
     def test_new_name_wins(self, monkeypatch):
         monkeypatch.setenv("TTS_API_URL", "http://new:1/v1")
@@ -289,25 +296,19 @@ class TestTTSEnvNames:
         monkeypatch.setenv("KOKORO_API_URL", "http://old:2/v1")
         assert constants._get_first_config(self.KEYS, "d") == "http://old:2/v1"
 
-    def test_old_name_from_keys_file(self, monkeypatch):
-        monkeypatch.setattr(
-            constants, "_keys_config", {"KOKORO_API_URL": "http://keys:3/v1"}
-        )
+    def test_old_name_from_keys_file(self):
+        self._write_keys(KOKORO_API_URL="http://keys:3/v1")
         assert constants._get_first_config(self.KEYS, "d") == "http://keys:3/v1"
 
     def test_exported_old_name_beats_new_name_in_keys_file(self, monkeypatch):
         """Adopting .keys.example must not override an exported endpoint."""
-        monkeypatch.setattr(
-            constants, "_keys_config", {"TTS_API_URL": "http://localhost:8887/v1"}
-        )
+        self._write_keys(TTS_API_URL="http://localhost:8887/v1")
         monkeypatch.setenv("KOKORO_API_URL", "http://exported:2/v1")
         assert constants._get_first_config(self.KEYS, "d") == "http://exported:2/v1"
 
-    def test_new_name_wins_within_keys_file(self, monkeypatch):
-        monkeypatch.setattr(
-            constants,
-            "_keys_config",
-            {"TTS_API_URL": "http://new:1/v1", "KOKORO_API_URL": "http://old:2/v1"},
+    def test_new_name_wins_within_keys_file(self):
+        self._write_keys(
+            TTS_API_URL="http://new:1/v1", KOKORO_API_URL="http://old:2/v1"
         )
         assert constants._get_first_config(self.KEYS, "d") == "http://new:1/v1"
 
@@ -321,7 +322,7 @@ class TestTTSEnvNames:
 
 
 class TestSynthesizerModelWiring:
-    def _synth(self, model_name, tts_provider="kokoro"):
+    def _synth(self, model_name, tts_provider="kokoro", tts_api_base_url=None):
         with (
             patch("audify.text_to_speech.tempfile.TemporaryDirectory") as tmp,
             patch("pathlib.Path.exists", return_value=False),
@@ -336,22 +337,46 @@ class TestSynthesizerModelWiring:
                 language="en",
                 model_name=model_name,
                 tts_provider=tts_provider,
+                tts_api_base_url=tts_api_base_url,
             )
+
+    def test_the_runs_endpoint_reaches_the_tts_config(self):
+        """A run narrates through the endpoint it was configured with."""
+        synth = self._synth("phonon", tts_api_base_url="http://run:7/v1")
+
+        assert synth._get_tts_config().base_url == "http://run:7/v1/audio"
+
+    def test_an_omitted_endpoint_falls_back_to_the_setting(self, monkeypatch):
+        monkeypatch.setenv("TTS_API_URL", "http://late:9/v1")
+
+        assert self._synth("phonon")._get_tts_config().base_url == (
+            "http://late:9/v1/audio"
+        )
+
+    def test_the_endpoint_is_not_sent_to_another_provider(self):
+        """Only the Kokoro-compatible API takes it; OpenAI has its own."""
+        config = self._synth(
+            None, tts_provider="openai", tts_api_base_url="http://run:7/v1"
+        )._get_tts_config()
+
+        assert isinstance(config, OpenAITTSConfig)
 
     def test_model_name_reaches_tts_config(self):
         config = self._synth("phonon")._get_tts_config()
         assert isinstance(config, KokoroTTSConfig)
         assert config.model == "phonon"
 
-    def test_omitted_model_falls_back_to_constant(self):
-        with patch("audify.utils.api_config.TTS_MODEL", "kokoro"):
-            config = self._synth(None)._get_tts_config()
+    def test_omitted_model_falls_back_to_the_setting(self, monkeypatch):
+        monkeypatch.setenv("TTS_MODEL", "kokoro")
+        config = self._synth(None)._get_tts_config()
         assert config.model == "kokoro"
 
-    def test_explicit_model_is_sent_even_if_it_looks_like_the_old_default(self):
+    def test_explicit_model_is_sent_even_if_it_looks_like_the_old_default(
+        self, monkeypatch
+    ):
         xtts = "tts_models/multilingual/multi-dataset/xtts_v2"
-        with patch("audify.utils.api_config.TTS_MODEL", "phonon"):
-            config = self._synth(xtts)._get_tts_config()
+        monkeypatch.setenv("TTS_MODEL", "phonon")
+        config = self._synth(xtts)._get_tts_config()
         assert config.model == xtts
 
     def test_ignored_voice_model_is_reported(self, caplog):
@@ -361,9 +386,9 @@ class TestSynthesizerModelWiring:
         assert "Ignoring --voice-model 'tts-1-hd'" in caplog.text
 
     def test_default_voice_model_is_not_reported(self, caplog):
-        from audify.utils.constants import TTS_MODEL
+        from audify.utils.constants import tts_model_default
 
-        synth = self._synth(TTS_MODEL, tts_provider="openai")
+        synth = self._synth(tts_model_default(), tts_provider="openai")
         with caplog.at_level("INFO", logger="audify.text_to_speech"):
             synth._get_tts_config()
         assert "Ignoring --voice-model" not in caplog.text

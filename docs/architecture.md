@@ -74,6 +74,12 @@ Orchestrates LLM script generation:
 - `AudiobookEpubCreator` / `AudiobookPdfCreator` -- Format-specific subclasses
 - `DirectoryAudiobookCreator` -- Multi-file processing
 
+Every creator is built from one `RunSettings` (`audify/run_settings.py`) and
+nothing else: `AudiobookEpubCreator(settings=settings)`. The entry points build
+that value (`RunSettings.for_book` for the command line, `for_upload` for the
+REST API, `inner_run` for one file of a directory run), so the source file, the
+defaults and the rules between settings live in one place.
+
 ### Synthesizers (`audify/text_to_speech.py`)
 
 Convert text to speech via TTS providers:

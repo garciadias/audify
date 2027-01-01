@@ -35,11 +35,11 @@ from audify.utils.constants import (
     AVAILABLE_LANGUAGES,
     AVAILABLE_TTS_PROVIDERS,
     DEFAULT_LANGUAGE_LIST,
-    DEFAULT_TTS_PROVIDER,
-    OLLAMA_API_BASE_URL,
-    OLLAMA_DEFAULT_MODEL,
-    TTS_API_BASE_URL,
-    TTS_MODEL,
+    ollama_api_base_url_default,
+    ollama_model_default,
+    tts_api_base_url_default,
+    tts_model_default,
+    tts_provider_default,
 )
 from audify.utils.logging_utils import configure_logging
 from audify.utils.text import get_file_extension
@@ -241,9 +241,9 @@ def _contains_audio_artifacts(output_path: Path) -> bool:
     "--voice-model",
     "-vm",
     type=str,
-    default=TTS_MODEL,
+    default=tts_model_default(),
     help="Model name sent to the Kokoro-compatible speech API "
-    f"(default: TTS_MODEL or '{TTS_MODEL}'). "
+    f"(default: TTS_MODEL or '{tts_model_default()}'). "
     "Use 'phonon' for Ollama's Phonon TTS.",
 )
 @click.option(
@@ -269,8 +269,8 @@ def _contains_audio_artifacts(output_path: Path) -> bool:
 @click.option(
     "--llm-base-url",
     type=str,
-    default=OLLAMA_API_BASE_URL,
-    help=f"Base URL for the LLM API (default: {OLLAMA_API_BASE_URL}).",
+    default=ollama_api_base_url_default(),
+    help=f"Base URL for the LLM API (default: {ollama_api_base_url_default()}).",
 )
 @click.option(
     "--llm-model",
@@ -279,7 +279,7 @@ def _contains_audio_artifacts(output_path: Path) -> bool:
     type=str,
     default=None,
     help=f"The LLM model to use. For Ollama: model name "
-    f"(default: {OLLAMA_DEFAULT_MODEL}). For commercial APIs: "
+    f"(default: {ollama_model_default()}). For commercial APIs: "
     f"'api:model_name' (e.g., 'api:deepseek/deepseek-chat', "
     f"'api:anthropic/claude-3-sonnet-20240229', 'api:openai/gpt-4'). "
     f"Requires API keys in .keys file or environment variables.",
@@ -338,8 +338,8 @@ def _contains_audio_artifacts(output_path: Path) -> bool:
     "--tts-provider",
     "-tp",
     type=click.Choice(AVAILABLE_TTS_PROVIDERS, case_sensitive=False),
-    default=DEFAULT_TTS_PROVIDER,
-    help=f"TTS provider to use (default: {DEFAULT_TTS_PROVIDER}). "
+    default=tts_provider_default(),
+    help=f"TTS provider to use (default: {tts_provider_default()}). "
     "Options: kokoro (local), openai, aws (Polly), google (Cloud TTS).",
 )
 @click.option(
@@ -573,13 +573,13 @@ def cli(
             from audify.utils.api_config import _retry_request
 
             def _fetch_models():
-                resp = requests.get(f"{TTS_API_BASE_URL}/models", timeout=5)
+                resp = requests.get(f"{tts_api_base_url_default()}/models", timeout=5)
                 resp.raise_for_status()
                 return resp.json().get("data", [])
 
             models = _retry_request(
                 _fetch_models,
-                api_name=f"Kokoro API ({TTS_API_BASE_URL}/models)",
+                api_name=f"Kokoro API ({tts_api_base_url_default()}/models)",
             )
             model_names = sorted(model.get("id") for model in models if "id" in model)
             click.echo("\n".join(model_names))
@@ -625,7 +625,7 @@ def cli(
 
     path_str, output = container_paths.resolve_paths(path_str, output, logger=logger)
 
-    effective_llm_model = llm_model or OLLAMA_DEFAULT_MODEL
+    effective_llm_model = llm_model or ollama_model_default()
 
     # Resolve processing mode from CLI flags
     if process_only and synthesize_only:

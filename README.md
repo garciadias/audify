@@ -384,6 +384,13 @@ Create a `.keys` file in the project root:
 cp .keys.example .keys
 ```
 
+Set `AUDIFY_KEYS_FILE` to read a file somewhere else instead (the default is
+the `.keys` next to the package):
+
+```bash
+export AUDIFY_KEYS_FILE=/etc/audify/production.keys
+```
+
 Edit `.keys` and add your credentials:
 
 ```bash

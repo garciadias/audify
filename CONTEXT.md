@@ -108,7 +108,15 @@ without conditional edges.
   delivery), as one immutable value built at the entry point that started the
   run: the command line, the REST endpoint, or the directory run that derives
   one per file. Settings arrive as arguments from there; the Library root is
-  read from the environment once, where the value is built.
+  read from the environment once, where the value is built. The creators take
+  that value and nothing else (plus an injected LLM client where a caller has
+  one), so a run cannot be half configured by keyword and half by value. The
+  speech endpoint and model, the provider, the Script LLM, the speech-to-text
+  service and the text-quality thresholds are part of the value as well: the
+  environment supplies their defaults at the entry point, and nothing
+  downstream reads it again. The API keys, the verbosity and the preflight
+  switches stay process wide, because they are the operator's and not the
+  book's.
 - **Delivery:** what a run does with the finished book. Either it publishes
   into a named Library root, with or without permission to replace an item
   made from other chapters, or it publishes nothing and says why. There is no
