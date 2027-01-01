@@ -3,6 +3,7 @@
 Unit tests for the verify module (audiobook verification/comparison).
 """
 
+import json
 from dataclasses import fields
 from pathlib import Path
 from unittest.mock import patch
@@ -17,6 +18,10 @@ from audify.verify import (
     VerifyReport,
     _parse_ffmetadata_from_bytes,
 )
+from tests.fixtures.audio import make_m4b
+from tests.fixtures.books import Chapter as EpubChapter
+from tests.fixtures.books import make_epub
+from tests.fixtures.capabilities import needs_ffmpeg
 
 
 class TestChapterDataClass:
@@ -331,7 +336,51 @@ class TestVerifyReportFields:
             "order_violations",
             "matched",
             "duration_hint",
+            "missing_episodes",
         }
+
+
+class TestIncompleteLibraryItem:
+    """An audiobook inside an item the run published as incomplete."""
+
+    @needs_ffmpeg
+    def test_the_report_names_the_episodes_the_item_lacks(self, tmp_path, capsys):
+        item = tmp_path / "Author" / "A Book"
+        item.mkdir(parents=True)
+        (item / ".audify.json").write_text(
+            json.dumps({"missing_episodes": [2, 5]}), encoding="utf-8"
+        )
+        audiobook = make_m4b(item / "A Book.m4b", [("One", 1.0)])
+        source = make_epub(
+            tmp_path / "book.epub",
+            chapters=[EpubChapter(title="One", content="<h1>One</h1><p>A line.</p>")],
+        )
+
+        verifier = AudiobookVerifier(source, audiobook)
+
+        assert verifier.verify().missing_episodes == (2, 5)
+        assert verifier.generate_report()["summary"]["item_missing_episodes"] == [
+            2,
+            5,
+        ]
+        verifier.print_report()
+        printed = capsys.readouterr().out
+        assert "INCOMPLETE" in printed
+        assert "Episodes 2, 5 are missing" in printed
+
+    @needs_ffmpeg
+    def test_an_audiobook_outside_a_library_item_says_nothing(self, tmp_path):
+        work = tmp_path / "work"
+        work.mkdir()
+        audiobook = make_m4b(work / "a_book.m4b", [("One", 1.0)])
+        source = make_epub(
+            tmp_path / "book.epub",
+            chapters=[EpubChapter(title="One", content="<h1>One</h1><p>A line.</p>")],
+        )
+
+        report = AudiobookVerifier(source, audiobook).verify()
+
+        assert report.missing_episodes == ()
 
 
 class TestSourceParsedOnce:

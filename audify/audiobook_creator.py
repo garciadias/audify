@@ -15,6 +15,7 @@ from audify.library.assembly import (
     assemble_audio,
     chapter_marks,
     episode_tracks,
+    missing_episode_numbers,
 )
 from audify.library.catalogue import default_catalogues, lookup_enabled
 from audify.library.identity import (
@@ -31,6 +32,7 @@ from audify.library.publish import (
     PublishAction,
     PublishRequest,
     apply_publish,
+    describe_missing_episodes,
     plan_publish,
 )
 from audify.library.rendition import (
@@ -1514,6 +1516,7 @@ class AudiobookCreator(BaseSynthesizer):
             cover=self.cover_image_path,
             selection=selection_label(self.chapter_selection, self.max_chapters),
             replace_item=self.replace_item,
+            missing_episodes=missing_episode_numbers(self.episodes_path),
             manifest_extra={"provenance": dict(self.book_metadata.provenance)},
         )
 
@@ -1546,6 +1549,12 @@ class AudiobookCreator(BaseSynthesizer):
         except Exception as e:
             logger.error(f"Publishing the Library item failed: {e}", exc_info=True)
             return None
+        missing = plan.request.missing_episodes
+        if missing:
+            logger.warning(
+                f"{describe_missing_episodes(missing)}; the Library item is "
+                f"published and marked incomplete in its manifest."
+            )
         self.published_item = item
         return item
 

@@ -251,7 +251,11 @@ without conditional edges.
   replace the full audiobook. It finds the existing item, so a later change
   of title or author never moves the folder; only `metadata.json` changes. And
   it detects hand edits: a file whose hash no longer matches was edited by
-  hand, so it is kept and the skip is logged.
+  hand, so it is kept and the skip is logged. An item whose book has a gap in
+  its Episode numbers also records those numbers (`missing_episodes`), which
+  is what marks it **incomplete**; the key is absent from a complete item and
+  a re-publish of the whole book clears it. `audify compare` reads it and says
+  so, so a short audiobook can be told from a book that was never finished.
 - **Book key:** the identity of a book across runs. It is the hash of the
   book's text: the EPUB spine (chapter content, excluding the OPF metadata and
   the cover), or the extracted text of a PDF. A metadata fix made in Calibre
