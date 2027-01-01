@@ -429,6 +429,12 @@ the `.keys` next to the package):
 export AUDIFY_KEYS_FILE=/etc/audify/production.keys
 ```
 
+A name in the file is read case insensitively (`openai=` is the same setting
+as `OPENAI=`), and an LLM key is exported to the one variable its client
+reads: `DEEPSEEK` to `DEEPSEEK_API_KEY`, `ANTHROPIC` or `CLAUDE` to
+`ANTHROPIC_API_KEY`, `OPENAI` to `OPENAI_API_KEY`, and `GEMINI` or `GOOGLE`
+to `GEMINI_API_KEY`.
+
 Edit `.keys` and add your credentials:
 
 ```bash

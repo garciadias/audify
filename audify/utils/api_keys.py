@@ -15,10 +15,68 @@ from audify.utils import constants
 
 logger = logging.getLogger(__name__)
 
+# One mapping from a name in the settings file to the variable the client
+# library reads that key from. Two mappings are how a Gemini key came to be
+# written as both GOOGLE_API_KEY and GEMINI_API_KEY by code paths that
+# disagreed; litellm reads either for a gemini model
+# (litellm/llms/gemini/common_utils.py), so Audify writes the provider's own
+# name, once.
+KEYS_NAME_TO_ENV_VAR: Dict[str, str] = {
+    "DEEPSEEK": "DEEPSEEK_API_KEY",
+    "DEEPSEEK_API_KEY": "DEEPSEEK_API_KEY",
+    "ANTHROPIC": "ANTHROPIC_API_KEY",
+    "ANTHROPIC_API_KEY": "ANTHROPIC_API_KEY",
+    "CLAUDE": "ANTHROPIC_API_KEY",
+    "OPENAI": "OPENAI_API_KEY",
+    "OPENAI_API_KEY": "OPENAI_API_KEY",
+    "GEMINI": "GEMINI_API_KEY",
+    "GEMINI_API_KEY": "GEMINI_API_KEY",
+    "GOOGLE": "GEMINI_API_KEY",
+    "GOOGLE_API_KEY": "GEMINI_API_KEY",
+}
+
+# The settings file names a model's key may be written under, in the order
+# they are tried, found by the fragment that names the family in a model id.
+_MODEL_FAMILY_KEYS_NAMES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("deepseek", ("DEEPSEEK",)),
+    ("claude", ("ANTHROPIC", "CLAUDE")),
+    ("gpt", ("OPENAI",)),
+    ("openai", ("OPENAI",)),
+    ("gemini", ("GOOGLE", "GEMINI")),
+)
+
 # A key's last characters are shown in diagnostics only when at least this
 # many more characters stay hidden, so a short key is never logged whole.
 _HINT_CHARS = 4
 _MIN_HIDDEN_CHARS = 8
+
+
+def keys_names_for_model(model: str) -> tuple[str, ...]:
+    """The settings file names to look *model*'s key up under."""
+    lowered = model.lower()
+    for fragment, names in _MODEL_FAMILY_KEYS_NAMES:
+        if fragment in lowered:
+            return names
+    return ()
+
+
+def env_var_for_model(model: str) -> Optional[str]:
+    """The variable *model*'s client reads its key from, if Audify knows it."""
+    names = keys_names_for_model(model)
+    return KEYS_NAME_TO_ENV_VAR[names[0]] if names else None
+
+
+def load_api_keys_to_env() -> None:
+    """Export each key in the settings file under the variable its client reads.
+
+    A variable already exported wins, so a shell can override the file. Only
+    the key's variable is written; nothing here logs a value.
+    """
+    from_file = constants.keys_config()
+    for keys_name, env_var in KEYS_NAME_TO_ENV_VAR.items():
+        value = from_file.get(keys_name)
+        if value and not os.getenv(env_var):
+            os.environ[env_var] = value
 
 
 def key_hint(key: str) -> str:
@@ -64,31 +122,9 @@ class APIKeyManager:
             return
 
         try:
-            with open(self.keys_file, 'r') as f:
-                for line_num, line in enumerate(f, 1):
-                    line = line.strip()
-                    # Skip empty lines and comments
-                    if not line or line.startswith('#'):
-                        continue
-
-                    # Parse KEY=value format
-                    if '=' not in line:
-                        logger.warning(
-                            f"Invalid format in .keys file at line "
-                            f"{line_num}: {line}"
-                        )
-                        continue
-
-                    key, value = line.split('=', 1)
-                    key = key.strip()
-                    value = value.strip()
-
-                    if key and value:
-                        self._keys[key.upper()] = value
-
+            self._keys = constants.read_keys_file(self.keys_file)
             logger.info(f"Loaded {len(self._keys)} API keys from {self.keys_file}")
-
-        except Exception as e:
+        except OSError as e:
             logger.error(f"Error loading API keys from {self.keys_file}: {e}")
 
     def get_key(self, api_name: str) -> Optional[str]:
@@ -119,15 +155,18 @@ class APIKeyManager:
         return self._keys.get(api_name.upper())
 
 
-# Global instance
+# The manager for the settings file in force. AUDIFY_KEYS_FILE can be set
+# after audify is imported (a test suite does), so the manager is rebuilt when
+# the file it read is no longer the one named.
 _key_manager: Optional[APIKeyManager] = None
 
 
 def get_key_manager() -> APIKeyManager:
-    """Get or create global API key manager instance."""
+    """Get or create the key manager for the settings file in force."""
     global _key_manager
-    if _key_manager is None:
-        _key_manager = APIKeyManager()
+    wanted = constants.keys_file()
+    if _key_manager is None or _key_manager.keys_file != wanted:
+        _key_manager = APIKeyManager(wanted)
     return _key_manager
 
 

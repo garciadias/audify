@@ -29,6 +29,7 @@ from botocore.exceptions import (
 from litellm import completion
 from litellm import exceptions as litellm_exceptions
 
+from audify.utils import api_keys
 from audify.utils.api_keys import key_hint
 from audify.utils.constants import (
     AWS_ACCESS_KEY_ID,
@@ -1456,63 +1457,21 @@ class CommercialAPIConfig(APIConfig):
         self.api_key = api_key
 
         # Also load any additional keys from .keys file
-        self._load_api_keys_to_env()
+        api_keys.load_api_keys_to_env()
 
-        # If no API key provided, try to load from api_keys module
+        # If no API key provided, try the names its family is written under
         if not self.api_key:
-            try:
-                from audify.utils.api_keys import get_api_key
-
-                # Map model prefixes to API key names
-                if "deepseek" in original_model.lower():
-                    self.api_key = get_api_key("DEEPSEEK")
-                elif "claude" in original_model.lower():
-                    self.api_key = get_api_key("ANTHROPIC") or get_api_key("CLAUDE")
-                elif (
-                    "gpt" in original_model.lower()
-                    or "openai" in original_model.lower()
-                ):
-                    self.api_key = get_api_key("OPENAI")
-                elif "gemini" in original_model.lower():
-                    self.api_key = get_api_key("GOOGLE") or get_api_key("GEMINI")
-
-                if not self.api_key:
-                    logger.warning(f"No API key found for model {model}")
-            except ImportError:
-                logger.warning("Could not import api_keys module")
+            for keys_name in api_keys.keys_names_for_model(original_model):
+                self.api_key = api_keys.get_api_key(keys_name)
+                if self.api_key:
+                    break
+            if not self.api_key:
+                logger.warning(f"No API key found for model {model}")
 
         # Set API key as environment variable for LiteLLM
-        if self.api_key:
-            if "deepseek" in original_model.lower():
-                os.environ["DEEPSEEK_API_KEY"] = self.api_key
-            elif "claude" in original_model.lower():
-                os.environ["ANTHROPIC_API_KEY"] = self.api_key
-            elif "gpt" in original_model.lower() or "openai" in original_model.lower():
-                os.environ["OPENAI_API_KEY"] = self.api_key
-            elif "gemini" in original_model.lower():
-                os.environ["GOOGLE_API_KEY"] = self.api_key
-
-    def _load_api_keys_to_env(self) -> None:
-        """Load API keys from .keys file into environment variables."""
-        # Map of possible key names in .keys to environment variable names
-        key_mappings = {
-            "DEEPSEEK_API_KEY": "DEEPSEEK_API_KEY",
-            "DEEPSEEK": "DEEPSEEK_API_KEY",
-            "ANTHROPIC_API_KEY": "ANTHROPIC_API_KEY",
-            "ANTHROPIC": "ANTHROPIC_API_KEY",
-            "CLAUDE": "ANTHROPIC_API_KEY",
-            "OPENAI_API_KEY": "OPENAI_API_KEY",
-            "OPENAI": "OPENAI_API_KEY",
-            "GEMINI_API_KEY": "GEMINI_API_KEY",
-            "GEMINI": "GEMINI_API_KEY",
-            "GOOGLE_API_KEY": "GEMINI_API_KEY",
-            "GOOGLE": "GEMINI_API_KEY",
-        }
-
-        from_file = keys_config()
-        for key_name, env_var in key_mappings.items():
-            if key_name in from_file and not os.getenv(env_var):
-                os.environ[env_var] = from_file[key_name]
+        env_var = api_keys.env_var_for_model(original_model)
+        if self.api_key and env_var:
+            os.environ[env_var] = self.api_key
 
     def generate(
         self,

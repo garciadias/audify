@@ -30,7 +30,7 @@ GEMINI=your-google-api-key-here
 # GOOGLE=your-google-api-key-here
 ```
 
-**Note:** For Google Gemini, you can use either `GEMINI` or `GOOGLE` as the key name in your `.keys` file. Both are supported and equivalent. Similarly, when setting environment variables, both `GEMINI_API_KEY` and `GOOGLE_API_KEY` will work.
+**Note:** For Google Gemini, you can use either `GEMINI` or `GOOGLE` as the key name in your `.keys` file. Both are supported and equivalent, and a name is read case insensitively (`gemini=` is the same setting as `GEMINI=`). Audify exports either name to `GEMINI_API_KEY`, the one variable it writes for Gemini; an exported `GOOGLE_API_KEY` of your own is read by the client too, and is left as it is.
 
 **Important Security Notes:**
 

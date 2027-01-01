@@ -20,6 +20,12 @@ none of the machine's settings):
 export AUDIFY_KEYS_FILE=/etc/audify/production.keys
 ```
 
+A name is read case insensitively, so `deepseek=`, `DeepSeek=` and
+`DEEPSEEK=` are the same setting. An LLM key is exported to the one variable
+its client reads: `DEEPSEEK` to `DEEPSEEK_API_KEY`, `ANTHROPIC` and `CLAUDE`
+to `ANTHROPIC_API_KEY`, `OPENAI` to `OPENAI_API_KEY`, and `GEMINI` or
+`GOOGLE` to `GEMINI_API_KEY`.
+
 ```ini
 # TTS provider (kokoro, openai, aws, google, qwen)
 TTS_PROVIDER=kokoro
