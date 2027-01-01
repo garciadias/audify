@@ -22,9 +22,9 @@ audify list-tasks
 ### Use a built-in task
 
 ```bash
-audify audiobook book.epub --task podcast
-audify audiobook book.epub --task summary
-audify audiobook book.epub --task meditation
+audify book.epub --task podcast
+audify book.epub --task summary
+audify book.epub --task meditation
 ```
 
 ## Custom Prompt Files
@@ -40,7 +40,7 @@ Speak directly to the listener. End with a calming closing.
 EOF
 
 # Use the prompt
-audify audiobook book.epub --prompt-file my-prompt.txt
+audify book.epub --prompt-file my-prompt.txt
 ```
 
 The `--prompt-file` flag overrides any `--task` selection.
