@@ -100,8 +100,8 @@ def make_creator(
 
     The run publishes nothing unless a test asks for a library root, because a
     run that publishes also enriches its metadata from the public catalogues.
-    Tests that want the enrichment path pass ``library_root`` and control the
-    catalogue lookup.
+    Tests that want the enrichment path pass ``library_root`` or ``enrich`` and
+    control the catalogue lookup.
 
     Raises:
         TypeError: an override is neither a run setting nor an attribute the

@@ -68,6 +68,32 @@ def order_tags(
     return {"track": f"{track}/{total_tracks}" if total_tracks else str(track)}
 
 
+def folder_tags(name: str) -> PartTags:
+    """Tags for audio assembled from a folder of files, named after it.
+
+    A folder of articles is not a book: it has no Book metadata to ask, and
+    *name* (the folder's own name) is everything that is known about it. It
+    becomes the title and the artist, which is what a player groups by, and
+    each Part keeps its place in the sequence, so the output is playable in
+    order instead of arriving as untitled, unordered files.
+    """
+
+    def tags(
+        track: Optional[int] = None, total_tracks: Optional[int] = None
+    ) -> Mapping[str, str]:
+        if not name:
+            return order_tags(track, total_tracks)
+        return {
+            "title": name,
+            "album": name,
+            "artist": name,
+            "album_artist": name,
+            **order_tags(track, total_tracks),
+        }
+
+    return tags
+
+
 @dataclass(frozen=True)
 class Track:
     """One piece of audio and the title of the chapter it narrates."""

@@ -334,6 +334,13 @@ The directory mode will:
 - Use the filename as the episode title
 - Combine all episodes into a single M4B audiobook with chapter markers
 - Synthesize the title audio for each episode
+- Name the output after the folder (title and artist tags, and a track number
+  on each Part), so a player shows one album and plays it in order
+
+A folder of mixed files is not one book, so it has no library identity: a
+directory run publishes nothing, and neither do the per file runs inside it,
+whatever `--library-root` or `AUDIFY_LIBRARY_ROOT` says. The finished M4B stays
+in the work folder, where `publish --adopt` can take it later.
 
 ### Two-Stage Workflow
 
@@ -624,6 +631,11 @@ folder the server scans. It must be a different folder from `--output`.
 audify book.epub --library-root ~/Audiobooks
 ```
 
+`AUDIFY_LIBRARY_ROOT` is the command line's default only. The REST API does not
+read it: an upload publishes only into the `library_root` its request names
+(see [the REST API page](docs/rest-api.md)), so a deployment that relied on the
+server's variable must now send the field with each request.
+
 At the end of a successful run, Audify publishes one **Library item** per book:
 
 ```text
@@ -722,6 +734,14 @@ facts such as ISBN, date, publisher, series and authors are never guessed.
 Small local models can get details of a blurb wrong, so review fields marked
 `llm` in `.audify.json` and correct them in the override. Set
 `AUDIFY_METADATA_LOOKUP=0` to turn both lookups off.
+
+Both rungs run when the run publishes and are skipped when it does not, because
+a run that keeps its audio in the work folder has nothing to fill. Say so
+explicitly with `--enrich` or `--no-enrich`: `--enrich` fills `metadata.json`
+in the work folder (useful before a later `publish --adopt`) without a library
+root, and `--no-enrich` publishes a book with only what the ebook and the
+override say. `AUDIFY_METADATA_LOOKUP=0` still turns both lookups off for every
+run on the machine, whatever the flag says.
 
 A title cleared with `null` stays cleared: it is not refilled from the file
 name, and the library item's title field stays empty. Such an item is named

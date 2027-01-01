@@ -353,6 +353,34 @@ class TestMain:
     @patch("audify.convert.get_creator")
     @patch("audify.cli.get_file_extension")
     @patch("os.get_terminal_size")
+    def test_main_enrich_flag_is_carried_into_the_run(
+        self, mock_terminal_size, mock_get_extension, mock_get_creator, runner
+    ):
+        """--enrich and --no-enrich state the metadata spend explicitly."""
+        mock_terminal_size.return_value = (80, 24)
+        mock_get_extension.return_value = ".epub"
+
+        asked: list = []
+        choices = ((["--enrich"], True), (["--no-enrich"], False), ([], None))
+        for flag, expected in choices:
+            mock_creator = stub_creator()
+            mock_creator.synthesize.return_value = "/path/to/output"
+            mock_get_creator.return_value = mock_creator
+
+            with tempfile.NamedTemporaryFile(suffix=".epub") as temp_file:
+                result = runner.invoke(cli, [temp_file.name, *flag])
+
+            assert result.exit_code == 0
+            settings = mock_get_creator.call_args.args[1]
+            asked.append((settings.enrich_metadata, settings.enriches))
+            assert settings.enrich_metadata is expected
+
+        # Nothing published, so only the run that asked for it enriches.
+        assert asked == [(True, True), (False, False), (None, False)]
+
+    @patch("audify.convert.get_creator")
+    @patch("audify.cli.get_file_extension")
+    @patch("os.get_terminal_size")
     def test_main_fails_when_output_has_no_audio_artifacts(
         self, mock_terminal_size, mock_get_extension, mock_get_creator, runner
     ):

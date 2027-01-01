@@ -15,6 +15,7 @@ from audify.library.assembly import (
     assemble_audio,
     chapter_marks,
     episode_tracks,
+    folder_tags,
     missing_episode_numbers,
 )
 from audify.library.catalogue import default_catalogues, lookup_enabled
@@ -629,11 +630,12 @@ class AudiobookCreator(BaseSynthesizer):
     def _enrichment(self) -> Enrichment:
         """Which rungs of Metadata enrichment this run may use.
 
-        Both rungs run only for a run that publishes a Library item: a
-        catalogue request and an LLM call without an item to fill is spend
-        for nothing. Rung 2 also needs this run's LLM client.
+        Both rungs run when the run asks for enrichment, which by default is
+        when it publishes a Library item; ``AUDIFY_METADATA_LOOKUP`` turns
+        them off for every run on the machine. Rung 2 also needs this run's
+        LLM client.
         """
-        if self.library_root is None or not lookup_enabled():
+        if not self.settings.enriches or not lookup_enabled():
             return Enrichment.off()
         llm_client = self.llm_client
 
@@ -2113,6 +2115,9 @@ class DirectoryAudiobookCreator:
                 tracks=tracks,
                 work_dir=self.audiobook_path,
                 name=str(self.file_name),
+                # The folder's name is all this audio has: it names the
+                # output so a player shows one album and plays it in order.
+                tags=folder_tags(self.title),
                 max_part_hours=self.settings.max_part_hours,
             )
         )

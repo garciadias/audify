@@ -77,8 +77,11 @@ Orchestrates LLM script generation:
 Every creator is built from one `RunSettings` (`audify/run_settings.py`) and
 nothing else: `AudiobookEpubCreator(settings=settings)`. The entry points build
 that value (`RunSettings.for_book` for the command line, `for_upload` for the
-REST API, `inner_run` for one file of a directory run), so the source file, the
-defaults and the rules between settings live in one place.
+REST API, `for_directory` for a folder of files and `inner_run` for one file of
+one), so the source file, the defaults and the rules between settings live in
+one place. Each adapter owns the rules of its own door: the command line falls
+back to the configured Library root, an upload publishes only into the root its
+request names, and a directory run publishes nothing at all.
 
 ### Synthesizers (`audify/text_to_speech.py`)
 

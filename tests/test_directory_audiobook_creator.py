@@ -605,7 +605,9 @@ class TestDirectoryAudiobookCreatorCreateM4b:
     @needs_ffmpeg
     @patch("audify.audiobook_creator.BaseSynthesizer")
     def test_one_m4b_whose_chapters_are_the_files(self, mock_base_synth, tmp_path):
-        creator = make_directory_creator(tmp_path, work_dir=tmp_path / "out")
+        folder = tmp_path / "Weekly Articles"
+        folder.mkdir()
+        creator = make_directory_creator(folder, work_dir=tmp_path / "out")
         creator.chapter_titles = ["First file", "Second file"]
         silent_mp3(creator.episodes_path / "episode_001.mp3", 2)
         silent_mp3(creator.episodes_path / "episode_002.mp3", 2)
@@ -618,8 +620,11 @@ class TestDirectoryAudiobookCreatorCreateM4b:
             "First file",
             "Second file",
         ]
-        # A directory of files carries no book metadata to tag the M4B with.
-        assert "title" not in m4b_tags(m4b)
+        # A folder carries no book metadata, so its own name is the title and
+        # the artist: an untagged file is unnamed in every player.
+        tags = m4b_tags(m4b)
+        assert tags["title"] == "Weekly Articles"
+        assert tags["artist"] == "Weekly Articles"
 
     @needs_ffmpeg
     @patch("audify.audiobook_creator.BaseSynthesizer")
@@ -627,8 +632,10 @@ class TestDirectoryAudiobookCreatorCreateM4b:
         self, mock_base_synth, tmp_path, monkeypatch
     ):
         # Five seconds of Part: the first two files fit, the third does not.
+        folder = tmp_path / "Weekly Articles"
+        folder.mkdir()
         creator = make_directory_creator(
-            tmp_path, work_dir=tmp_path / "out", max_part_hours=5 / 3600
+            folder, work_dir=tmp_path / "out", max_part_hours=5 / 3600
         )
         creator.chapter_titles = ["One", "Two", "Three"]
         for number in (1, 2, 3):
@@ -640,5 +647,8 @@ class TestDirectoryAudiobookCreatorCreateM4b:
         assert len(parts) == 2
         assert creator.m4b_outputs == parts
         assert [mark.title for mark in read_chapters(parts[1])] == ["Three"]
-        # No book metadata to tag with, but a player still gets the order.
+        # Every Part is named after the folder and states its place in it.
         assert [m4b_tags(part)["track"] for part in parts] == ["1/2", "2/2"]
+        assert all(
+            m4b_tags(part)["title"] == "Weekly Articles" for part in parts
+        )

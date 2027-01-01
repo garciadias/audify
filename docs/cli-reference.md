@@ -42,6 +42,14 @@ directory, processes all supported files inside it.
 | `--synthesize-only` |     | Skip extraction/script generation; synthesise audio from previously saved scripts (requires a prior `--process-only` run). | |
 | `--verbose`      |        | Also show log records on the console (they always go to `audify.log` in the book's [work folder](configuration.md#where-the-log-file-is)) | |
 
+### Library options
+
+| Option            | Description                                                        | Default |
+|-------------------|--------------------------------------------------------------------|---------|
+| `--library-root`  | Folder the audiobook server scans; a finished book is published there as a Library item. Must be separate from `--output`. Env: `AUDIFY_LIBRARY_ROOT` | not published |
+| `--replace-item`  | Replace the book's Library item even when it was made from other chapters | off |
+| `--enrich` / `--no-enrich` | Fill empty book metadata from the public catalogues and the run's LLM. `AUDIFY_METADATA_LOOKUP=0` turns both lookups off for every run | on when the run publishes |
+
 ### Info / listing options
 
 | Option                   | Short  | Description                                               | Default |

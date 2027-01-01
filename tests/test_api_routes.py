@@ -314,6 +314,64 @@ def test_audiobook_pdf_ignores_a_chapter_limit(tmp_path):
     assert settings.checks.confirm is False
 
 
+def test_an_upload_publishes_nothing_unless_it_names_a_library_root(
+    tmp_path, monkeypatch
+):
+    """The operator's configured root is not an upload's to publish into.
+
+    The service reads AUDIFY_LIBRARY_ROOT nowhere: a request states where it
+    publishes, or the finished M4B only comes back in the response.
+    """
+    monkeypatch.setenv("AUDIFY_LIBRARY_ROOT", str(tmp_path / "configured"))
+    output_dir = tmp_path / "out"
+    output_dir.mkdir()
+    (output_dir / "book.m4b").write_bytes(b"fake m4b")
+
+    mock_creator = MagicMock()
+    mock_creator.synthesize.return_value = output_dir
+
+    with patch("audify.api.app.os.remove"):
+        with patch(
+            "audify.convert.AudiobookEpubCreator",
+            return_value=mock_creator,
+        ) as mock_cls:
+            response = client.post("/audiobook", files=_epub_upload())
+
+    assert response.status_code == 200
+    settings = mock_cls.call_args.kwargs["settings"]
+    assert settings.publishes is False
+
+
+def test_an_upload_publishes_into_the_root_it_asks_for(tmp_path, monkeypatch):
+    monkeypatch.setenv("AUDIFY_LIBRARY_ROOT", str(tmp_path / "configured"))
+    output_dir = tmp_path / "out"
+    output_dir.mkdir()
+    (output_dir / "book.m4b").write_bytes(b"fake m4b")
+
+    mock_creator = MagicMock()
+    mock_creator.synthesize.return_value = output_dir
+
+    with patch("audify.api.app.os.remove"):
+        with patch(
+            "audify.convert.AudiobookEpubCreator",
+            return_value=mock_creator,
+        ) as mock_cls:
+            response = client.post(
+                "/audiobook",
+                files=_epub_upload(),
+                data={
+                    "library_root": str(tmp_path / "asked"),
+                    "replace_item": "true",
+                },
+            )
+
+    assert response.status_code == 200
+    settings = mock_cls.call_args.kwargs["settings"]
+    assert settings.publishes is True
+    assert settings.delivery.library_root == (tmp_path / "asked").resolve()
+    assert settings.delivery.replace_item is True
+
+
 def test_audiobook_no_m4b_produced(tmp_path):
     """POST /audiobook returns 500 when no M4B file is produced."""
     output_dir = tmp_path / "out"
