@@ -38,11 +38,26 @@ def rendition_kind(task: str) -> str:
 
 @dataclass(frozen=True)
 class Rendition:
-    """Book metadata adjusted for one rendition, plus how to publish it."""
+    """Book metadata adjusted for one rendition, plus how to publish it.
+
+    It carries every consequence of one rendition decision, so the folder
+    name and the Item identity are derived from a single value and cannot
+    disagree (the Item identity uses ``rendition_kind(task)`` and
+    ``translation_target``, the folder name uses ``folder_title``).
+    """
 
     metadata: BookMetadata
     folder_title: str
     include_ebook: bool
+    # The task that produced the audio ("audiobook", "podcast", ...).
+    task: str = "audiobook"
+    # The language the audio was translated into, None when it was not.
+    translation_target: Optional[str] = None
+
+    @property
+    def kind(self) -> str:
+        """The rendition kind the Item identity is recorded with."""
+        return rendition_kind(self.task)
 
 
 def translation_target(
@@ -110,5 +125,9 @@ def apply_rendition(
     )
     adjusted.mark("audify", ["tags"])
     return Rendition(
-        metadata=adjusted, folder_title=folder_title, include_ebook=is_book
+        metadata=adjusted,
+        folder_title=folder_title,
+        include_ebook=is_book,
+        task=task,
+        translation_target=translate_to,
     )

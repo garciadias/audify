@@ -25,7 +25,7 @@ import re
 import shutil
 import subprocess
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Optional, Sequence
 
@@ -43,15 +43,13 @@ from audify.library.override import OVERRIDE_FILE, apply_override, load_override
 from audify.library.publish import (
     MANIFEST,
     ChapterMark,
-    SelectionConflict,
-    audio_names,
-    check_selection,
-    ebook_name,
-    find_library_item,
-    item_relative_dir,
-    publish_library_item,
-    retained_ebook_name,
+    PublishAction,
+    PublishPlan,
+    PublishRequest,
+    apply_publish,
+    plan_publish,
 )
+from audify.library.rendition import Rendition
 from audify.utils.chapter_selection import SELECTION_SUFFIX_RE, folder_selection
 from audify.utils.m4b_builder import run_ffmpeg
 from audify.utils.text import get_file_name_title
@@ -59,6 +57,8 @@ from audify.utils.text import get_file_name_title
 logger = logging.getLogger(__name__)
 
 EBOOK_SUFFIXES = (".epub", ".pdf")
+# Old outputs are Book renditions: the audiobook task is the one Audify ran.
+ADOPTED_TASK = "audiobook"
 _PART_RE = re.compile(r"^(?P<base>.+?)_part(?P<n>\d+)$")
 # A --chapters run writes to <book>_chapters_<selection> (see
 # chapter_selection.selection_folder_suffix); its book is <book>.
@@ -76,16 +76,41 @@ class OldOutput:
 
 @dataclass
 class AdoptPlan:
+    """One old output's adoption: what Publish will do, plus what is removed.
+
+    The publishing decisions all live in *publish*, so the dry run prints the
+    change a later ``--apply`` makes, down to the files it deletes.
+    """
+
     output: OldOutput
-    metadata: BookMetadata
+    publish: PublishPlan
     ebook: Optional[Path]
     identity: ItemIdentity
-    target: Path  # relative to the Library root
-    files: list[str]
     note: str = ""
-    cover: Optional[Path] = None
     removals: list[Path] = field(default_factory=list)
-    selection: Optional[str] = None  # chapters of a --chapters run
+
+    @property
+    def metadata(self) -> BookMetadata:
+        return self.publish.request.metadata
+
+    @property
+    def target(self) -> Path:
+        """The Library item folder, relative to the Library root."""
+        return self.publish.target
+
+    @property
+    def files(self) -> list[str]:
+        """Every file the item will hold from this run, written or kept."""
+        return [*self.publish.writes, *self.publish.keeps]
+
+    @property
+    def cover(self) -> Optional[Path]:
+        return self.publish.request.cover
+
+    @property
+    def selection(self) -> Optional[str]:
+        """The chapters of a ``--chapters`` run, None for the whole book."""
+        return self.publish.request.selection
 
 
 def _sha256(path: Path) -> str:
@@ -308,15 +333,15 @@ def plan_adoption(
         metadata.mark("filename", ["title"])
         metadata.mark("audify", ["narrators"])
         # No ebook, so no Book key: the first audio file identifies the item.
-        identity = ItemIdentity(f"audio:{_sha256(output.audio[0])}")
+        book_key = f"audio:{_sha256(output.audio[0])}"
     elif ebook.suffix.lower() == ".pdf":
         metadata = book_metadata_from_pdf(ebook, narrators=narrators)
-        identity = ItemIdentity(_book_key(ebook), task="book")
+        book_key = _book_key(ebook)
     else:
         metadata = book_metadata_from_epub(
             epub.read_epub(str(ebook)), narrators=narrators
         )
-        identity = ItemIdentity(_book_key(ebook), task="book")
+        book_key = _book_key(ebook)
 
     if output.work_dir is not None:
         override = load_override(output.work_dir / OVERRIDE_FILE)
@@ -338,48 +363,57 @@ def plan_adoption(
         if cover is not None:
             metadata.provenance["cover"] = records[0].source
 
-    existing = find_library_item(library_root, identity)
-    if existing is not None and _SELECTION_RE.search(output.name):
+    # An old output is the book itself: Adopt never infers a Derived work or a
+    # translation from a folder name, which would write a guess into the Item
+    # identity, the one field a wrong guess cannot be walked back from.
+    rendition = Rendition(
+        metadata=metadata,
+        folder_title=metadata.title,
+        include_ebook=ebook is not None,
+        task=ADOPTED_TASK,
+    )
+    # The old M4B files stand in for the retagged copies apply_adoption
+    # publishes: they are the same number of files in the same order, which is
+    # all the planned names depend on.
+    publish = plan_publish(
+        PublishRequest(
+            library_root=library_root,
+            rendition=rendition,
+            audio=output.audio,
+            book_key=book_key,
+            source_ebook=ebook,
+            cover=cover,
+            selection=folder_selection(output.name),
+            manifest_extra={
+                "provenance": dict(metadata.provenance),
+                "adopted_from": [str(p) for p in output.audio],
+            },
+        )
+    )
+    identity = publish.identity
+    if identity is None:  # unreachable: every branch above sets a Book key
+        raise ValueError(f"no Book key for {output.name}")
+    if publish.existing is not None and _SELECTION_RE.search(output.name):
         # A --chapters run is part of the book: published over the item, it
         # would replace the whole audiobook, and adopting removes the old
         # M4B, so the full book would be gone from both places.
         raise ValueError(
             "a --chapters run of a book that already has a Library item "
-            f"({existing.relative_to(library_root)}); not replacing it"
+            f"({publish.target}); not replacing it"
         )
-    selection = folder_selection(output.name)
-    if existing is not None:
-        try:
-            check_selection(library_root, existing, selection)
-        except SelectionConflict as e:
-            raise ValueError(f"{e}; not replacing it") from e
-    target = (
-        existing.relative_to(library_root) if existing else item_relative_dir(metadata)
-    )
-    files = audio_names(metadata, output.audio)
-    if ebook is not None:
-        planned_ebook = ebook_name(metadata, ebook)
-        # What a re-publish will actually keep (see retained_ebook_name).
-        if existing is not None:
-            planned_ebook = retained_ebook_name(existing, planned_ebook)
-        files.append(planned_ebook)
-    if cover is not None:
-        files.append("cover.jpg")
-    files.append("metadata.json")
+    if publish.action is PublishAction.REFUSE:
+        raise ValueError(f"{publish.refusal}; not replacing it")
+
     removals = list(output.audio)
     if output.work_dir is not None and (output.work_dir / "cover.jpg").exists():
         removals.append(output.work_dir / "cover.jpg")
     return AdoptPlan(
         output=output,
-        metadata=metadata,
+        publish=publish,
         ebook=ebook,
         identity=identity,
-        target=target,
-        files=files,
         note=note,
-        cover=cover,
         removals=removals,
-        selection=selection,
     )
 
 
@@ -398,19 +432,13 @@ def apply_adoption(library_root: Path, plan: AdoptPlan) -> Path:
             staged.append(retag(m4b, m4b.with_name(f".{m4b.stem}.adopt.m4b"), tags))
             chapters += read_chapters(m4b, offset)
             offset += _duration(m4b)
-        item = publish_library_item(
-            library_root,
-            plan.metadata,
-            staged,
-            source_ebook=plan.ebook,
-            cover=plan.cover,
-            chapters=chapters or None,
-            identity=plan.identity,
-            manifest_extra={
-                "provenance": dict(plan.metadata.provenance),
-                "adopted_from": [str(p) for p in plan.output.audio],
-            },
-            selection=plan.selection,
+        # The retagged copies are what goes into the Library, and the chapter
+        # list can only be read once they exist; everything else was decided
+        # when the plan was made.
+        item = apply_publish(
+            plan_publish(
+                replace(plan.publish.request, audio=staged, chapters=chapters)
+            )
         )
     finally:
         for path in staged:
@@ -424,8 +452,7 @@ def apply_adoption(library_root: Path, plan: AdoptPlan) -> Path:
 def format_plan(plan: AdoptPlan) -> str:
     lines = [f"{', '.join(str(p) for p in plan.output.audio)}"]
     lines.append(f"  ebook:  {plan.ebook or plan.note}")
-    lines.append(f"  target: {plan.target}/")
-    lines += [f"    {name}" for name in plan.files]
+    lines.append(plan.publish.describe(indent="  "))
     lines += [f"  remove: {path}" for path in plan.removals]
     return "\n".join(lines)
 

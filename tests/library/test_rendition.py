@@ -5,9 +5,9 @@ from pathlib import Path
 
 import pytest
 
-from audify.library.identity import ItemIdentity
+from audify.library.identity import ItemIdentity, item_identity
 from audify.library.metadata import BookMetadata
-from audify.library.publish import publish_library_item
+from audify.library.publish import PublishRequest, publish_item
 from audify.library.rendition import LLM_SCRIPT_TAG, apply_rendition, rendition_kind
 from tests.fixtures.creators import make_creator
 
@@ -23,6 +23,9 @@ def test_audiobook_task_is_a_book_rendition_with_llm_script_tag():
     assert r.metadata.title == "The Three-Body Problem"
     assert r.metadata.tags == [LLM_SCRIPT_TAG]
     assert r.include_ebook is True
+    assert r.task == "audiobook"
+    assert r.kind == "book"
+    assert r.translation_target is None
 
 
 def test_direct_task_is_verbatim_and_untagged():
@@ -38,6 +41,7 @@ def test_other_tasks_are_derived_works(task):
     assert r.metadata.tags == [task]
     assert LLM_SCRIPT_TAG not in r.metadata.tags
     assert r.include_ebook is False
+    assert r.kind == task
 
 
 def test_translated_rendition_keeps_title_and_changes_language():
@@ -47,12 +51,14 @@ def test_translated_rendition_keeps_title_and_changes_language():
     assert "translated-from-en" in r.metadata.tags
     assert r.folder_title == "The Three-Body Problem [pt]"
     assert r.include_ebook is True
+    assert r.translation_target == "pt"
 
 
 def test_translation_to_the_same_language_is_not_a_translation():
     r = apply_rendition(_meta(), task="audiobook", requires_llm=True, translate_to="en")
     assert r.folder_title == "The Three-Body Problem"
     assert not any(t.startswith("translated-from") for t in r.metadata.tags)
+    assert r.translation_target is None
 
 
 def test_source_metadata_is_not_modified():
@@ -71,14 +77,16 @@ def _audio(tmp_path: Path, name: str) -> Path:
 
 
 def _publish(root, tmp_path, ebook, task, llm, lang):
+    """Publish one rendition of one book, as a run would."""
     r = apply_rendition(_meta(), task=task, requires_llm=llm, translate_to=lang)
-    return publish_library_item(
-        root,
-        r.metadata,
-        [_audio(tmp_path, f"{task}-{lang}.m4b")],
-        source_ebook=ebook if r.include_ebook else None,
-        identity=ItemIdentity("v1:same-book", task=rendition_kind(task), language=lang),
-        folder_title=r.folder_title,
+    return publish_item(
+        PublishRequest(
+            library_root=root,
+            rendition=r,
+            audio=[_audio(tmp_path, f"{task}-{lang}.m4b")],
+            book_key="v1:same-book",
+            source_ebook=ebook,
+        )
     )
 
 
@@ -130,11 +138,8 @@ def test_translating_into_the_source_language_is_the_book_itself():
 
 
 def test_creator_identity_has_no_language_for_a_same_language_run(tmp_path):
-    from unittest.mock import patch
-
     creator = make_creator(tmp_path, translate="en", task="direct")
     assert creator.translation_target is None  # set by _build_book_metadata
-    with patch("audify.audiobook_creator.book_key_from_epub", return_value="v1:k"):
-        identity = creator._item_identity()
-    assert identity is not None
-    assert identity.language is None
+    rendition = creator._rendition()
+    assert rendition.translation_target is None
+    assert item_identity("v1:k", rendition) == ItemIdentity("v1:k", "book", None)

@@ -14,12 +14,14 @@ import os
 import re
 import shutil
 import uuid
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
+from enum import Enum
 from pathlib import Path
-from typing import Any, Callable, Optional, Sequence
+from typing import Any, Callable, Mapping, Optional, Sequence
 
-from audify.library.identity import ItemIdentity
+from audify.library.identity import ItemIdentity, item_identity
 from audify.library.metadata import BookMetadata, normalize_language
+from audify.library.rendition import Rendition
 from audify.utils.chapter_selection import folder_selection, same_selection
 from audify.utils.file_utils import MAX_FILESYSTEM_NAME_BYTES
 
@@ -301,21 +303,17 @@ def _find_item(
     return None
 
 
-def check_selection(
+def selection_refusal(
     library_root: Path,
     item_dir: Path,
     selection: Optional[str],
     replace: bool = False,
-) -> None:
-    """Refuse to Re-publish *item_dir* from other chapters than it was made of.
+) -> Optional[str]:
+    """Why *selection* may not Re-publish *item_dir*, or None when it may.
 
     A ``--chapters 3-5`` run of a book has the book's Item identity, so
     without this it would replace the full audiobook. An item published
     before selections were recorded is updated, with a warning.
-
-    Raises:
-        SelectionConflict: When the recorded selection differs and *replace*
-            is not set.
     """
     manifest = read_manifest(item_dir) or {}
     if "selection" in manifest:
@@ -330,13 +328,14 @@ def check_selection(
             f"be checked; updating it with {describe_selection(selection)}. "
             "Re-run it once with its original --chapters to record them."
         )
-        return
+        return None
     if not same_selection(recorded, selection) and not replace:
-        raise SelectionConflict(
+        return (
             f"Library item {item_dir.relative_to(library_root)} holds "
             f"{describe_selection(recorded)}; this run is "
             f"{describe_selection(selection)}"
         )
+    return None
 
 
 def retained_ebook_name(item_dir: Path, planned_name: str) -> str:
@@ -352,144 +351,331 @@ def retained_ebook_name(item_dir: Path, planned_name: str) -> str:
     return planned_name
 
 
-def _republish(
-    library_root: Path,
+class PublishAction(Enum):
+    """What publishing this request does to the Library root."""
+
+    CREATE = "create"
+    REPUBLISH = "republish"
+    REFUSE = "refuse"
+
+
+class KeepReason(Enum):
+    """Why a file inside an existing Library item is not written again."""
+
+    NOT_AUDIFY = "not written by Audify"
+    HAND_EDITED = "edited by hand since last publish"
+    SOURCE_EBOOK = "the Source ebook is never replaced"
+
+
+@dataclass(frozen=True)
+class KeptFile:
+    """A planned file an existing Library item keeps as it is.
+
+    *recorded* is the hash the Item manifest keeps for it; without one the
+    file is dropped from the manifest, which makes it the user's from then on.
+    """
+
+    reason: KeepReason
+    recorded: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class PublishRequest:
+    """Everything Publish needs to know about one finished run.
+
+    Attributes:
+        library_root: The folder the audiobook server scans.
+        rendition: Book metadata adjusted for this rendition, the folder
+            title, whether the Source ebook belongs inside, the task and the
+            translation target.
+        audio: The M4B, or every Part of the book in order.
+        book_key: The book's identity across runs, None when it could not be
+            computed (such a run can only create a new Library item).
+        chapters: The whole-book chapter list for metadata.json.
+        source_ebook: The EPUB or PDF the run was made from. It is copied in
+            only for a rendition that includes the ebook.
+        cover: Cover image, copied in as ``cover.jpg``.
+        selection: The chapters this run narrated (``selection_label``), None
+            for the whole book.
+        replace_item: Re-publish over an item made from other chapters.
+        manifest_extra: Extra keys for the Item manifest (provenance, ...).
+    """
+
+    library_root: Path
+    rendition: Rendition
+    audio: Sequence[Path]
+    book_key: Optional[str] = None
+    chapters: Sequence[ChapterMark] = ()
+    source_ebook: Optional[Path] = None
+    cover: Optional[Path] = None
+    selection: Optional[str] = None
+    replace_item: bool = False
+    manifest_extra: Mapping[str, Any] = field(default_factory=dict)
+
+    @property
+    def metadata(self) -> BookMetadata:
+        return self.rendition.metadata
+
+    @property
+    def ebook(self) -> Optional[Path]:
+        """The Source ebook that belongs inside the item, if any.
+
+        A Derived work holds no ebook, so the rendition decides this and the
+        caller does not have to.
+        """
+        return self.source_ebook if self.rendition.include_ebook else None
+
+
+@dataclass(frozen=True)
+class PublishPlan:
+    """What publishing *request* will do, decided before anything is written.
+
+    The plan is what `apply_publish` executes, so a dry run prints exactly
+    what a later apply does; nothing is decided twice.
+
+    Attributes:
+        identity: The Item identity this run records.
+        action: Create a Library item, Re-publish one, or refuse.
+        target: The item folder, relative to the Library root.
+        existing: The item being Re-published, None when creating one.
+        folder: The folder the Item manifest records (fixed at first Publish).
+        ebook: The Source ebook's name inside the item, None without one.
+        writes: Name to source path or content, for every file written.
+        keeps: Name to why the existing item keeps its own file.
+        deletes: Names removed because they are no longer part of the book.
+        refusal: Why nothing is published, when the action is refuse.
+    """
+
+    request: PublishRequest
+    identity: Optional[ItemIdentity]
+    action: PublishAction
+    target: Path
+    existing: Optional[Path] = None
+    folder: str = ""
+    ebook: Optional[str] = None
+    writes: Mapping[str, Path | bytes] = field(default_factory=dict)
+    keeps: Mapping[str, KeptFile] = field(default_factory=dict)
+    deletes: Sequence[str] = ()
+    refusal: Optional[str] = None
+
+    def describe(self, indent: str = "") -> str:
+        """The plan as text, for a dry run or a log line."""
+        if self.action is PublishAction.REFUSE:
+            return f"{indent}refused: {self.refusal}"
+        lines = [f"{indent}target: {self.target}/"]
+        lines += [f"{indent}  {name}" for name in self.writes]
+        lines += [
+            f"{indent}  keep: {name} ({kept.reason.value})"
+            for name, kept in self.keeps.items()
+        ]
+        lines += [f"{indent}  delete: {name}" for name in self.deletes]
+        return "\n".join(lines)
+
+
+def _republish_plan(
+    request: PublishRequest,
+    identity: Optional[ItemIdentity],
     item_dir: Path,
     planned: dict[str, Path | bytes],
-    identity: Optional[ItemIdentity],
     ebook: Optional[str],
-    extra: Optional[dict[str, Any]],
-    selection: Optional[str] = None,
-) -> Path:
-    """Update an existing Library item in place, keeping its folder path.
+) -> PublishPlan:
+    """Plan an update of the existing item *item_dir*, keeping its folder.
 
     A file whose hash differs from what Audify last wrote was edited by hand:
     it is kept and dropped from the manifest, so it stays the user's from then
     on. Files Audify never wrote are untouched. The Source ebook is never
-    replaced or deleted.
+    replaced or deleted. A file Audify wrote and no longer plans is removed,
+    unless it too was edited by hand.
     """
+    library_root = request.library_root
     manifest = read_manifest(item_dir) or {}
     recorded: dict[str, str] = dict(manifest.get("files") or {})
     old_ebook = manifest.get("ebook")
     if ebook:
-        kept = retained_ebook_name(item_dir, ebook)
-        planned = {(kept if k == ebook else k): v for k, v in planned.items()}
-        ebook = kept
-    written: dict[str, str] = {}
+        kept_name = retained_ebook_name(item_dir, ebook)
+        planned = {(kept_name if k == ebook else k): v for k, v in planned.items()}
+        ebook = kept_name
 
+    writes: dict[str, Path | bytes] = {}
+    keeps: dict[str, KeptFile] = {}
     for name, source in planned.items():
         dest = item_dir / name
         if dest.exists():
             if name not in recorded:
-                logger.info(f"Keeping {dest.name}: not written by Audify.")
+                keeps[name] = KeptFile(KeepReason.NOT_AUDIFY)
                 continue
             if _sha256(dest) != recorded[name]:
-                logger.warning(
-                    f"Keeping {dest.name}: edited by hand since last publish."
-                )
+                keeps[name] = KeptFile(KeepReason.HAND_EDITED)
                 continue
             if name in (ebook, old_ebook):
-                written[name] = recorded[name]
+                keeps[name] = KeptFile(KeepReason.SOURCE_EBOOK, recorded[name])
                 continue
+        writes[name] = source
+
+    deletes = [
+        name
+        for name, digest in recorded.items()
+        if name not in planned
+        and name not in (ebook, old_ebook)
+        and (item_dir / name).exists()
+        and _sha256(item_dir / name) == digest
+    ]
+    return PublishPlan(
+        request=request,
+        identity=identity,
+        action=PublishAction.REPUBLISH,
+        target=item_dir.relative_to(library_root),
+        existing=item_dir,
+        folder=manifest.get("folder") or item_dir.relative_to(library_root).as_posix(),
+        ebook=ebook or old_ebook,
+        writes=writes,
+        keeps=keeps,
+        deletes=deletes,
+    )
+
+
+def plan_publish(request: PublishRequest) -> PublishPlan:
+    """Decide where *request* is published, whether it may be, and what changes.
+
+    Nothing is written. The Library root is read, so a plan can go stale if
+    the library changes between planning and applying.
+
+    Raises:
+        ValueError: When there is no audio to publish.
+    """
+    if not request.audio:
+        raise ValueError("No audio files to publish.")
+    metadata = request.metadata
+    source_ebook = request.ebook
+    planned = _planned_files(
+        metadata, request.audio, source_ebook, request.cover, request.chapters
+    )
+    ebook = ebook_name(metadata, source_ebook) if source_ebook is not None else None
+    identity = item_identity(request.book_key, request.rendition)
+
+    if identity is not None:
+        existing = find_library_item(request.library_root, identity, metadata.language)
+        if existing is not None:
+            refusal = selection_refusal(
+                request.library_root, existing, request.selection, request.replace_item
+            )
+            if refusal is not None:
+                return PublishPlan(
+                    request=request,
+                    identity=identity,
+                    action=PublishAction.REFUSE,
+                    target=existing.relative_to(request.library_root),
+                    existing=existing,
+                    refusal=refusal,
+                )
+            # The plan records *identity*, so a legacy manifest found through
+            # the source language is corrected in place.
+            return _republish_plan(request, identity, existing, planned, ebook)
+
+    target = item_relative_dir(metadata, request.rendition.folder_title)
+    final_dir = request.library_root / target
+    if final_dir.exists():
+        return PublishPlan(
+            request=request,
+            identity=identity,
+            action=PublishAction.REFUSE,
+            target=target,
+            refusal=f"Library item already exists: {final_dir}",
+        )
+    return PublishPlan(
+        request=request,
+        identity=identity,
+        action=PublishAction.CREATE,
+        target=target,
+        folder=target.as_posix(),
+        ebook=ebook,
+        writes=planned,
+    )
+
+
+def _refusal(plan: PublishPlan) -> FileExistsError:
+    """The error a refusing plan raises when it is applied anyway.
+
+    A refusal over an existing item is a selection conflict; one without is a
+    folder that is not this book's Library item.
+    """
+    message = plan.refusal or "Nothing to publish."
+    if plan.existing is not None:
+        return SelectionConflict(message)
+    return FileExistsError(message)
+
+
+def apply_publish(plan: PublishPlan) -> Path:
+    """Carry out *plan* and return the Library item folder.
+
+    Raises:
+        FileExistsError: When the plan refuses (`SelectionConflict` for a
+            Library item made from other chapters).
+    """
+    if plan.action is PublishAction.REFUSE:
+        raise _refusal(plan)
+    request = plan.request
+    request.library_root.mkdir(parents=True, exist_ok=True)
+    extra = dict(request.manifest_extra) or None
+    if plan.existing is not None:
+        return _apply_republish(plan, plan.existing, extra)
+    return _apply_create(plan, extra)
+
+
+def _apply_republish(
+    plan: PublishPlan, item_dir: Path, extra: Optional[dict[str, Any]]
+) -> Path:
+    written: dict[str, str] = {}
+    for name, source in plan.writes.items():
+        dest = item_dir / name
         _write(dest, source)
         written[name] = _sha256(dest)
-
-    for name, digest in recorded.items():
-        if name in planned or name in (ebook, old_ebook):
+    for name, kept in plan.keeps.items():
+        if kept.recorded is not None:
+            written[name] = kept.recorded
             continue
-        stale = item_dir / name
-        if stale.exists() and _sha256(stale) == digest:
-            stale.unlink()
-            logger.info(f"Removed {name}: no longer part of this book.")
-
-    folder = manifest.get("folder") or item_dir.relative_to(library_root).as_posix()
+        message = f"Keeping {name}: {kept.reason.value}."
+        if kept.reason is KeepReason.HAND_EDITED:
+            logger.warning(message)
+        else:
+            logger.info(message)
+    for name in plan.deletes:
+        (item_dir / name).unlink(missing_ok=True)
+        logger.info(f"Removed {name}: no longer part of this book.")
     _write_manifest(
-        item_dir, folder, identity, written, ebook or old_ebook, extra, selection
+        item_dir,
+        plan.folder,
+        plan.identity,
+        written,
+        plan.ebook,
+        extra,
+        plan.request.selection,
     )
     logger.info(f"Re-published Library item: {item_dir}")
     return item_dir
 
 
-def publish_library_item(
-    library_root: Path,
-    metadata: BookMetadata,
-    audio_files: Sequence[Path],
-    source_ebook: Optional[Path] = None,
-    cover: Optional[Path] = None,
-    chapters: Optional[Sequence[ChapterMark]] = None,
-    identity: Optional[ItemIdentity] = None,
-    manifest_extra: Optional[dict[str, Any]] = None,
-    folder_title: Optional[str] = None,
-    selection: Optional[str] = None,
-    replace: bool = False,
-) -> Path:
-    """Publish a Library item under *library_root*, or Re-publish an existing one.
-
-    Args:
-        library_root: The folder the audiobook server scans.
-        metadata: Book metadata; it names the folder and fills metadata.json.
-        audio_files: The M4B, or every Part in order.
-        source_ebook: The EPUB or PDF the run was made from, copied in as the
-            server's ebook. None for a Derived work.
-        cover: Cover image, copied as ``cover.jpg``.
-        chapters: The whole-book chapter list for metadata.json.
-        identity: The Item identity. When an item with this identity already
-            exists, it is updated in place and keeps its folder path.
-        manifest_extra: Extra keys for the Item manifest (provenance, ...).
-        folder_title: Folder name used instead of the title (``Title [pt]``).
-        selection: The chapters this run narrated (``selection_label``), None
-            for the whole book. Recorded in the manifest.
-        replace: Re-publish over an item made from other chapters.
-
-    Returns:
-        The Library item folder.
-
-    Raises:
-        FileExistsError: When the target folder exists but is not this book's
-            Library item (no matching manifest).
-        SelectionConflict: When the existing item was made from other
-            chapters than *selection* and *replace* is not set.
-        ValueError: When there is no audio to publish.
-    """
-    if not audio_files:
-        raise ValueError("No audio files to publish.")
-    library_root.mkdir(parents=True, exist_ok=True)
-    planned = _planned_files(metadata, audio_files, source_ebook, cover, chapters)
-    ebook = ebook_name(metadata, source_ebook) if source_ebook is not None else None
-
-    if identity is not None:
-        existing = find_library_item(library_root, identity, metadata.language)
-        if existing is not None:
-            check_selection(library_root, existing, selection, replace)
-            # _republish writes *identity*, so a legacy manifest found
-            # through the source language is corrected in place.
-            return _republish(
-                library_root,
-                existing,
-                planned,
-                identity,
-                ebook,
-                manifest_extra,
-                selection,
-            )
-
-    final_dir = library_root / item_relative_dir(metadata, folder_title)
-    if final_dir.exists():
-        raise FileExistsError(f"Library item already exists: {final_dir}")
-
+def _apply_create(plan: PublishPlan, extra: Optional[dict[str, Any]]) -> Path:
+    library_root = plan.request.library_root
+    final_dir = library_root / plan.target
     staging = library_root / f"{_TMP_PREFIX}{uuid.uuid4().hex[:12]}"
     staging.mkdir()
     created_parents = [p for p in final_dir.parents if not p.exists()]
     try:
         written: dict[str, str] = {}
-        for name, source in planned.items():
+        for name, source in plan.writes.items():
             _write(staging / name, source)
             written[name] = _sha256(staging / name)
         # The manifest goes in before the rename, so the item never appears
         # in the library without it.
-        folder = final_dir.relative_to(library_root).as_posix()
         _write_manifest(
-            staging, folder, identity, written, ebook, manifest_extra, selection
+            staging,
+            plan.folder,
+            plan.identity,
+            written,
+            plan.ebook,
+            extra,
+            plan.request.selection,
         )
         final_dir.parent.mkdir(parents=True, exist_ok=True)
         os.rename(staging, final_dir)
@@ -505,3 +691,18 @@ def publish_library_item(
         raise
     logger.info(f"Published Library item: {final_dir}")
     return final_dir
+
+
+def publish_item(request: PublishRequest) -> Path:
+    """Publish *request* and return the Library item folder.
+
+    Planning and applying in one call, for a caller that does not show the
+    plan first.
+
+    Raises:
+        FileExistsError: When the target folder exists but is not this book's
+            Library item (`SelectionConflict` when it is the item and this run
+            narrated other chapters).
+        ValueError: When there is no audio to publish.
+    """
+    return apply_publish(plan_publish(request))

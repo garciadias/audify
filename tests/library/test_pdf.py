@@ -8,8 +8,9 @@ from reportlab.pdfgen import canvas
 from audify.audiobook_creator import AudiobookCreator
 from audify.library.identity import ItemIdentity
 from audify.library.metadata import book_metadata_from_pdf, title_from_filename
-from audify.library.publish import find_library_item, publish_library_item
+from audify.library.publish import find_library_item, publish_item
 from tests.fixtures.creators import make_creator
+from tests.fixtures.publishing import make_request
 
 
 def _pdf(
@@ -147,20 +148,26 @@ def test_rerunning_the_same_pdf_finds_the_same_item(tmp_path):
     audio = tmp_path / "a.m4b"
     audio.write_bytes(b"audio")
 
-    identity = _creator(tmp_path, pdf)._item_identity()
-    assert identity is not None
-    item = publish_library_item(
-        root, book_metadata_from_pdf(pdf), [audio], source_ebook=pdf, identity=identity
+    key = _creator(tmp_path, pdf)._book_key()
+    assert key is not None
+    identity = ItemIdentity(key, task="book")
+    item = publish_item(
+        make_request(
+            root,
+            book_metadata_from_pdf(pdf),
+            [audio],
+            source_ebook=pdf,
+            book_key=identity.book_key,
+        )
     )
     assert (item / "A Book.pdf").exists()
 
     # Same text, different metadata (a fixed-up title) -> same Book key.
     edited = _pdf(tmp_path / "edited.pdf", title="A Better Title", author="Ann Author")
-    again = _creator(tmp_path, edited)._item_identity()
-    assert again is not None
-    assert again == identity
-    assert find_library_item(root, again) == item
+    again = _creator(tmp_path, edited)._book_key()
+    assert again == key
+    assert find_library_item(root, ItemIdentity(again, task="book")) == item
 
     other = _pdf(tmp_path / "other.pdf", text="A different book entirely.")
-    assert _creator(tmp_path, other)._item_identity() != identity
-    assert find_library_item(root, ItemIdentity("v1:none")) is None
+    assert _creator(tmp_path, other)._book_key() != key
+    assert find_library_item(root, ItemIdentity("v1:none", task="book")) is None

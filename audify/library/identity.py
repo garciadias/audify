@@ -12,11 +12,14 @@ import re
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
 import bs4
 import ebooklib
 from ebooklib import epub
+
+if TYPE_CHECKING:  # the identity only reads a Rendition, it never builds one
+    from audify.library.rendition import Rendition
 
 # Bump when the computation changes (normalisation, which items count): every
 # existing Item manifest records the version its key was made with.
@@ -64,10 +67,14 @@ def book_key_from_epub(path: str | Path) -> str:
 
 @dataclass(frozen=True)
 class ItemIdentity:
-    """What Re-publish matches on: the Book key plus the rendition kind."""
+    """What Re-publish matches on: the Book key plus the rendition kind.
+
+    Build it with :func:`item_identity`, so the kind and the translation
+    target always come from the same Rendition as the folder name.
+    """
 
     book_key: str
-    task: str = "audiobook"
+    task: str
     language: Optional[str] = None  # translation target, if any
 
     def to_json(self) -> dict:
@@ -82,6 +89,27 @@ class ItemIdentity:
     def from_json(cls, data: dict) -> "ItemIdentity":
         return cls(
             book_key=str(data.get("book_key", "")),
-            task=str(data.get("task", "audiobook")),
+            # Every identity Audify writes names its kind; a manifest without
+            # one predates the field and can only be a Book rendition.
+            task=str(data.get("task", "book")),
             language=data.get("language"),
         )
+
+
+def item_identity(
+    book_key: Optional[str], rendition: "Rendition"
+) -> Optional[ItemIdentity]:
+    """The Item identity of *rendition*, or None without a Book key.
+
+    The one place an Item identity is built: it takes the rendition kind and
+    the translation target from the same value that named the Library item's
+    folder, so the two can never disagree. A run whose Book key could not be
+    computed has no identity, and therefore no Re-publish.
+    """
+    if not book_key:
+        return None
+    return ItemIdentity(
+        book_key=book_key,
+        task=rendition.kind,
+        language=rendition.translation_target or None,
+    )
