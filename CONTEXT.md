@@ -205,7 +205,11 @@ without conditional edges.
   rendition of the same book.
 - **Work directory:** where a run keeps its working files (Scripts, episodes,
   TTS batches, temporary M4B parts). It is never synced and never scanned by
-  the audiobook server.
+  the audiobook server. A temporary M4B (`.tmp.m4b`) is deleted as soon as the
+  book or the Part it belongs to is assembled, and also when FFmpeg refuses
+  it, so no run can pick one up: a file encoded from another run's track list
+  carries no record of that list, and assembly re-encodes instead of reusing
+  it. Resuming a run therefore repeats the combining step.
 - **Library root:** the configured folder that the audiobook server scans
   (today the Syncthing folder mirrored to `/sdcard/Audiobooks`). It only ever
   receives complete Library items.
