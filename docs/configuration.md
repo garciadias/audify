@@ -149,6 +149,12 @@ so they apply to everything the process does:
 |----------|---------|-------------|
 | `AUDIFY_STRICT_TTS_PREFLIGHT` | `0` | Set to `1` to fail immediately if TTS provider is unavailable |
 | `AUDIFY_SKIP_TTS_PREFLIGHT` | `0` | Set to `1` to skip TTS availability checks entirely |
+| `SCRIPT_VALIDITY_MIN_WORDS` | `200` | Word count at which a generated script skips the QA graph's LLM validity judge; raise it to judge more scripts, lower it to spend less |
+
+`SCRIPT_VALIDITY_MIN_WORDS` buys or saves LLM calls and decides nothing else.
+The creator warns separately about a chapter whose own text is too thin to be
+worth a generated script, on a threshold of its own, so tuning the judge does
+not change which chapters are warned about.
 
 The preflight runs before any chapter is sent to the LLM. (With library
 publishing, missing book metadata is inferred with one LLM request when the

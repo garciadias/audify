@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ast
 import json
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -29,6 +28,7 @@ from audify.utils.constants import (
 )
 from audify.utils.text import format_title_announcement
 from tests.fixtures.books import Chapter, make_epub, write_pdf
+from tests.fixtures.creator_access import creator_uses, is_private_name
 from tests.fixtures.creators import make_creator
 
 
@@ -1479,6 +1479,37 @@ class TestScriptValidityNode:
         assert result["flags"] == {}
         assert (1, script) in result["chapter_scripts"]
 
+    def test_the_word_count_knob_decides_whether_the_judge_is_called(
+        self, monkeypatch
+    ):
+        """The pre-filter compares against the configured minimum.
+
+        Raising the knob sends a script the judge would have skipped to the
+        judge, and that is the only thing the knob decides: LLM spend.
+        """
+        from audify.qa.nodes import script_validity as validity
+
+        chapters = ["Source chapter with real content. " * 100]
+        script = "Long healthy narration script text. " * 20
+
+        monkeypatch.setattr(validity, "SCRIPT_VALIDITY_MIN_WORDS", 10)
+        skipping = _ScriptValidityStubLLM()
+        creator = MagicMock()
+        creator.llm_client = skipping
+        validity.script_validity_node(
+            self._state(creator, chapters=chapters, chapter_scripts=[(1, script)])
+        )
+        assert skipping.calls == []
+
+        monkeypatch.setattr(validity, "SCRIPT_VALIDITY_MIN_WORDS", 10_000)
+        judging = _ScriptValidityStubLLM()
+        creator = MagicMock()
+        creator.llm_client = judging
+        validity.script_validity_node(
+            self._state(creator, chapters=chapters, chapter_scripts=[(1, script)])
+        )
+        assert len(judging.calls) == 1
+
     def test_short_script_triggers_llm_judge(self):
         """A suspiciously short script reaches the LLM judge."""
         from audify.qa.nodes.script_validity import script_validity_node
@@ -2848,17 +2879,6 @@ class TestTextQualityEscalationExtraction:
         assert not _is_epub_reader(creator)
 
 
-def _is_private_name(name: str) -> bool:
-    """True for an underscore name that is creator state, so not a dunder.
-
-    ``creator.__dict__`` is Python's own protocol, not the creator's
-    internals, and the QA nodes read it deliberately.
-    """
-    return name.startswith("_") and not (
-        name.startswith("__") and name.endswith("__")
-    )
-
-
 def _creator_private_access(source: str) -> list[tuple[int, str]]:
     """Return ``(line, attribute)`` for every creator private read in *source*.
 
@@ -2866,56 +2886,11 @@ def _creator_private_access(source: str) -> list[tuple[int, str]]:
     ``creator._thing``, an alias bound from ``state["creator"]`` under any
     name, and a ``getattr(creator, "_thing")``.
     """
-    tree = ast.parse(source)
-
-    def is_state_creator(node: ast.AST) -> bool:
-        return (
-            isinstance(node, ast.Subscript)
-            and isinstance(node.slice, ast.Constant)
-            and node.slice.value == "creator"
-        )
-
-    aliases = {"creator"}
-
-    def is_creator(node: ast.AST) -> bool:
-        return is_state_creator(node) or (
-            isinstance(node, ast.Name) and node.id in aliases
-        )
-
-    # Aliases can chain (``c = state["creator"]``, then ``d = c``), so grow
-    # the set until it stops changing instead of assuming source order.
-    while True:
-        before = set(aliases)
-        for node in ast.walk(tree):
-            targets: list[ast.expr] = []
-            value: ast.expr | None = None
-            if isinstance(node, ast.Assign):
-                targets, value = list(node.targets), node.value
-            elif isinstance(node, (ast.AnnAssign, ast.NamedExpr)):
-                targets, value = [node.target], node.value
-            if value is not None and is_creator(value):
-                aliases.update(t.id for t in targets if isinstance(t, ast.Name))
-        if aliases == before:
-            break
-
-    offenders: list[tuple[int, str]] = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Attribute):
-            if is_creator(node.value) and _is_private_name(node.attr):
-                offenders.append((node.lineno, node.attr))
-        elif isinstance(node, ast.Call):
-            func = node.func
-            if (
-                isinstance(func, ast.Name)
-                and func.id == "getattr"
-                and len(node.args) >= 2
-                and is_creator(node.args[0])
-                and isinstance(node.args[1], ast.Constant)
-                and isinstance(node.args[1].value, str)
-                and _is_private_name(node.args[1].value)
-            ):
-                offenders.append((node.lineno, node.args[1].value))
-    return sorted(offenders)
+    return [
+        (use.lineno, use.attribute)
+        for use in creator_uses(source)
+        if is_private_name(use.attribute)
+    ]
 
 
 class TestCreatorInterfaceIsPublic:

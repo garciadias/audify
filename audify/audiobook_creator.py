@@ -102,8 +102,14 @@ _DEFAULT_LLM_PARAMS: dict[str, Any] = {
 # prose without hitting the output cap.
 _MAX_WORDS_PER_LLM_CHUNK = 2500
 
-# Below this many words a chapter is treated as suspiciously short: too thin
-# to be worth an LLM pass, and worth flagging in the word-count table.
+# Below this many words the creator treats a chapter's own text as too thin
+# to be worth a generated script: it warns, narrates the cleaned text as it
+# stands, and marks the chapter SHORT in the word-count table. The QA graph
+# has a threshold of its own for a different question: its
+# SCRIPT_VALIDITY_MIN_WORDS, in audify/qa/nodes/script_validity.py, decides
+# whether a generated script is worth an LLM validity call. Same number
+# today, two knobs on purpose, so tuning LLM spend does not change which
+# chapters are warned about.
 _MIN_CHAPTER_WORDS = 200
 
 logger = get_logger(__name__)
@@ -1741,8 +1747,6 @@ class DirectoryAudiobookCreator:
         self._setup_paths(self.file_name)
 
         # Initialize TTS synthesizer for titles
-        from audify.text_to_speech import BaseSynthesizer
-
         self.tts_synthesizer = BaseSynthesizer(
             path=str(self.directory_path),
             language=self.language,
@@ -1826,7 +1830,7 @@ class DirectoryAudiobookCreator:
 
             if file_extension in [".txt", ".md"]:
                 # For text files, create a simple episode
-                return self._process_text_file(file_path, episode_number, article_title)
+                return self.process_text_file(file_path, episode_number, article_title)
             if file_extension not in (".epub", ".pdf"):
                 logger.warning(f"Unsupported file format: {file_extension}")
                 return None
@@ -1896,10 +1900,15 @@ class DirectoryAudiobookCreator:
             logger.error(f"Error processing file {file_path.name}: {e}", exc_info=True)
             return None
 
-    def _process_text_file(
+    def process_text_file(
         self, file_path: Path, episode_number: int, article_title: str
     ) -> Optional[Path]:
-        """Process a text file and create an episode.
+        """Turn one TXT or MD file into an episode of the directory audiobook.
+
+        TXT and MD input does not go through a reader: this is where it is
+        read, so it is public and the documentation can point newcomers at
+        it. Returns the episode audio, or None when the mode wrote no audio
+        or the file could not be narrated.
 
         Respects ``self.mode``:
         * ``"process"``: generate and save the script, then return without TTS.

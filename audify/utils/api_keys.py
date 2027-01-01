@@ -118,27 +118,6 @@ class APIKeyManager:
         # Fall back to .keys file
         return self._keys.get(api_name.upper())
 
-    def has_key(self, api_name: str) -> bool:
-        """
-        Check if API key exists for a service.
-
-        Args:
-            api_name: Name of the API service (case-insensitive)
-
-        Returns:
-            True if key exists, False otherwise
-        """
-        return self.get_key(api_name) is not None
-
-    def list_available_keys(self) -> list[str]:
-        """
-        Get list of available API service names.
-
-        Returns:
-            List of API service names that have keys configured
-        """
-        return list(self._keys.keys())
-
 
 # Global instance
 _key_manager: Optional[APIKeyManager] = None

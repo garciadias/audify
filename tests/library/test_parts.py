@@ -1,5 +1,7 @@
 """Tests for what a run's Episodes come out as: one M4B, or ordered Parts."""
 
+import logging
+
 import pytest
 
 from audify.library.adopt import read_chapters
@@ -21,14 +23,40 @@ def _episodes(tmp_path, *durations):
 
 
 def test_the_published_split_threshold_is_fourteen_hours():
-    """Pin the threshold, because six user-facing strings restate it.
+    """Pin the threshold, because CONTEXT.md states it in prose.
 
-    audify/text_to_speech.py and audify/audiobook_creator.py write "14 hours"
-    into log lines and messages rather than deriving it from the constant, so
-    moving MAX_PART_HOURS without this test leaves those strings wrong and
-    nothing else notices.
+    The glossary tells a reader that a book longer than fourteen hours is
+    split into Parts. Prose cannot derive the figure, so this is what keeps
+    the two in step: move the limit and update the sentence.
     """
     assert MAX_PART_HOURS == 14.0
+
+
+@needs_ffmpeg
+def test_the_split_message_states_the_limit_it_compared_against(tmp_path, caplog):
+    """The split is announced with the limit in force, not a written figure.
+
+    Six user facing strings used to write the figure by hand, so changing
+    the limit left them stating the old one. One line announces the split
+    now, and it reads the limit it compared against.
+    """
+    limit = 5 / 3600
+    creator = make_creator(
+        tmp_path,
+        max_part_hours=limit,
+        episodes_path=_episodes(tmp_path, 2, 2, 2),
+        chapter_titles=["One", "Two", "Three"],
+    )
+
+    with caplog.at_level(logging.INFO, logger="audify.library.assembly"):
+        creator.create_m4b()
+
+    announced = [
+        record.message for record in caplog.records if "exceeds" in record.message
+    ]
+    assert announced, caplog.text
+    assert f"{limit:.2f}h" in announced[0]
+    assert "14" not in announced[0]
 
 
 @needs_ffmpeg

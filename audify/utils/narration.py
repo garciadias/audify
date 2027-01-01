@@ -15,16 +15,16 @@ from __future__ import annotations
 WORDS_PER_MINUTE = 75
 
 
-def estimate_narration_seconds(
-    word_count: int, minimum_minutes: float = 0.5
-) -> float:
+def estimate_narration_seconds(word_count: int, minimum_minutes: float) -> float:
     """Estimate the narration length of *word_count* words, in seconds.
 
     Args:
         word_count: Number of words in the script.
         minimum_minutes: Floor applied to the estimate so a very short script
             still has a non zero expectation. Chapter level checks use half a
-            minute; whole episode checks use a full minute.
+            minute; whole episode checks use a full minute. Stated by every
+            caller, because a default here would silently disagree with the
+            floor the caller meant.
 
     Returns:
         Estimated duration in seconds.

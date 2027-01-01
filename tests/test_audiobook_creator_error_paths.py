@@ -170,7 +170,7 @@ class TestDirectoryCreatorTitleAudioHandling:
 
 
 class TestDirectoryCreatorTextFileTranslationFallback:
-    """Test translation exception fallback in _process_text_file."""
+    """Test translation exception fallback in process_text_file."""
 
     @patch("audify.audiobook_creator.BaseSynthesizer")
     @patch("audify.audiobook_creator.LLMClient")
@@ -210,14 +210,14 @@ class TestDirectoryCreatorTextFileTranslationFallback:
                     side_effect=Exception("Translation failed"),
                 ),
             ):
-                result = creator._process_text_file(test_file, 1, "Test")
+                result = creator.process_text_file(test_file, 1, "Test")
 
             # Should still succeed using original text
             assert result is not None
 
 
 class TestDirectoryCreatorTextFileTitleAudio:
-    """Test title audio in _process_text_file."""
+    """Test title audio in process_text_file."""
 
     @patch("audify.audiobook_creator.BaseSynthesizer")
     @patch("audify.audiobook_creator.LLMClient")
@@ -226,7 +226,7 @@ class TestDirectoryCreatorTextFileTitleAudio:
     def test_text_file_with_title_audio(
         self, mock_audio_segment, mock_convert, mock_llm_client, mock_base_synth
     ):
-        """Test _process_text_file with title audio (lines 1073-1075)."""
+        """Test process_text_file with title audio (lines 1073-1075)."""
         with tempfile.TemporaryDirectory() as tmpdir:
             creator = make_directory_creator(tmpdir, work_dir=tmpdir)
 
@@ -258,7 +258,7 @@ class TestDirectoryCreatorTextFileTitleAudio:
             with patch.object(
                 creator, "_synthesize_title_audio", return_value=title_mp3
             ):
-                result = creator._process_text_file(test_file, 1, "Test")
+                result = creator.process_text_file(test_file, 1, "Test")
 
             assert result is not None
 
