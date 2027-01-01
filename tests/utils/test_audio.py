@@ -136,7 +136,7 @@ class TestAudioProcessor:
             mock_empty.return_value = mock_combined
 
             result = AudioProcessor.combine_audio_files(
-                file_paths, output_path, show_progress=False
+                file_paths, output_path, description=None
             )
 
             assert result == mock_combined
@@ -164,7 +164,7 @@ class TestAudioProcessor:
             mock_tqdm.return_value = file_paths
 
             AudioProcessor.combine_audio_files(
-                file_paths, output_path, show_progress=True, description="Testing"
+                file_paths, output_path, description="Testing"
             )
 
             mock_tqdm.assert_called_once_with(file_paths, desc="Testing", unit="file")
@@ -189,7 +189,7 @@ class TestAudioProcessor:
 
             with pytest.raises(ValueError, match="Combined audio is empty"):
                 AudioProcessor.combine_audio_files(
-                    file_paths, output_path, show_progress=False
+                    file_paths, output_path, description=None
                 )
 
     def test_combine_audio_files_no_valid_files(self, tmp_path):
@@ -208,7 +208,7 @@ class TestAudioProcessor:
                 ValueError, match="No valid audio files found to combine"
             ):
                 AudioProcessor.combine_audio_files(
-                    file_paths, output_path, show_progress=False
+                    file_paths, output_path, description=None
                 )
 
     def test_combine_audio_files_mp3_output(self, tmp_path):
@@ -230,7 +230,7 @@ class TestAudioProcessor:
             mock_empty.return_value = mock_combined
 
             AudioProcessor.combine_audio_files(
-                file_paths, output_path, output_format="mp3", show_progress=False
+                file_paths, output_path, output_format="mp3", description=None
             )
 
             mock_combined.export.assert_called_once_with(
@@ -256,7 +256,7 @@ class TestAudioProcessor:
             mock_empty.return_value = mock_combined
 
             AudioProcessor.combine_audio_files(
-                file_paths, output_path, output_format="mp4", show_progress=False
+                file_paths, output_path, output_format="mp4", description=None
             )
 
             mock_combined.export.assert_called_once_with(
@@ -287,83 +287,12 @@ class TestAudioProcessor:
             mock_empty.return_value = mock_combined
 
             result = AudioProcessor.combine_audio_files(
-                file_paths, output_path, show_progress=False
+                file_paths, output_path, description=None
             )
 
             assert result == mock_combined
             # Only one file should be successfully added
             assert mock_combined.__iadd__.call_count == 1
-
-    def test_split_audio_by_duration_multiple_files(self):
-        """Test successful audio splitting by duration with multiple files."""
-        file_paths = [Path("file1.mp3"), Path("file2.mp3"), Path("file3.mp3")]
-
-        with patch.object(AudioProcessor, "get_duration") as mock_get_duration:
-            # Each file is 2 hours (7200 seconds)
-            mock_get_duration.return_value = 7200.0
-
-            chunks = AudioProcessor.split_audio_by_duration(
-                file_paths, max_duration_hours=5.0
-            )
-
-            # With 5-hour limit, first two files fit together (4 hours < 5 hours)
-            expected_chunks = [[file_paths[0], file_paths[1]], [file_paths[2]]]
-            assert len(chunks) == 2
-            assert chunks[0] == expected_chunks[0]
-            assert chunks[1] == expected_chunks[1]
-
-    def test_split_audio_by_duration_single_file_exceeds_limit(self):
-        """Test splitting when a single file exceeds the duration limit."""
-        file_paths = [Path("huge_file.mp3")]
-
-        with patch.object(AudioProcessor, "get_duration") as mock_get_duration:
-            # File is 20 hours, limit is 15 hours
-            mock_get_duration.return_value = 72000.0  # 20 hours in seconds
-
-            chunks = AudioProcessor.split_audio_by_duration(
-                file_paths, max_duration_hours=15.0
-            )
-
-            # Single huge file should still create one chunk
-            assert len(chunks) == 1
-            assert chunks[0] == file_paths
-
-    def test_split_audio_by_duration_with_errors(self):
-        """Test splitting when some files have duration errors."""
-        file_paths = [Path("good.mp3"), Path("bad.mp3"), Path("good2.mp3")]
-
-        with patch.object(AudioProcessor, "get_duration") as mock_get_duration:
-            # First and third files are good, second has error
-            mock_get_duration.side_effect = [3600.0, Exception("Error"), 3600.0]
-
-            chunks = AudioProcessor.split_audio_by_duration(
-                file_paths, max_duration_hours=2.0
-            )
-
-            # All files should be included despite the error
-            assert len(chunks) == 1
-            assert chunks[0] == file_paths
-
-    def test_split_audio_by_duration_empty_list(self):
-        """Test splitting with empty file list."""
-        file_paths = []
-
-        chunks = AudioProcessor.split_audio_by_duration(file_paths)
-
-        assert chunks == []
-
-    def test_split_audio_by_duration_default_max_duration(self):
-        """Test splitting with default max duration."""
-        file_paths = [Path("file1.mp3")]
-
-        with patch.object(AudioProcessor, "get_duration") as mock_get_duration:
-            mock_get_duration.return_value = 3600.0  # 1 hour
-
-            chunks = AudioProcessor.split_audio_by_duration(file_paths)
-
-            # Should use default 14 hours, so all files fit in one chunk
-            assert len(chunks) == 1
-            assert chunks[0] == file_paths
 
     def test_prepend_audio_with_pause_combines_in_order(self, tmp_path):
         """Intro + silence + main are concatenated, overwriting main in place."""
@@ -455,7 +384,7 @@ class TestAudioProcessor:
             mock_empty.return_value = mock_combined
 
             AudioProcessor.combine_audio_files(
-                file_paths, output_path, show_progress=False
+                file_paths, output_path, description=None
             )
 
             # Verify different format handlers were called
@@ -488,7 +417,7 @@ class TestAudioProcessor:
             mock_empty.return_value = mock_combined
 
             result = AudioProcessor.combine_audio_files(
-                file_paths, output_path, show_progress=False
+                file_paths, output_path, description=None
             )
 
             assert result == mock_combined

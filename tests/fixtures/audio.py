@@ -7,6 +7,7 @@ produces the same file instead of a slightly different one.
 """
 
 import io
+import json
 import subprocess
 import wave
 from pathlib import Path
@@ -100,3 +101,27 @@ def make_m4b(
     raw.unlink(missing_ok=True)
     metadata.unlink(missing_ok=True)
     return path
+
+
+def m4b_tags(path: Union[str, Path]) -> dict:
+    """The container tags ffprobe reads back from an M4B.
+
+    Assertions about what a Part carries (its title and its ``track``) have
+    to read the finished file, because the tags are written by FFmpeg from
+    the metadata file rather than by the caller.
+    """
+    probe = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-print_format",
+            "json",
+            "-show_format",
+            str(path),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return json.loads(probe.stdout)["format"].get("tags", {})

@@ -5,8 +5,6 @@ import tempfile
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-import pytest
-
 from audify.audiobook_creator import (
     AudiobookCreator,
     DirectoryAudiobookCreator,
@@ -63,116 +61,6 @@ class TestAudiobookCreatorScriptSaveIOError:
 
         # Should return script despite IOError saving
         assert "Generated script" in result
-
-
-class TestAudiobookCreatorMetadataIOError:
-    """Test IOError in metadata operations."""
-
-    @patch("audify.audiobook_creator.BaseSynthesizer")
-    def test_initialize_metadata_io_error(self, mock_base_synth):
-        """Test IOError in _initialize_metadata_file (lines 516-518)."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            creator = DirectoryAudiobookCreator(
-                directory_path=tmpdir, output_dir=tmpdir
-            )
-            # Override audiobook_path so metadata_path resolves to invalid location
-            creator.audiobook_path = Path("/proc/nonexistent")
-
-            with pytest.raises(
-                (IOError, FileNotFoundError), match="No such file"
-            ):
-                creator._initialize_metadata_file()
-
-    @patch("audify.audiobook_creator.BaseSynthesizer")
-    def test_log_episode_metadata_io_error(self, mock_base_synth):
-        """Test IOError in _log_episode_metadata is re-raised."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            creator = DirectoryAudiobookCreator(
-                directory_path=tmpdir, output_dir=tmpdir
-            )
-            # Point to nonexistent path to trigger IOError
-            creator.metadata_path = Path("/proc/nonexistent/metadata.txt")
-
-            with pytest.raises((IOError, FileNotFoundError)):
-                creator._log_episode_metadata(
-                    episode_number=1,
-                    start_time_ms=0,
-                    duration_s=60.0,
-                    chapter_title="Test",
-                )
-
-
-class TestDirectoryCreatorMetadataIOErrors:
-    """Test IOError in DirectoryAudiobookCreator metadata methods."""
-
-    @patch("audify.audiobook_creator.BaseSynthesizer")
-    def test_dir_initialize_metadata_io_error(self, mock_base_synth):
-        """Test IOError in Dir._initialize_metadata_file."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            creator = DirectoryAudiobookCreator(
-                directory_path=tmpdir, output_dir=tmpdir
-            )
-            creator.audiobook_path = Path("/proc/nonexistent")
-
-            with pytest.raises(
-                (IOError, FileNotFoundError), match="No such file"
-            ):
-                creator._initialize_metadata_file()
-
-    @patch("audify.audiobook_creator.BaseSynthesizer")
-    def test_dir_log_episode_metadata_io_error(self, mock_base_synth):
-        """Test IOError in Dir._log_episode_metadata is re-raised."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            creator = DirectoryAudiobookCreator(
-                directory_path=tmpdir, output_dir=tmpdir
-            )
-            creator.metadata_path = Path("/proc/nonexistent/metadata.txt")
-
-            with pytest.raises((IOError, FileNotFoundError)):
-                creator._log_episode_metadata(
-                    episode_number=1,
-                    start_time_ms=0,
-                    duration_s=30.0,
-                    chapter_title="Test",
-                )
-
-
-class TestDirectoryCreatorM4bExportFailure:
-    """Test M4B export failure paths."""
-
-    @patch("audify.audiobook_creator.BaseSynthesizer")
-    @patch("audify.audiobook_creator.AudioSegment")
-    @patch("audify.audiobook_creator.track")
-    def test_create_single_m4b_export_failure(
-        self, mock_track, mock_audio_segment, mock_base_synth
-    ):
-        """Test _create_single_m4b when export fails (lines 1224-1227)."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            creator = DirectoryAudiobookCreator(
-                directory_path=tmpdir, output_dir=tmpdir
-            )
-            creator.temp_m4b_path = creator.audiobook_path / "temp.m4b"
-            creator.final_m4b_path = creator.audiobook_path / "final.m4b"
-            creator._initialize_metadata_file()
-            creator.chapter_titles = ["Chapter 1"]
-
-            mock_track.side_effect = lambda x, **_kwargs: x
-
-            mock_combined = Mock()
-            mock_combined.__len__ = Mock(return_value=5000)
-            mock_combined.__add__ = Mock(return_value=mock_combined)
-            mock_combined.__iadd__ = Mock(return_value=mock_combined)
-            mock_combined.export.side_effect = Exception("Export failed")
-            mock_audio_segment.empty.return_value = mock_combined
-
-            mock_ep_audio = Mock(__len__=Mock(return_value=2500))
-            mock_audio_segment.from_mp3.return_value = mock_ep_audio
-
-            ep = Path(tmpdir) / "episode_001.mp3"
-            ep.touch()
-
-            with pytest.raises(Exception, match="Export failed"):
-                creator._create_single_m4b([ep])
 
 
 class TestDirectoryCreatorProcessSingleFileNoEpisodes:

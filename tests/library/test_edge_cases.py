@@ -344,20 +344,28 @@ def test_item_identity_for_pdf_and_on_failure(tmp_path):
     assert creator._item_identity() is None
 
 
-def test_chapter_list_skips_bad_and_empty_episodes(tmp_path):
+def test_chapter_list_skips_empty_episodes_and_numbers_strays_by_position(tmp_path):
+    """An empty Episode gets no chapter; an unnumbered one is titled by position.
+
+    The chapter list and the embedded chapters come from the same tracks, so
+    a stray episode_x.mp3, whose audio is in the book, is in both.
+    """
     creator = _creator(tmp_path)
     episodes = tmp_path / "episodes"
     for name in ["episode_001.mp3", "episode_002.mp3", "episode_x.mp3"]:
         _file(episodes / name)
     creator.episodes_path = episodes
     creator.chapter_titles = []
-    durations = {"episode_001.mp3": 5.0, "episode_002.mp3": 0.0}
+    durations = {"episode_001.mp3": 5.0, "episode_002.mp3": 0.0, "episode_x.mp3": 3.0}
     with patch(
         "audify.audiobook_creator.AudioProcessor.get_duration",
         side_effect=lambda p: durations[Path(p).name],
     ):
         marks = creator._whole_book_chapters()
-    assert [(m.title, m.start, m.end) for m in marks] == [("Episode 1", 0.0, 5.0)]
+    assert [(m.title, m.start, m.end) for m in marks] == [
+        ("Episode 1", 0.0, 5.0),
+        ("Episode 3", 5.0, 8.0),
+    ]
     creator.episodes_path = None  # type: ignore[assignment]
     assert creator._whole_book_chapters() == []
 
