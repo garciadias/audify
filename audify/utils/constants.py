@@ -2,29 +2,53 @@ import logging
 import os
 from pathlib import Path
 
+logger = logging.getLogger(__name__)
+
 MODULE_PATH = Path(__file__).parents[2].resolve()
 OUTPUT_BASE_DIR = MODULE_PATH / "data" / "output"
 
-KEYS_FILE = MODULE_PATH / ".keys"
-_keys_config: dict[str, str] = {}
+# The settings file every setting falls back to, and the variable that names a
+# different one. The file is read when a setting is asked for, not while this
+# module is imported, so a test suite or an application that embeds audify can
+# point at its own file (an empty one, to be sure that nothing in the
+# machine's own file reaches it).
+KEYS_FILE_VARIABLE = "AUDIFY_KEYS_FILE"
+DEFAULT_KEYS_FILE = MODULE_PATH / ".keys"
 
-if KEYS_FILE.exists():
-    with open(KEYS_FILE, "r") as f:
-        for line in f:
-            line = line.strip()
-            if not line or line.startswith("#"):
-                continue
-            if "=" in line:
-                key, _, value = line.partition("=")
-                key = key.strip()
-                value = value.strip()
-                if key and value:
-                    _keys_config[key] = value
+
+def keys_file() -> Path:
+    """The settings file in force: AUDIFY_KEYS_FILE, else the project's own."""
+    named = os.getenv(KEYS_FILE_VARIABLE, "").strip()
+    return Path(named) if named else DEFAULT_KEYS_FILE
+
+
+def keys_config() -> dict[str, str]:
+    """Every ``NAME=value`` in the settings file; nothing when it is absent.
+
+    Blank lines, comments and lines without a value are skipped. The file is
+    parsed on each call: it is a few lines long, and reading it when a setting
+    is asked for is what lets AUDIFY_KEYS_FILE be set after audify has been
+    imported.
+    """
+    path = keys_file()
+    if not path.exists():
+        return {}
+    values: dict[str, str] = {}
+    for line in path.read_text().splitlines():
+        key, _, value = line.strip().partition("=")
+        key = key.strip()
+        value = value.strip()
+        if key and value and not key.startswith("#"):
+            values[key] = value
+    return values
 
 
 def _get_config(key: str, default: str = "") -> str:
     """Get configuration value with priority: env var > .keys file > default."""
-    return os.getenv(key, _keys_config.get(key, default))
+    value = os.getenv(key)
+    if value is not None:
+        return value
+    return keys_config().get(key, default)
 
 
 def _get_first_config(keys: tuple[str, ...], default: str = "") -> str:
@@ -39,26 +63,63 @@ def _get_first_config(keys: tuple[str, ...], default: str = "") -> str:
         value = os.getenv(key)
         if value:
             return value
+    from_file = keys_config()
     for key in keys:
-        value = _keys_config.get(key)
+        value = from_file.get(key)
         if value:
             return value
     return default
 
 
-# Base URL of the speech API used by the "kokoro" provider: Kokoro-FastAPI by
-# default, or any server with the same OpenAI-style /v1/audio/speech shape
-# (Ollama's Phonon, Gradium's ptts-openai-server). KOKORO_API_URL is the older
-# name and is still read when TTS_API_URL is unset.
-TTS_API_BASE_URL = _get_first_config(
-    ("TTS_API_URL", "KOKORO_API_URL"), "http://localhost:8887/v1"
-)
-# Model name sent in each speech request to that endpoint. Kokoro-FastAPI
-# accepts "kokoro"; other servers need their own name (e.g. "phonon").
-TTS_MODEL = _get_config("TTS_MODEL", "kokoro")
-OLLAMA_API_BASE_URL = _get_config("OLLAMA_API_URL", "http://localhost:11434")
+# The settings below are properties of one run, not of the machine: two runs
+# on the same machine can reasonably narrate through different endpoints with
+# different models. Each is read when a run's settings are built (see
+# audify/run_settings.py), so an entry point supplies the default and the run
+# carries the value; nothing downstream reads the environment again.
 
-DEFAULT_TTS_PROVIDER = _get_config("TTS_PROVIDER", "kokoro")
+
+def tts_api_base_url_default() -> str:
+    """Base URL of the speech API used by the "kokoro" provider.
+
+    Kokoro-FastAPI by default, or any server with the same OpenAI-style
+    /v1/audio/speech shape (Ollama's Phonon, Gradium's ptts-openai-server).
+    KOKORO_API_URL is the older name and is still read when TTS_API_URL is
+    unset.
+    """
+    return _get_first_config(
+        ("TTS_API_URL", "KOKORO_API_URL"), "http://localhost:8887/v1"
+    )
+
+
+def tts_model_default() -> str:
+    """Model name sent in each speech request to that endpoint.
+
+    Kokoro-FastAPI accepts "kokoro"; other servers need their own name
+    (e.g. "phonon").
+    """
+    return _get_config("TTS_MODEL", "kokoro")
+
+
+def ollama_api_base_url_default() -> str:
+    """Base URL of the LLM that writes the Script."""
+    return _get_config("OLLAMA_API_URL", "http://localhost:11434")
+
+
+def ollama_model_default() -> str:
+    """The model that writes the Script, when the run names none."""
+    return _get_config("OLLAMA_MODEL", "magistral:24b")
+
+
+def tts_provider_default() -> str:
+    """Which speech provider narrates, when the run names none."""
+    return _get_config("TTS_PROVIDER", "kokoro")
+
+
+def stt_base_url_default() -> str:
+    """Base URL of the speech-to-text service the fidelity check samples."""
+    return _get_config("STT_BASE_URL", "http://localhost:8888")
+
+
 AVAILABLE_TTS_PROVIDERS = ["kokoro", "openai", "aws", "google", "qwen"]
 
 # Silence inserted after the spoken chapter-title announcement (milliseconds),
@@ -103,7 +164,6 @@ QWEN_API_BASE_URL = _get_config("QWEN_API_URL", "http://localhost:8890")
 QWEN_TTS_VOICE = _get_config("QWEN_TTS_VOICE", "Vivian")
 
 OLLAMA_DEFAULT_TRANSLATION_MODEL = _get_config("OLLAMA_TRANSLATION_MODEL", "qwen3:30b")
-OLLAMA_DEFAULT_MODEL = _get_config("OLLAMA_MODEL", "magistral:24b")
 
 AVAILABLE_LANGUAGES = {
     "Spanish": "es",
@@ -168,6 +228,8 @@ DEFAULT_LANGUAGE_LIST = [
 ]
 DEFAULT_SPEAKER = "ef_dora"
 DEFAULT_ENGINE = "kokoro"
+#: Name of the log file every entry point writes, in its own directory.
+DEFAULT_LOG_FILE = "audify.log"
 
 # Longest single M4B Audify writes, in hours. MP4 with AAC can hold far more,
 # but about 15 h is the practical ceiling across common audiobook players, so
@@ -175,6 +237,37 @@ DEFAULT_ENGINE = "kokoro"
 # holds every Part, tagged track n/N, and metadata.json carries one chapter
 # list across all of them.
 MAX_PART_HOURS = 14.0
+
+# How much of a chapter's text may be mojibake (non-ASCII, control or
+# replacement characters) and how much may be non-alphanumeric before the
+# text-quality check calls the extraction garbage. They are thresholds of one
+# run, so a book of tables can be read with a different one; the variables of
+# the same name supply the default where a run's settings are built.
+MOJIBAKE_THRESHOLD = 0.10
+NONWORD_RATIO_THRESHOLD = 0.30
+
+
+def _float_config(key: str, default: float) -> float:
+    """A float setting, falling back to *default* when it is not a number."""
+    raw = _get_config(key, "").strip()
+    if not raw:
+        return default
+    try:
+        return float(raw)
+    except ValueError:
+        logger.warning("Invalid %s=%r; using default %s", key, raw, default)
+        return default
+
+
+def mojibake_threshold_default() -> float:
+    """Mojibake fraction a chapter may carry, when the run names none."""
+    return _float_config("MOJIBAKE_THRESHOLD", MOJIBAKE_THRESHOLD)
+
+
+def nonword_ratio_threshold_default() -> float:
+    """Non-word fraction a chapter may carry, when the run names none."""
+    return _float_config("NONWORD_RATIO_THRESHOLD", NONWORD_RATIO_THRESHOLD)
+
 
 # Word count at which a generated script skips the QA graph's LLM validity
 # judge: long enough to be obviously a real narration rather than a summary
@@ -193,21 +286,51 @@ def verbose_default() -> bool:
     return _get_config("AUDIFY_VERBOSE", "").strip().lower() in ("1", "true", "yes")
 
 
-def log_level_default() -> int:
-    """The level a caller that states none gets, from AUDIFY_LOG_LEVEL.
+def _log_level_config(name: str, default: int) -> int:
+    """Read a log level from setting *name*, or return *default*.
 
-    This is how a run asks for DEBUG (or for WARNING) without a code change.
     A level name or a number is accepted; anything else is refused here,
-    where it is read, rather than silently becoming INFO.
+    where it is read, rather than silently becoming the default.
     """
-    requested = _get_config("AUDIFY_LOG_LEVEL", "").strip().upper()
+    requested = _get_config(name, "").strip().upper()
     if not requested:
-        return logging.INFO
+        return default
     if requested.isdigit():
         return int(requested)
     level = logging.getLevelName(requested)
     if isinstance(level, int):
         return level
-    raise ValueError(
-        f"AUDIFY_LOG_LEVEL={requested} is not a log level name or number"
-    )
+    raise ValueError(f"{name}={requested} is not a log level name or number")
+
+
+def log_level_default() -> int:
+    """The level a caller that states none gets, from AUDIFY_LOG_LEVEL.
+
+    This is how a run asks for DEBUG (or for WARNING) without a code change.
+    It is the level of audify's own loggers; the libraries audify calls have
+    their own setting (:func:`third_party_log_level_default`).
+    """
+    return _log_level_config("AUDIFY_LOG_LEVEL", logging.INFO)
+
+
+def third_party_log_level_default() -> int:
+    """The level of the libraries audify calls, from AUDIFY_THIRD_PARTY_LOG_LEVEL.
+
+    Separate from audify's own level because the two want different answers:
+    AUDIFY_LOG_LEVEL=DEBUG asks for audify's reasoning, not for every HTTP
+    request header httpx logs. WARNING keeps the log readable; set this to
+    DEBUG when the question is what was sent to a provider.
+    """
+    return _log_level_config("AUDIFY_THIRD_PARTY_LOG_LEVEL", logging.WARNING)
+
+
+def api_log_file_default() -> str:
+    """Where the REST API writes its own log file, from AUDIFY_API_LOG_FILE.
+
+    The server has no work folder to move a log into, and it runs for the
+    life of its container, so it names a path of its own instead of leaving
+    the log in the temporary directory a command line run starts in. The
+    default is the log file name in the working directory, which is what the
+    container wrote before; the compose service points it at a volume.
+    """
+    return _get_config("AUDIFY_API_LOG_FILE", "").strip() or DEFAULT_LOG_FILE

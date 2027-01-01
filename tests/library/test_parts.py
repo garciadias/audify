@@ -6,6 +6,7 @@ import pytest
 
 from audify.library.adopt import read_chapters
 from audify.library.assembly import chapter_marks, episode_tracks
+from audify.utils.audio import AudioProcessor
 from audify.utils.constants import MAX_PART_HOURS
 from tests.fixtures.audio import aac_track, m4b_tags, silent_mp3
 from tests.fixtures.capabilities import needs_ffmpeg
@@ -116,9 +117,9 @@ def test_a_book_within_the_limit_is_one_m4b_with_its_chapters(tmp_path):
 def test_a_book_over_the_limit_becomes_ordered_parts(tmp_path, monkeypatch):
     """Over the limit: numbered Parts, each tagged n/N, and no whole book file."""
     # Five seconds of Part: the first two Episodes fit, the third does not.
-    monkeypatch.setattr("audify.audiobook_creator.MAX_PART_HOURS", 5 / 3600)
     creator = make_creator(
         tmp_path,
+        max_part_hours=5 / 3600,
         episodes_path=_episodes(tmp_path, 2, 2, 2),
         chapter_titles=["One", "Two", "Three"],
     )
@@ -182,19 +183,22 @@ def test_a_missing_episode_does_not_shift_the_chapter_titles(tmp_path):
 
 
 @needs_ffmpeg
-def test_reusing_a_temporary_m4b_keeps_the_chapter_marks(tmp_path):
-    """A resumed run still gets its chapters, not a single unmarked track."""
+def test_a_stale_temporary_m4b_does_not_become_the_run_output(tmp_path):
+    """A resumed run re-encodes its Episodes, chapter marks and all."""
     creator = make_creator(
         tmp_path,
         episodes_path=_episodes(tmp_path, 2, 2),
         chapter_titles=["Opening", "Ending"],
     )
-    aac_track(creator.audiobook_path / f"{creator.file_name}.tmp.m4b", seconds=4)
+    # One second of audio from a run over other Episodes.
+    aac_track(creator.audiobook_path / f"{creator.file_name}.tmp.m4b", seconds=1)
 
     creator.create_m4b()
 
     m4b = creator.audiobook_path / f"{creator.file_name}.m4b"
     assert [mark.title for mark in read_chapters(m4b)] == ["Opening", "Ending"]
+    assert AudioProcessor.get_duration(str(m4b)) == pytest.approx(4, abs=0.3)
+    assert not list(creator.audiobook_path.glob("*.tmp.m4b"))
 
 
 @needs_ffmpeg

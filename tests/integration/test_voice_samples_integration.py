@@ -10,6 +10,7 @@ from click.testing import CliRunner
 
 from audify.cli import cli
 from audify.text_to_speech import VoiceSamplesSynthesizer
+from tests.fixtures.creators import stub_creator
 
 
 @pytest.mark.integration
@@ -89,6 +90,7 @@ class TestVoiceSamplesIntegration:
                 output_dir=None,
                 llm_model=None,
                 llm_base_url="http://localhost:11434",
+                voice="af_bella",
             )
             mock_synthesizer.synthesize.assert_called_once()
 
@@ -207,7 +209,7 @@ class TestVoiceSamplesRegressionTests:
         caplog,
     ):
         """Test that the unified EPUB flow still works end to end."""
-        mock_creator = Mock()
+        mock_creator = stub_creator()
         mock_creator.synthesize.return_value = "/out"
         mock_get_creator.return_value = mock_creator
 

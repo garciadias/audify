@@ -384,6 +384,13 @@ Create a `.keys` file in the project root:
 cp .keys.example .keys
 ```
 
+Set `AUDIFY_KEYS_FILE` to read a file somewhere else instead (the default is
+the `.keys` next to the package):
+
+```bash
+export AUDIFY_KEYS_FILE=/etc/audify/production.keys
+```
+
 Edit `.keys` and add your credentials:
 
 ```bash
@@ -472,6 +479,9 @@ docker compose --profile kokoro --profile ollama --profile stt up -d
 
 # Start all local services including the API
 docker compose --profile kokoro --profile ollama --profile stt --profile api up -d
+
+# Read the API's log (it writes to the api_logs volume)
+docker compose exec api tail -f /app/logs/audify.log
 ```
 
 The STT service is consumed by the agentic QA pipeline's
@@ -508,26 +518,53 @@ data/output/
         │   ├── chapter_titles.json
         │   └── ...
         ├── chapters.txt            # FFmpeg metadata
+        ├── audify.log              # The run's log, moved in here
         └── [book_name].m4b         # Final M4B audiobook
 ```
 
-Work folders and M4B names keep non-Latin letters, so `三体.epub` and
-`Война и мир.epub` resume in `三体/` and `война_и_мир/` respectively.
+A run logs into a temporary directory until its work folder exists, then moves
+`audify.log` in there and keeps logging to it, so no run leaves a log file in
+the directory it was started from. A run that ends before it has a work folder
+prints the path of the log it left behind. The REST API keeps a log file of its
+own (`AUDIFY_API_LOG_FILE`). See
+[docs/configuration.md](docs/configuration.md#where-the-log-file-is).
+
+A book's work folder is named after the book's own title, cleaned for the
+filesystem, whichever command made it; a book whose ebook declares no title
+is named after its file, and a directory run is named after the directory.
+`audify convert` used to name the folder after the ebook's file name, so a
+book narrated both ways had two work folders and a `metadata.override.json`
+that applied to one of them. A `convert` book in progress whose file name
+differs from its title (a download names the file its own way) is therefore
+re-created under the title's name on the next run, so rename the old folder
+(or move its episodes) first if you want it to resume.
+Work folders and M4B names keep non-Latin letters, so a book titled `三体`
+or `Война и мир` works in `三体/` and `война_и_мир/` respectively.
 Vowel signs and vocalisation marks stay attached to their letter, so
 Devanagari, Thai, vocalised Arabic and pointed Hebrew titles keep their
 own folders too.
 Names longer than 120 UTF-8 bytes are shortened and end in a hash of the
-original stem. A stem with no usable title, such as punctuation alone or
-just a recognized download-site label, gets a stable `book_<hash>` name.
+name they were made from. A name with no usable title in it, such as
+punctuation alone or just a recognized download-site label, gets a stable
+`book_<hash>` name.
 A book already in progress under a work folder whose name is longer than
 120 bytes (long download-style stems reach that easily) is re-created
 under the shortened name on the next run, and the old folder stays behind
 with its finished episodes; rename it (or move its episodes) before that
 run if you want the book to resume rather than start over.
-The same applies to a stem that mixes non-Latin and Latin words, such as
-`三体 Evo.epub`: earlier versions dropped the non-Latin letters and wrote to
+The same applies to a name that mixes non-Latin and Latin words, such as
+`三体 Evo`: earlier versions dropped the non-Latin letters and wrote to
 `evo/`, and the book now uses `三体_evo/`, so rename the old folder (or move
 its episodes) before the next run.
+A separator between two words, such as the dash in `Guerra e Paz - Liev
+Tolstoi`, used to leave two underscores in the name
+(`guerra_e_paz__liev_tolstoi/`) and now leaves one
+(`guerra_e_paz_liev_tolstoi/`), because the separator is removed before the
+underscores are collapsed. A name made that way is now the name its own
+stem cleans to, which is what lets `publish --adopt` pair a loose M4B with
+its ebook. Any book in progress in a folder with two underscores in a row
+is re-created under the single-underscore name, so rename the old folder
+(or move its episodes) before the next run.
 If an older run wrote episodes directly under the output root or into a
 shared folder, check which book they belong to before moving them.
 
@@ -544,6 +581,7 @@ data/output/
     │   ├── episode_001_script.txt
     │   └── ...
     ├── chapters.txt            # Chapter metadata
+    ├── audify.log              # The run's log, moved in here
     └── [directory_name].m4b    # Combined audiobook
 ```
 
@@ -581,19 +619,32 @@ The item records which chapters it was made from (`--chapters`,
 `--max-chapters`). A re-run with the same chapters updates it; a run of other
 chapters (say `--chapters 3-5` over the whole book) is not published, so it
 never replaces the full audiobook. The run's M4B stays in its work folder and
-`audify.log` names both selections. Pass `--replace-item` to replace the item
-anyway. An item published before selections were recorded cannot be checked,
+the work folder's `audify.log` names both selections. Pass `--replace-item` to
+replace the item anyway. An item published before selections were recorded
+cannot be checked,
 so its next publish updates it, with a warning; re-run each such book once with
 its original `--chapters` to record them. Items made by `publish --adopt` are
 the exception: their old work folder's name tells which chapters they hold.
+
+A book whose Episodes have a gap (Episode 2 failed, say) is still assembled
+and published, so the audio you waited for is not lost. The run warns, and
+`.audify.json` records the Episode numbers it has no audio for
+(`"missing_episodes": [2]`), which marks the item incomplete until a run of
+the whole book replaces it. To see that for a book already in the library,
+point `compare` at it:
+
+```bash
+audify compare ~/Documents/Books/book.epub \
+    ~/Audiobooks/"Clara E. Mattei"/"A Ordem do Capital"/"A Ordem do Capital.m4b"
+```
 
 ### Correcting a book's metadata
 
 Do not fix a book in the Audiobookshelf web UI: the next re-run rewrites
 `metadata.json` and overwrites that edit. Put corrections in
 `metadata.override.json` inside the book's folder in the work directory
-(next to `scripts/`), then re-run. Override values win over the ebook and every
-lookup, and `null` clears a wrong value:
+(next to `scripts/`, named after the book's title), then re-run. Override
+values win over the ebook and every lookup, and `null` clears a wrong value:
 
 ```json
 {
@@ -635,10 +686,14 @@ audify publish --adopt --apply --output data/output --library-root ~/Audiobooks 
     --ebooks ~/Documents/Books --narrator "Kokoro (af_bella)"
 ```
 
-Each old output is paired with the ebook whose file name it was made from
-(`_part1`, `_part2`, ... become Parts of one book). A `--chapters` run
-(`<book>_chapters_<selection>/`) is paired with its book's ebook too, but
-it never replaces a book that already has a Library item, and when a full
+Each old output is paired with the ebook whose cleaned file name matches the
+output's folder name (`_part1`, `_part2`, ... become Parts of one book).
+Folders named after a title that differs from the ebook's file name, which
+is what a run writes today, are reported without an ebook: rename such a
+folder to the ebook's cleaned file name before applying if you want them
+paired. A `--chapters` run (`<book>_chapters_<selection>/`) is paired with
+its book's ebook too, but it never replaces a book that already has a
+Library item, and when a full
 run and a selection of one book sit side by side, only the first is adopted;
 the other is reported as `SKIP` and keeps its M4B. The item records the
 selection read from the folder name. That is a best guess: `--max-chapters`

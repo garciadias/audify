@@ -12,6 +12,14 @@ Create a `.keys` file in the project root (or your working directory):
 cp .keys.example .keys
 ```
 
+The file is read when a setting is asked for, so `AUDIFY_KEYS_FILE` can name a
+different one (an application that embeds audify, or a test suite that wants
+none of the machine's settings):
+
+```bash
+export AUDIFY_KEYS_FILE=/etc/audify/production.keys
+```
+
 ```ini
 # TTS provider (kokoro, openai, aws, google)
 TTS_PROVIDER=kokoro
@@ -108,9 +116,34 @@ English, Spanish, French, German, Italian, Portuguese, Polish, Turkish, Russian,
 
 Translation supports any language pair available in your configured LLM.
 
+## Per-Run Settings
+
+The speech endpoint and model, the provider, the Script LLM, the
+speech-to-text service and the two text-quality thresholds are properties of
+one run, not of the machine: two runs on the same machine can reasonably
+differ in all of them. An entry point (the CLI or the REST API) reads them from
+the environment or the keys file when the run starts, and the run then carries
+them from end to end.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `TTS_API_URL` (older name `KOKORO_API_URL`) | `http://localhost:8887/v1` | Speech API of the `kokoro` provider |
+| `TTS_MODEL` | `kokoro` | Model name sent with each speech request |
+| `TTS_PROVIDER` | `kokoro` | Which provider narrates |
+| `OLLAMA_API_URL` | `http://localhost:11434` | LLM that writes the Script |
+| `OLLAMA_MODEL` | `magistral:24b` | Model that writes the Script |
+| `STT_BASE_URL` | `http://localhost:8888` | Speech-to-text service the fidelity check samples |
+| `MOJIBAKE_THRESHOLD` | `0.1` | Fraction of a chapter's characters that may be mojibake before the extraction counts as garbage |
+| `NONWORD_RATIO_THRESHOLD` | `0.3` | Fraction that may be non-alphanumeric, likewise |
+
+A threshold that is not a number is refused with a warning and the default is
+used. Exporting any of these affects the next run, not a run already under way,
+and an application that embeds audify gives each run its own values instead.
+
 ## Pipeline Environment Variables
 
-These variables control pipeline behaviour during audiobook creation:
+The preflight switches are operator switches rather than properties of a book,
+so they apply to everything the process does:
 
 | Variable | Default | Description |
 |----------|---------|-------------|
@@ -144,7 +177,27 @@ when an entry point, the CLI or the REST API, configures logging:
 |----------|---------|-------------|
 | `AUDIFY_VERBOSE` | unset | Set to `1`, `true` or `yes` to also write log records to the console, as `--verbose` does |
 | `AUDIFY_LOG_LEVEL` | `INFO` | Level name (`DEBUG`, `INFO`, `WARNING`, `ERROR`) or number for the `audify` loggers; an unknown value is rejected at startup |
+| `AUDIFY_THIRD_PARTY_LOG_LEVEL` | `WARNING` | The same, for the libraries audify calls (httpx, litellm, urllib3 and the rest); raise it to see what was sent to a provider |
+| `AUDIFY_API_LOG_FILE` | `audify.log` | Path the REST API writes its log file to; the compose service sets it to `/app/logs/audify.log`, mounted on the `api_logs` volume |
 
-Records always go to `audify.log` in the working directory, which rotates at
-10 MB and keeps 3 older files. Importing audify from another application
-configures nothing, so that application keeps its own handlers and levels.
+The two levels are separate because the two questions are:
+`AUDIFY_LOG_LEVEL=DEBUG` asks what audify decided, not what every HTTP request
+header was. A run wanting both sets `AUDIFY_THIRD_PARTY_LOG_LEVEL=DEBUG` too.
+
+### Where the log file is
+
+A command line run starts logging into a temporary directory, because it does
+not yet know the name of its work folder: the creator takes that from the title
+of the book. Once the work folder exists the log is moved into it
+(`<work folder>/audify.log`) and the rest of the run is logged there, next to
+`scripts/` and the M4B. A re-run of the same book appends to the log already in
+the folder.
+
+A run that ends before it has a work folder (a rejected option, a listing, a
+failure while the creator is built) leaves its log in the temporary directory
+and prints the path on stderr, as `Log file: /tmp/audify-log-.../audify.log`.
+
+The REST API has no work folder, so it keeps a file of its own at
+`AUDIFY_API_LOG_FILE`. Every log file rotates at 10 MB and keeps 3 older files.
+Importing audify from another application configures nothing, so that
+application keeps its own handlers and levels.

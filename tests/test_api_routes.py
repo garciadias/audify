@@ -1,6 +1,7 @@
 """Tests for the Audify REST API routes."""
 
 import io
+import logging
 from unittest.mock import MagicMock, patch
 
 from fastapi.testclient import TestClient
@@ -414,3 +415,27 @@ def test_metrics_exposes_request_counters():
 
 def test_metrics_excluded_from_schema():
     assert "/metrics" not in client.get("/openapi.json").json()["paths"]
+
+
+def test_the_server_logs_to_the_file_it_is_given(tmp_path, monkeypatch):
+    """The server keeps a rotating log file of its own.
+
+    A command line run leaves its log in a temporary directory until its
+    work folder exists; the server has no work folder, so it names the path
+    it writes (AUDIFY_API_LOG_FILE) and the container mounts it.
+    """
+    log_file = tmp_path / "logs" / "audify.log"
+    log_file.parent.mkdir()
+    monkeypatch.setenv("AUDIFY_API_LOG_FILE", str(log_file))
+    root_logger = logging.getLogger()
+    before = list(root_logger.handlers)
+
+    try:
+        with TestClient(app):
+            pass
+    finally:
+        for handler in [h for h in root_logger.handlers if h not in before]:
+            root_logger.removeHandler(handler)
+            handler.close()
+
+    assert "Audify API starting" in log_file.read_text()

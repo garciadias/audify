@@ -21,13 +21,12 @@ runs without an STT service behave exactly as before.
 from __future__ import annotations
 
 import logging
-import os
 import shutil
 from pathlib import Path
 from typing import Any, Optional
 
 from audify.qa.nodes.report import MAX_BUDGET_PER_CYCLE
-from audify.qa.state import CycleId, FlagEntry, GraphState
+from audify.qa.state import CycleId, FlagEntry, GraphState, run_checks
 from audify.qa.stt import STTClient, STTServiceError, WhisperSTTClient
 from audify.qa.wer import comparable_reference, word_error_rate
 from audify.utils.narration import estimate_narration_seconds
@@ -194,7 +193,7 @@ def fidelity_route(state: GraphState) -> str:
 
 
 def _get_stt_client(creator: Any) -> Optional[STTClient]:
-    """Return the creator's injected STT client, or build one from env.
+    """Return the creator's injected STT client, or build one for the run.
 
     Returns ``None`` only when client construction itself fails — a reachable
     service is not verified here (per-call errors degrade gracefully instead).
@@ -203,8 +202,7 @@ def _get_stt_client(creator: Any) -> Optional[STTClient]:
     if injected is not None:
         return injected  # type: ignore[return-value]
     try:
-        base_url = os.getenv("STT_BASE_URL", "http://localhost:8888")
-        return WhisperSTTClient(base_url=base_url)
+        return WhisperSTTClient(base_url=run_checks(creator).stt_base_url)
     except Exception as exc:  # pragma: no cover - construction is trivial
         logger.warning("Could not build STT client: %s", exc)
         return None

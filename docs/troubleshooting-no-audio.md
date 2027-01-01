@@ -290,8 +290,8 @@ QWEN_TTS_DEVICE=cpu docker compose --profile qwen -f docker-compose.yml up -d qw
 Check application logs for detailed error messages:
 
 ```bash
-# Main Audify logs
-cat audify.log
+# Main Audify logs (in the book's work folder; see configuration.md)
+cat data/output/<Book Title>/audify.log
 
 # Docker container logs
 docker compose logs qwen-tts
@@ -364,7 +364,7 @@ If issues persist:
 
    ```bash
    docker compose logs qwen-tts > qwen_logs.txt
-   cat audify.log > audify_logs.txt
+   cat data/output/<Book Title>/audify.log > audify_logs.txt
    ```
 
 3. **Check system resources:**

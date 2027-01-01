@@ -20,9 +20,16 @@ from audify.qa.nodes.script_gen import script_gen_node
 from audify.qa.nodes.synthesize import synthesize_node
 from audify.readers.pdf import PdfReader
 from audify.utils.api_config import LLMAuthenticationError
+from audify.utils.constants import (
+    MOJIBAKE_THRESHOLD,
+    NONWORD_RATIO_THRESHOLD,
+    mojibake_threshold_default,
+    nonword_ratio_threshold_default,
+)
 from audify.utils.text import format_title_announcement
 from tests.fixtures.books import Chapter, make_epub, write_pdf
 from tests.fixtures.creator_access import creator_uses, is_private_name
+from tests.fixtures.creators import make_creator
 
 
 def _make_creator(tmp_path: Path, chapters: list[str] | None = None) -> MagicMock:
@@ -1292,6 +1299,20 @@ class TestFidelityHelpers:
 
         assert fid._get_stt_client(_NoClient()) is sentinel
 
+    def test_the_client_transcribes_through_the_runs_service(self, tmp_path):
+        """The endpoint is the run's setting, not a variable read here."""
+        from audify.qa.nodes import fidelity as fid
+
+        creator = make_creator(tmp_path, stt_base_url="http://run:8/")
+        asked: list[str] = []
+
+        with patch.object(
+            fid, "WhisperSTTClient", side_effect=lambda base_url: asked.append(base_url)
+        ):
+            fid._get_stt_client(creator)
+
+        assert asked == ["http://run:8/"]
+
     def test_save_best_candidate_handles_oserror(self, tmp_path, monkeypatch):
         from audify.qa.nodes import fidelity as fid
 
@@ -2288,6 +2309,20 @@ class TestTextQualityHelpers:
         text = "\x80\x81\x82\x83\x84" * 10 + "normal "
         assert _classify(text, "ch1", creator) == "garbage"
 
+    def test_classify_uses_the_runs_thresholds(self, tmp_path):
+        """A run that tolerates mojibake keeps text another run would refuse."""
+        from audify.qa.nodes.text_quality import _classify
+
+        # Readable words with enough spaces to pass the other heuristics, and
+        # one character in seven mojibake: over the default threshold, well
+        # under the tolerant run's.
+        text = "normal words here " * 5 + "\x80" * 15
+        strict = make_creator(tmp_path / "strict")
+        tolerant = make_creator(tmp_path / "tolerant", mojibake_threshold=0.99)
+
+        assert _classify(text, "ch1", strict) == "garbage"
+        assert _classify(text, "ch1", tolerant) == "clean"
+
     def test_classify_high_nonword_ratio(self):
         """_classify returns garbage for text with high nonword ratio."""
         from audify.qa.nodes.text_quality import _classify
@@ -2505,20 +2540,20 @@ class TestTextQualityEscalationExtraction:
 
     # --- threshold parsing -------------------------------------------------
 
-    def test_safe_float_threshold_none(self):
-        from audify.qa.nodes.text_quality import _safe_float_threshold
+    def test_an_unset_threshold_is_the_default(self, monkeypatch):
+        monkeypatch.delenv("MOJIBAKE_THRESHOLD", raising=False)
 
-        assert _safe_float_threshold(None, 0.1, "X") == 0.1
+        assert mojibake_threshold_default() == MOJIBAKE_THRESHOLD
 
-    def test_safe_float_threshold_invalid(self):
-        from audify.qa.nodes.text_quality import _safe_float_threshold
+    def test_a_threshold_that_is_not_a_number_is_the_default(self, monkeypatch):
+        monkeypatch.setenv("NONWORD_RATIO_THRESHOLD", "not-a-number")
 
-        assert _safe_float_threshold("not-a-number", 0.25, "X") == 0.25
+        assert nonword_ratio_threshold_default() == NONWORD_RATIO_THRESHOLD
 
-    def test_safe_float_threshold_valid_string(self):
-        from audify.qa.nodes.text_quality import _safe_float_threshold
+    def test_a_threshold_in_the_environment_is_read(self, monkeypatch):
+        monkeypatch.setenv("MOJIBAKE_THRESHOLD", "0.42")
 
-        assert _safe_float_threshold("0.42", 0.1, "X") == pytest.approx(0.42)
+        assert mojibake_threshold_default() == pytest.approx(0.42)
 
     # --- escalate_node edge branches ---------------------------------------
 

@@ -7,11 +7,11 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from audify.audiobook_creator import DirectoryAudiobookCreator
 from audify.library.adopt import read_chapters
 from audify.utils.api_config import LLMAuthenticationError
 from tests.fixtures.audio import m4b_tags, silent_mp3
 from tests.fixtures.capabilities import needs_ffmpeg
+from tests.fixtures.creators import make_directory_creator
 
 
 @pytest.fixture(autouse=True)
@@ -29,7 +29,7 @@ class TestDirectoryAudiobookCreatorInitialization:
     def test_init_with_non_directory_raises_error(self):
         """Test initialization with non-directory path raises ValueError."""
         with pytest.raises(ValueError, match="Path is not a directory"):
-            DirectoryAudiobookCreator(directory_path="not_a_directory.txt")
+            make_directory_creator("not_a_directory.txt")
 
     @patch("audify.audiobook_creator.BaseSynthesizer")
     @patch("pathlib.Path.mkdir")
@@ -37,7 +37,7 @@ class TestDirectoryAudiobookCreatorInitialization:
     def test_init_with_valid_directory(self, mock_exists, mock_mkdir, mock_base_synth):
         """Test initialization with valid directory."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            creator = DirectoryAudiobookCreator(directory_path=tmpdir)
+            creator = make_directory_creator(tmpdir)
 
             assert creator.directory_path == Path(tmpdir)
             assert creator.language == "en"
@@ -64,7 +64,7 @@ class TestDirectoryAudiobookCreatorGetSupportedFiles:
             Path(tmpdir, "test5.doc").touch()  # Unsupported
             Path(tmpdir, "test6.jpg").touch()  # Unsupported
 
-            creator = DirectoryAudiobookCreator(directory_path=tmpdir)
+            creator = make_directory_creator(tmpdir)
             files = creator._get_supported_files()
 
             assert len(files) == 4
@@ -80,9 +80,7 @@ class TestDirectoryAudiobookCreatorSynthesizeTitleAudio:
         """Test synthesizing title audio."""
         with tempfile.TemporaryDirectory() as tmpdir:
             # Use the temp directory as output_dir so paths are created there
-            creator = DirectoryAudiobookCreator(
-                directory_path=tmpdir, output_dir=tmpdir
-            )
+            creator = make_directory_creator(tmpdir, work_dir=tmpdir)
             expected_mp3_path = creator.episodes_path / "title_001.mp3"
             mock_convert.return_value = expected_mp3_path
 
@@ -106,7 +104,7 @@ class TestDirectoryAudiobookCreatorCleanText:
     ):
         """Test that clean_text removes citations and references."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            creator = DirectoryAudiobookCreator(directory_path=tmpdir)
+            creator = make_directory_creator(tmpdir)
 
             text_with_refs = "This is text [1] with references (Smith 2020) and URLs http://example.com"
             cleaned = creator._clean_text_for_audiobook(text_with_refs)
@@ -125,7 +123,7 @@ class TestDirectoryAudiobookCreatorSynthesize:
     def test_synthesize_with_no_files(self, mock_exists, mock_mkdir, mock_base_synth):
         """Test synthesize with no supported files returns early."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            creator = DirectoryAudiobookCreator(directory_path=tmpdir, confirm=False)
+            creator = make_directory_creator(tmpdir, confirm=False)
 
             result = creator.synthesize()
 
@@ -142,7 +140,7 @@ class TestDirectoryAudiobookCreatorSynthesize:
         with tempfile.TemporaryDirectory() as tmpdir:
             Path(tmpdir, "test.epub").touch()
 
-            creator = DirectoryAudiobookCreator(directory_path=tmpdir, confirm=True)
+            creator = make_directory_creator(tmpdir, confirm=True)
 
             with patch("builtins.input", return_value="n"):
                 result = creator.synthesize()
@@ -158,9 +156,7 @@ class TestDirectoryAudiobookCreatorProcessSingleFile:
     def test_process_single_file_unsupported_extension(self, mock_base_synth):
         """Test processing a file with unsupported extension."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            creator = DirectoryAudiobookCreator(
-                directory_path=tmpdir, output_dir=tmpdir
-            )
+            creator = make_directory_creator(tmpdir, work_dir=tmpdir)
             # Create a file with unsupported extension
             test_file = Path(tmpdir) / "test.docx"
             test_file.touch()
@@ -175,9 +171,7 @@ class TestDirectoryAudiobookCreatorProcessSingleFile:
     def test_process_single_file_epub(self, mock_epub_creator, mock_base_synth):
         """Test processing an EPUB file."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            creator = DirectoryAudiobookCreator(
-                directory_path=tmpdir, output_dir=tmpdir
-            )
+            creator = make_directory_creator(tmpdir, work_dir=tmpdir)
             # Create a test epub file
             test_file = Path(tmpdir) / "test_book.epub"
             test_file.touch()
@@ -204,14 +198,14 @@ class TestDirectoryAudiobookCreatorProcessSingleFile:
         self, mock_epub_creator, mock_base_synth, tmp_path
     ):
         """One file's run is derived from the directory's, not re-specified."""
-        creator = DirectoryAudiobookCreator(
-            directory_path=tmp_path,
-            output_dir=tmp_path / "work",
-            voice="pf_dora",
-            task="podcast",
-            translate="pt",
-            mode="process",
-        )
+        creator = make_directory_creator(
+                tmp_path,
+                work_dir=tmp_path / "work",
+                voice="pf_dora",
+                task="podcast",
+                translate="pt",
+                mode="process",
+            )
         article = tmp_path / "an_article.epub"
         article.touch()
         mock_epub_creator.return_value.episodes_path = tmp_path / "episodes"
@@ -233,9 +227,7 @@ class TestDirectoryAudiobookCreatorProcessSingleFile:
     def test_process_single_file_pdf(self, mock_pdf_creator, mock_base_synth):
         """Test processing a PDF file."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            creator = DirectoryAudiobookCreator(
-                directory_path=tmpdir, output_dir=tmpdir
-            )
+            creator = make_directory_creator(tmpdir, work_dir=tmpdir)
             # Create a test pdf file
             test_file = Path(tmpdir) / "test_doc.pdf"
             test_file.touch()
@@ -260,9 +252,7 @@ class TestDirectoryAudiobookCreatorProcessSingleFile:
     def test_process_single_file_text(self, mock_base_synth):
         """Test processing a text file routes to process_text_file."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            creator = DirectoryAudiobookCreator(
-                directory_path=tmpdir, output_dir=tmpdir
-            )
+            creator = make_directory_creator(tmpdir, work_dir=tmpdir)
             # Create a test text file
             test_file = Path(tmpdir) / "test_article.txt"
             test_file.write_text("This is test content.")
@@ -281,9 +271,7 @@ class TestDirectoryAudiobookCreatorProcessSingleFile:
     def test_process_single_file_exception(self, mock_base_synth):
         """Test that exceptions in _process_single_file are handled."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            creator = DirectoryAudiobookCreator(
-                directory_path=tmpdir, output_dir=tmpdir
-            )
+            creator = make_directory_creator(tmpdir, work_dir=tmpdir)
             # Create a test file
             test_file = Path(tmpdir) / "test.txt"
             test_file.write_text("Test content")
@@ -308,9 +296,7 @@ class TestDirectoryAudiobookCreatorProcessTextFile:
     ):
         """Test successful text file processing."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            creator = DirectoryAudiobookCreator(
-                directory_path=tmpdir, output_dir=tmpdir
-            )
+            creator = make_directory_creator(tmpdir, work_dir=tmpdir)
 
             # Create a test text file
             test_file = Path(tmpdir) / "test_article.txt"
@@ -356,9 +342,7 @@ class TestDirectoryAudiobookCreatorProcessTextFile:
     ):
         """Test text file processing with translation."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            creator = DirectoryAudiobookCreator(
-                directory_path=tmpdir, output_dir=tmpdir, translate="es"
-            )
+            creator = make_directory_creator(tmpdir, work_dir=tmpdir, translate="es")
 
             test_file = Path(tmpdir) / "test.txt"
             test_file.write_text("English content to translate.")
@@ -396,9 +380,7 @@ class TestDirectoryAudiobookCreatorProcessTextFile:
     def test_process_text_file_exception(self, mock_base_synth):
         """Test text file processing handles exceptions."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            creator = DirectoryAudiobookCreator(
-                directory_path=tmpdir, output_dir=tmpdir
-            )
+            creator = make_directory_creator(tmpdir, work_dir=tmpdir)
 
             # File that doesn't exist
             test_file = Path(tmpdir) / "nonexistent.txt"
@@ -413,9 +395,12 @@ class TestDirectoryAudiobookCreatorPreflight:
 
     def _creator(self, tmpdir, mode):
         (Path(tmpdir) / "article.txt").write_text("Some article text")
-        creator = DirectoryAudiobookCreator(
-            directory_path=tmpdir, output_dir=tmpdir, mode=mode, confirm=False
-        )
+        creator = make_directory_creator(
+                tmpdir,
+                work_dir=tmpdir,
+                mode=mode,
+                confirm=False,
+            )
         return creator
 
     @patch("audify.audiobook_creator.BaseSynthesizer")
@@ -464,9 +449,7 @@ class TestDirectoryAudiobookCreatorAuthFailure:
     @patch("audify.audiobook_creator.BaseSynthesizer")
     def test_text_file_auth_error_propagates(self, mock_base_synth):
         with tempfile.TemporaryDirectory() as tmpdir:
-            creator = DirectoryAudiobookCreator(
-                directory_path=tmpdir, output_dir=tmpdir
-            )
+            creator = make_directory_creator(tmpdir, work_dir=tmpdir)
             test_file = Path(tmpdir) / "article.txt"
             test_file.write_text("Some article text")
             with (
@@ -482,9 +465,7 @@ class TestDirectoryAudiobookCreatorAuthFailure:
     @patch("audify.audiobook_creator.BaseSynthesizer")
     def test_single_file_auth_error_propagates(self, mock_base_synth):
         with tempfile.TemporaryDirectory() as tmpdir:
-            creator = DirectoryAudiobookCreator(
-                directory_path=tmpdir, output_dir=tmpdir
-            )
+            creator = make_directory_creator(tmpdir, work_dir=tmpdir)
             test_file = Path(tmpdir) / "article.txt"
             test_file.write_text("Some article text")
             with (
@@ -505,9 +486,7 @@ class TestDirectoryAudiobookCreatorSynthesizeFull:
     def test_synthesize_with_files_success(self, mock_base_synth):
         """Test synthesize with files that process successfully."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            creator = DirectoryAudiobookCreator(
-                directory_path=tmpdir, output_dir=tmpdir, confirm=False
-            )
+            creator = make_directory_creator(tmpdir, work_dir=tmpdir, confirm=False)
 
             # Create a test file
             test_file = Path(tmpdir) / "test.txt"
@@ -533,9 +512,7 @@ class TestDirectoryAudiobookCreatorSynthesizeFull:
     def test_synthesize_with_failed_files(self, mock_base_synth):
         """Test synthesize when file processing fails."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            creator = DirectoryAudiobookCreator(
-                directory_path=tmpdir, output_dir=tmpdir, confirm=False
-            )
+            creator = make_directory_creator(tmpdir, work_dir=tmpdir, confirm=False)
 
             # Create a test file
             test_file = Path(tmpdir) / "test.txt"
@@ -556,9 +533,7 @@ class TestDirectoryAudiobookCreatorSynthesizeFull:
     def test_synthesize_with_user_confirmation_yes(self, mock_base_synth):
         """Test synthesize with user confirmation."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            creator = DirectoryAudiobookCreator(
-                directory_path=tmpdir, output_dir=tmpdir, confirm=True
-            )
+            creator = make_directory_creator(tmpdir, work_dir=tmpdir, confirm=True)
 
             # Create a test file
             test_file = Path(tmpdir) / "test.epub"
@@ -587,9 +562,7 @@ class TestDirectoryAudiobookCreatorSynthesizeTitleAudioExtended:
     def test_synthesize_title_audio_already_exists(self, mock_convert, mock_base_synth):
         """Test synthesizing title audio when it already exists."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            creator = DirectoryAudiobookCreator(
-                directory_path=tmpdir, output_dir=tmpdir
-            )
+            creator = make_directory_creator(tmpdir, work_dir=tmpdir)
 
             # Create existing title audio file
             title_mp3_path = creator.episodes_path / "title_001.mp3"
@@ -607,9 +580,7 @@ class TestDirectoryAudiobookCreatorSynthesizeTitleAudioExtended:
     def test_synthesize_title_audio_error(self, mock_base_synth):
         """Test synthesizing title audio handles errors."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            creator = DirectoryAudiobookCreator(
-                directory_path=tmpdir, output_dir=tmpdir
-            )
+            creator = make_directory_creator(tmpdir, work_dir=tmpdir)
 
             creator.tts_synthesizer = Mock()
             creator.tts_synthesizer._synthesize_sentences.side_effect = Exception(
@@ -626,9 +597,7 @@ class TestDirectoryAudiobookCreatorCreateM4b:
 
     @patch("audify.audiobook_creator.BaseSynthesizer")
     def test_no_episodes_means_no_m4b(self, mock_base_synth, tmp_path):
-        creator = DirectoryAudiobookCreator(
-            directory_path=tmp_path, output_dir=tmp_path / "out"
-        )
+        creator = make_directory_creator(tmp_path, work_dir=tmp_path / "out")
 
         assert creator.create_m4b() is None
         assert not list(creator.audiobook_path.glob("*.m4b"))
@@ -636,9 +605,7 @@ class TestDirectoryAudiobookCreatorCreateM4b:
     @needs_ffmpeg
     @patch("audify.audiobook_creator.BaseSynthesizer")
     def test_one_m4b_whose_chapters_are_the_files(self, mock_base_synth, tmp_path):
-        creator = DirectoryAudiobookCreator(
-            directory_path=tmp_path, output_dir=tmp_path / "out"
-        )
+        creator = make_directory_creator(tmp_path, work_dir=tmp_path / "out")
         creator.chapter_titles = ["First file", "Second file"]
         silent_mp3(creator.episodes_path / "episode_001.mp3", 2)
         silent_mp3(creator.episodes_path / "episode_002.mp3", 2)
@@ -659,9 +626,9 @@ class TestDirectoryAudiobookCreatorCreateM4b:
     def test_a_long_directory_becomes_ordered_parts(
         self, mock_base_synth, tmp_path, monkeypatch
     ):
-        monkeypatch.setattr("audify.audiobook_creator.MAX_PART_HOURS", 5 / 3600)
-        creator = DirectoryAudiobookCreator(
-            directory_path=tmp_path, output_dir=tmp_path / "out"
+        # Five seconds of Part: the first two files fit, the third does not.
+        creator = make_directory_creator(
+            tmp_path, work_dir=tmp_path / "out", max_part_hours=5 / 3600
         )
         creator.chapter_titles = ["One", "Two", "Three"]
         for number in (1, 2, 3):

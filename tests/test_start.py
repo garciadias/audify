@@ -7,6 +7,7 @@ import requests
 from click.testing import CliRunner
 
 from audify.cli import cli
+from tests.fixtures.creators import stub_creator
 
 # These module-level mocks were removed as they were only used by obsolete tests
 # that tested the old EpubSynthesizer and PdfSynthesizer direct code paths.
@@ -229,6 +230,7 @@ class TestStartCLINewFeatures:
             output_dir=None,
             llm_model=None,
             llm_base_url="http://localhost:11434",
+            voice="af_bella",
         )
         mock_synthesizer.synthesize.assert_called_once()
 
@@ -629,7 +631,7 @@ def test_cli_directory_mode_with_prompt_file():
     """Test CLI directory mode with prompt-file option (covers line 379)."""
     import os
     import tempfile
-    from unittest.mock import Mock, patch
+    from unittest.mock import patch
 
     from click.testing import CliRunner
 
@@ -642,7 +644,7 @@ def test_cli_directory_mode_with_prompt_file():
         os.makedirs(output_dir)
         with open(os.path.join(output_dir, "test.mp3"), "w") as f:
             f.write("dummy audio")
-        mock_creator = Mock()
+        mock_creator = stub_creator()
         mock_creator.synthesize.return_value = output_dir
         with patch(
             "audify.cli.DirectoryAudiobookCreator",
@@ -663,7 +665,7 @@ def test_cli_single_file_mode_with_prompt_file():
     """Test CLI single file mode with prompt-file option (covers line 433)."""
     import os
     import tempfile
-    from unittest.mock import Mock, patch
+    from unittest.mock import patch
 
     from click.testing import CliRunner
 
@@ -672,7 +674,7 @@ def test_cli_single_file_mode_with_prompt_file():
         with open(epub_path, "w") as f:
             f.write("dummy epub content")
 
-        mock_creator = Mock()
+        mock_creator = stub_creator()
         output_dir = os.path.join(tmpdir, "output")
         os.makedirs(output_dir)
         with open(os.path.join(output_dir, "test.mp3"), "w") as f:
