@@ -2,7 +2,7 @@
 
 import json
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from audify.library.inference import TEXT_DERIVABLE_FIELDS, infer_text_fields
 from audify.library.metadata import METADATA_FIELDS, BookMetadata
@@ -141,34 +141,33 @@ def _epub(path: Path) -> Path:
     )
 
 
-def test_creator_runs_rung_2_only_when_publishing(tmp_path, monkeypatch):
+def test_the_creator_infers_text_fields_when_it_publishes(tmp_path, monkeypatch):
     monkeypatch.setenv("AUDIFY_METADATA_LOOKUP", "1")
     llm_client = MagicMock()
     llm_client.config.generate.return_value = REPLY
-    creator = make_creator(
-        tmp_path, source=_epub(tmp_path / "b.epub"), llm_client=llm_client
-    )
-    creator.library_root = tmp_path / "lib"
+    with patch("audify.audiobook_creator.default_catalogues", return_value=[]):
+        creator = make_creator(
+            tmp_path,
+            source=_epub(tmp_path / "b.epub"),
+            llm_client=llm_client,
+            library_root=tmp_path / "lib",
+        )
 
-    meta = BookMetadata(title="The Glass Sea")
-    creator._infer_from_text(meta)
-    assert meta.provenance["description"] == "llm"
+    assert creator.book_metadata.provenance["description"] == "llm"
     user_prompt = llm_client.config.generate.call_args.kwargs["user_prompt"]
     assert "The ice came early." in user_prompt
 
-    creator.library_root = None
-    llm_client.config.generate.reset_mock()
-    creator._infer_from_text(BookMetadata(title="T"))
-    llm_client.config.generate.assert_not_called()
 
-
-def test_creator_without_book_text_skips(tmp_path, monkeypatch):
+def test_the_creator_does_not_infer_without_a_library(tmp_path, monkeypatch):
     monkeypatch.setenv("AUDIFY_METADATA_LOOKUP", "1")
     llm_client = MagicMock()
-    creator = make_creator(tmp_path, llm_client=llm_client)
-    creator.reader = object()  # no .book
-    creator.library_root = tmp_path
-    creator._infer_from_text(BookMetadata(title="T"))
+
+    creator = make_creator(
+        tmp_path, source=_epub(tmp_path / "b.epub"), llm_client=llm_client
+    )
+
+    assert creator.library_root is None
+    assert "description" not in creator.book_metadata.provenance
     llm_client.config.generate.assert_not_called()
 
 

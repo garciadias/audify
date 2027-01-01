@@ -16,25 +16,16 @@ from audify.library.assembly import (
     chapter_marks,
     episode_tracks,
 )
-from audify.library.catalogue import (
-    enrich_from_catalogues,
-    fetch_cover,
-    lookup_enabled,
-)
+from audify.library.catalogue import default_catalogues, lookup_enabled
 from audify.library.identity import (
     book_key_from_epub,
     book_key_from_text,
     epub_spine_text,
 )
-from audify.library.inference import infer_text_fields
 from audify.library.metadata import (
     BookMetadata,
-    book_metadata_from_epub,
-    book_metadata_from_pdf,
     narrator_label,
-    normalize_language,
 )
-from audify.library.override import OVERRIDE_FILE, apply_override, load_override
 from audify.library.publish import (
     ChapterMark,
     PublishAction,
@@ -48,6 +39,11 @@ from audify.library.rendition import (
     Rendition,
     apply_rendition,
     translation_target,
+)
+from audify.library.resolve import (
+    BookSource,
+    Enrichment,
+    resolve_book_metadata,
 )
 from audify.library.translation import (
     TitleTranslator,
@@ -534,49 +530,89 @@ class AudiobookCreator(BaseSynthesizer):
         self.published_item: Optional[Path] = None
         self.book_metadata = self._build_book_metadata()
 
-    def _build_book_metadata(self) -> BookMetadata:
-        """Book metadata from the Source ebook, plus the Narrator.
+    def _book_source(self) -> BookSource:
+        """What this run knows about the book, for metadata resolution.
 
-        A PDF has no OPF: its info dictionary is read instead, with a
-        file-name title when it has none; Metadata enrichment fills the rest.
+        A reader that is a double has neither a parsed EPUB nor a path, so
+        resolution falls back to the Narrator alone, as it did when the
+        dispatch lived here.
         """
-        narrators = [
-            narrator_label(
-                getattr(self, "tts_provider", DEFAULT_TTS_PROVIDER),
-                getattr(self, "speaker", None),
-                # The Kokoro-compatible API's model (--voice-model), which
-                # names the real engine, e.g. Phonon through Ollama.
-                model=getattr(self, "model_name", None),
-            )
-        ]
-        reader_book = getattr(self.reader, "book", None)
-        if isinstance(self.reader, EpubReader) and isinstance(
-            reader_book, epub.EpubBook
-        ):
-            metadata = book_metadata_from_epub(reader_book, narrators=narrators)
+        parsed_epub = None
+        ebook = None
+        if isinstance(self.reader, EpubReader):
+            book = getattr(self.reader, "book", None)
+            if isinstance(book, epub.EpubBook):
+                parsed_epub = book
+                ebook = Path(self.reader.path)
         elif isinstance(self.reader, PdfReader):
-            metadata = book_metadata_from_pdf(self.reader.path, narrators=narrators)
-        else:
-            metadata = BookMetadata(narrators=narrators)
-        override = load_override(Path(self.audiobook_path) / OVERRIDE_FILE)
-        if override:
-            apply_override(metadata, override)
-            logger.info(f"Applied metadata override: {', '.join(override)}")
-        if not metadata.title:
-            metadata.title = str(self.title)
-            metadata.mark("filename", ["title"])
-        if not metadata.language:
-            metadata.language = self.language
-            metadata.mark("audify", ["language"])
-        self._enrich_from_catalogues(metadata)
-        # One code per language in the library, whichever source set it.
-        metadata.language = normalize_language(metadata.language)
+            ebook = Path(self.reader.path)
+
+        def book_text() -> str:
+            if isinstance(self.reader, PdfReader):
+                return self.reader.cleaned_text
+            return epub_spine_text(self.reader.book)
+
+        return BookSource(
+            ebook=ebook,
+            parsed_epub=parsed_epub,
+            work_dir=Path(self.audiobook_path),
+            narrators=[
+                narrator_label(
+                    getattr(self, "tts_provider", DEFAULT_TTS_PROVIDER),
+                    getattr(self, "speaker", None),
+                    # The Kokoro-compatible API's model (--voice-model), which
+                    # names the real engine, e.g. Phonon through Ollama.
+                    model=getattr(self, "model_name", None),
+                )
+            ],
+            fallback_title=str(self.title),
+            fallback_language=self.language,
+            cover=self.cover_image_path,
+            cover_dir=Path(self.audiobook_path),
+            text=book_text,
+        )
+
+    def _enrichment(self) -> Enrichment:
+        """Which rungs of Metadata enrichment this run may use.
+
+        Both rungs run only for a run that publishes a Library item: a
+        catalogue request and an LLM call without an item to fill is spend
+        for nothing. Rung 2 also needs this run's LLM client.
+        """
+        if self.library_root is None or not lookup_enabled():
+            return Enrichment.off()
+        llm_client = self.llm_client
+
+        def generate(system_prompt: str, user_prompt: str) -> str:
+            # The config directly, not generate_script: its text cleaning
+            # would mangle the JSON reply.
+            return llm_client.config.generate(
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                **_DEFAULT_LLM_PARAMS,
+            )
+
+        return Enrichment(
+            catalogues=default_catalogues(),
+            infer=generate if llm_client is not None else None,
+            translate_to=getattr(self, "translate", None),
+        )
+
+    def _build_book_metadata(self) -> BookMetadata:
+        """Book metadata for this run, adjusted for the rendition it produces.
+
+        Resolution (ebook, override, enrichment, cover) is
+        :func:`resolve_book_metadata`; what is left here is the rendition the
+        run produces, which decides the folder title and whether the Library
+        item holds the Source ebook.
+        """
+        resolved = resolve_book_metadata(self._book_source(), self._enrichment())
+        metadata = resolved.metadata
+        self.cover_image_path = resolved.cover
         self.translation_target = translation_target(
             getattr(self, "translate", None), metadata.language
         )
         self.title_translator = self._make_title_translator()
-        # Inferred fields are written in the language the item is in.
-        self._infer_from_text(metadata, language=self.translation_target)
         if self.title_translator is not None:
             translate_metadata(metadata, self.title_translator)
         rendition = apply_rendition(
@@ -588,23 +624,6 @@ class AudiobookCreator(BaseSynthesizer):
         self.item_folder_title = rendition.folder_title
         self.include_ebook = rendition.include_ebook
         return rendition.metadata
-
-    def _enrich_from_catalogues(self, metadata: BookMetadata) -> None:
-        """Rung 1 of Metadata enrichment, for runs that publish to a library.
-
-        Fills empty fields from public catalogues and, when the ebook has no
-        cover, fetches one. Never fails the run.
-        """
-        if self.library_root is None or not lookup_enabled():
-            return
-        records = enrich_from_catalogues(metadata)
-        if self.cover_image_path is None:
-            cover = fetch_cover(
-                records, Path(self.audiobook_path) / "cover.catalogue.jpg"
-            )
-            if cover is not None:
-                self.cover_image_path = cover
-                metadata.provenance["cover"] = records[0].source
 
     def _make_title_translator(self) -> Optional[TitleTranslator]:
         """The title translator of a Translated rendition, or None."""
@@ -636,38 +655,6 @@ class AudiobookCreator(BaseSynthesizer):
         if self.title_translator is None:
             return list(titles)
         return self.title_translator.translate_all(titles)
-
-    def _infer_from_text(
-        self, metadata: BookMetadata, language: Optional[str] = None
-    ) -> None:
-        """Rung 2 of Metadata enrichment: Text-derivable fields from the LLM.
-
-        Runs after the catalogues, for runs that publish to a library, and
-        never fails the run. *language* is the output language when it is
-        not the book's own (a Translated rendition).
-        """
-        llm_client = self.llm_client
-        if self.library_root is None or not lookup_enabled() or llm_client is None:
-            return
-        try:
-            if isinstance(self.reader, PdfReader):
-                text = self.reader.cleaned_text
-            else:
-                text = epub_spine_text(self.reader.book)
-        except Exception as e:
-            logger.info(f"Skipping LLM metadata inference: no book text ({e}).")
-            return
-
-        def generate(system_prompt: str, user_prompt: str) -> str:
-            # The config directly, not generate_script: its text cleaning
-            # would mangle the JSON reply.
-            return llm_client.config.generate(
-                system_prompt=system_prompt,
-                user_prompt=user_prompt,
-                **_DEFAULT_LLM_PARAMS,
-            )
-
-        infer_text_fields(metadata, text, generate, language=language)
 
     def _book_tags(
         self, track: Optional[int] = None, total_tracks: Optional[int] = None

@@ -2,9 +2,9 @@
 
 Old runs left ``<output>/<name>/<name>.m4b`` (or a loose ``<output>/X.m4b``)
 next to the run's working files, with no book tags. Adopting one pairs it
-with its Source ebook, builds Book metadata (override, ebook, catalogues),
-writes the tags, ``metadata.json`` and the Item manifest, and publishes a
-Library item, all without new TTS.
+with its Source ebook, resolves its Book metadata the way a run does (see
+:mod:`audify.library.resolve`), writes the tags, ``metadata.json`` and the
+Item manifest, and publishes a Library item, all without new TTS.
 
 Pairing: the old output folder is named after the ebook's file name
 (``get_file_name_title``), so an ebook whose cleaned file name equals the
@@ -29,17 +29,12 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Optional, Sequence
 
-from ebooklib import epub
-
-from audify.library.catalogue import enrich_from_catalogues, fetch_cover, lookup_enabled
+from audify.library.catalogue import default_catalogues, lookup_enabled
 from audify.library.identity import ItemIdentity, book_key_from_epub, book_key_from_text
 from audify.library.metadata import (
     BookMetadata,
-    book_metadata_from_epub,
-    book_metadata_from_pdf,
     title_from_filename,
 )
-from audify.library.override import OVERRIDE_FILE, apply_override, load_override
 from audify.library.publish import (
     MANIFEST,
     ChapterMark,
@@ -50,6 +45,7 @@ from audify.library.publish import (
     plan_publish,
 )
 from audify.library.rendition import Rendition
+from audify.library.resolve import BookSource, Enrichment, resolve_book_metadata
 from audify.utils.chapter_selection import SELECTION_SUFFIX_RE, folder_selection
 from audify.utils.m4b_builder import run_ffmpeg
 from audify.utils.text import get_file_name_title
@@ -304,17 +300,6 @@ def retag(m4b: Path, dest: Path, tags: dict[str, str]) -> Path:
     return dest
 
 
-def _epub_cover(ebook: Path, dest_dir: Path) -> Optional[Path]:
-    from audify.readers.ebook import EpubReader
-
-    dest_dir.mkdir(parents=True, exist_ok=True)
-    try:
-        return EpubReader(ebook).get_cover_image(dest_dir)
-    except Exception as e:
-        logger.warning(f"No cover from {ebook.name}: {e}")
-        return None
-
-
 def plan_adoption(
     library_root: Path,
     output: OldOutput,
@@ -325,43 +310,34 @@ def plan_adoption(
     scratch_dir = scratch_dir or Path(tempfile.mkdtemp(prefix="audify-adopt-"))
     ebook, note = match_output_ebook(output.name, ebook_index)
     narrators = list(narrators or [])
-    if ebook is None:
-        metadata = BookMetadata(
-            title=title_from_filename(Path(_SELECTION_RE.sub("", output.name))),
+    old_cover = None
+    if output.work_dir is not None and (output.work_dir / "cover.jpg").exists():
+        old_cover = output.work_dir / "cover.jpg"
+    resolved = resolve_book_metadata(
+        BookSource(
+            ebook=ebook,
+            work_dir=output.work_dir,
             narrators=narrators,
-        )
-        metadata.mark("filename", ["title"])
-        metadata.mark("audify", ["narrators"])
+            # The old output folder is named after the ebook's file name.
+            fallback_title=title_from_filename(
+                Path(_SELECTION_RE.sub("", output.name))
+            ),
+            # The old run's cover wins; a cover found now is written beside
+            # the run's other working files, never into the output folder.
+            cover=old_cover,
+            cover_dir=scratch_dir / output.name,
+        ),
+        Enrichment(catalogues=default_catalogues())
+        if lookup_enabled()
+        else Enrichment.off(),
+    )
+    metadata = resolved.metadata
+    cover = resolved.cover
+    if ebook is None:
         # No ebook, so no Book key: the first audio file identifies the item.
         book_key = f"audio:{_sha256(output.audio[0])}"
-    elif ebook.suffix.lower() == ".pdf":
-        metadata = book_metadata_from_pdf(ebook, narrators=narrators)
-        book_key = _book_key(ebook)
     else:
-        metadata = book_metadata_from_epub(
-            epub.read_epub(str(ebook)), narrators=narrators
-        )
         book_key = _book_key(ebook)
-
-    if output.work_dir is not None:
-        override = load_override(output.work_dir / OVERRIDE_FILE)
-        if override:
-            apply_override(metadata, override)
-    records = enrich_from_catalogues(metadata) if lookup_enabled() else []
-
-    # Cover: the old run's, else the EPUB's, else a catalogue's.
-    cover_dir = output.work_dir or scratch_dir
-    cover = None
-    if output.work_dir is not None and (output.work_dir / "cover.jpg").exists():
-        cover = output.work_dir / "cover.jpg"
-    if cover is None and ebook is not None and ebook.suffix.lower() == ".epub":
-        cover = _epub_cover(ebook, scratch_dir / output.name)
-        if cover is not None:
-            metadata.provenance["cover"] = "ebook"
-    if cover is None and records:
-        cover = fetch_cover(records, cover_dir / f"{output.name}.catalogue.jpg")
-        if cover is not None:
-            metadata.provenance["cover"] = records[0].source
 
     # An old output is the book itself: Adopt never infers a Derived work or a
     # translation from a folder name, which would write a guess into the Item

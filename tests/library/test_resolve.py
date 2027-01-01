@@ -1,0 +1,457 @@
+"""Book metadata resolution, as each of its callers produces it today.
+
+Three callers resolve Book metadata: the LLM creator, the adoption of an old
+output, and the direct TTS path. Each orders the same leaves (the Source
+ebook, the Metadata override, the two enrichment rungs, the title and the
+cover) on its own, so they disagree. These tests pin what each caller
+resolves at the interface a user sees, so that moving the ordering into one
+place can be shown to change nothing but the defects it names.
+"""
+
+import json
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+from ebooklib import epub
+
+from audify.library.adopt import OldOutput, plan_adoption
+from audify.library.catalogue import CatalogueRecord
+from audify.library.metadata import BookMetadata, narrator_label
+from audify.library.override import OVERRIDE_FILE
+from audify.library.resolve import (
+    CATALOGUE_COVER,
+    BookSource,
+    Enrichment,
+    resolve_book_metadata,
+)
+from audify.text_to_speech import EpubSynthesizer
+from audify.utils.text import get_file_name_title
+from tests.fixtures.books import Chapter, make_epub
+from tests.fixtures.creators import make_creator
+
+OVERRIDE = {"language": "pt-BR", "publisher": "Boitempo"}
+JPEG = b"\xff\xd8\xff\xe0catalogue-cover"
+
+
+def _epub(path: Path, title="A Ordem do Capital", **kwargs) -> Path:
+    """An ebook with a regional language code and a sort-form author."""
+    kwargs.setdefault("language", "en-US")
+    kwargs.setdefault("authors", ["Crosby, Alfred W. (frw)"])
+    return make_epub(
+        path,
+        identifier="x",
+        title=title,
+        chapters=[
+            Chapter(
+                title="One",
+                content="<h1>One</h1><p>The ice came early.</p>",
+                file_name="one.xhtml",
+            )
+        ],
+        toc=None,
+        **kwargs,
+    )
+
+
+def _write_override(work: Path, data=OVERRIDE) -> Path:
+    work.mkdir(parents=True, exist_ok=True)
+    (work / OVERRIDE_FILE).write_text(json.dumps(data), encoding="utf-8")
+    return work
+
+
+class _Catalogue:
+    """A catalogue that answers every query with one recorded record."""
+
+    name = "openlibrary"
+
+    def __init__(self, record=None, raises: bool = False) -> None:
+        self.record = record
+        self.raises = raises
+        self.queries: list[tuple[str, str]] = []
+
+    def _answer(self, kind: str, key: str):
+        self.queries.append((kind, key))
+        if self.raises:
+            raise RuntimeError("the catalogue is down")
+        return self.record
+
+    def by_isbn(self, isbn):
+        return self._answer("isbn", isbn)
+
+    def by_title(self, title, authors):
+        return self._answer("title", title)
+
+
+# --- the resolution interface ---------------------------------------------
+
+
+def test_the_same_book_resolves_alike_from_a_path_or_a_parsed_epub(tmp_path):
+    """The two ebook-reading adapters must not drift apart again.
+
+    The creator and the direct path hand over an already parsed EPUB,
+    adoption hands over a path. Everything after that is the same book.
+    """
+    path = _epub(tmp_path / "a_ordem_do_capital.epub")
+    work = _write_override(tmp_path / "work")
+
+    from_path = resolve_book_metadata(BookSource(ebook=path, work_dir=work))
+    from_parsed = resolve_book_metadata(
+        BookSource(ebook=path, parsed_epub=epub.read_epub(str(path)), work_dir=work)
+    )
+
+    assert from_path.metadata == from_parsed.metadata
+    assert from_path.metadata.provenance == from_parsed.metadata.provenance
+    assert from_path.metadata.language == "pt"
+    assert from_path.metadata.publisher == "Boitempo"
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "provenance"),
+    [
+        ("title", "A Ordem do Capital", "ebook"),
+        ("authors", ["Alfred W. Crosby"], "ebook"),
+        ("description", "From the ebook.", "ebook"),
+        ("language", "pt", "override"),
+        ("publisher", "Boitempo", "override"),
+        ("published_date", "2023", "openlibrary"),
+        ("genres", ["History"], "openlibrary"),
+        ("tags", ["winter"], "llm"),
+        ("subtitle", "A Novel of the North", "llm"),
+    ],
+)
+def test_precedence_is_override_then_ebook_then_catalogue_then_llm(
+    tmp_path, name, value, provenance
+):
+    path = _epub(
+        tmp_path / "a_ordem_do_capital.epub",
+        description="From the ebook.",
+        publisher="Ebook Press",
+    )
+    catalogue = _Catalogue(
+        CatalogueRecord(
+            "openlibrary",
+            publisher="Catalogue Press",
+            published_date="2023",
+            genres=["History"],
+            description="From the catalogue.",
+        )
+    )
+    reply = json.dumps(
+        {
+            "description": "From the model.",
+            "genres": ["Invented"],
+            "tags": ["Winter"],
+            "subtitle": "A Novel of the North",
+        }
+    )
+
+    resolved = resolve_book_metadata(
+        BookSource(
+            ebook=path,
+            work_dir=_write_override(tmp_path / "work"),
+            text=lambda: "The ice came early.",
+        ),
+        Enrichment(catalogues=[catalogue], infer=lambda system, user: reply),
+    )
+
+    assert getattr(resolved.metadata, name) == value
+    assert resolved.metadata.provenance[name] == provenance
+
+
+def test_resolution_is_quiet_until_enrichment_is_asked_for(tmp_path):
+    path = _epub(tmp_path / "a_ordem_do_capital.epub")
+    catalogue = _Catalogue(CatalogueRecord("openlibrary", publisher="Catalogue Press"))
+
+    quiet = resolve_book_metadata(BookSource(ebook=path))
+
+    assert Enrichment.off() == Enrichment()
+    assert quiet.metadata.publisher == ""
+    assert quiet.records == ()
+    assert catalogue.queries == []
+
+    asked = resolve_book_metadata(
+        BookSource(ebook=path), Enrichment(catalogues=[catalogue])
+    )
+
+    assert asked.metadata.publisher == "Catalogue Press"
+    assert [kind for kind, _ in catalogue.queries] == ["title"]
+
+
+def test_the_cover_is_the_callers_then_the_ebooks_then_a_catalogues(tmp_path):
+    covered = _epub(tmp_path / "covered.epub", cover=b"\xff\xd8\xff\xe0epub-cover")
+    bare = _epub(tmp_path / "bare.epub")
+    offered = CatalogueRecord("openlibrary", cover_url="https://example/cover.jpg")
+    own = tmp_path / "own.jpg"
+    own.write_bytes(JPEG)
+
+    callers = resolve_book_metadata(
+        BookSource(ebook=covered, cover=own, cover_dir=tmp_path / "w1")
+    )
+    assert callers.cover == own
+    assert "cover" not in callers.metadata.provenance
+
+    ebooks = resolve_book_metadata(BookSource(ebook=covered, cover_dir=tmp_path / "w2"))
+    assert ebooks.cover is not None
+    assert ebooks.cover.read_bytes() == b"\xff\xd8\xff\xe0epub-cover"
+    assert ebooks.metadata.provenance["cover"] == "ebook"
+
+    catalogues = resolve_book_metadata(
+        BookSource(ebook=bare, cover_dir=tmp_path / "w3"),
+        Enrichment(catalogues=[_Catalogue(offered)], fetch=lambda url: JPEG),
+    )
+    assert catalogues.cover == tmp_path / "w3" / CATALOGUE_COVER
+    assert catalogues.metadata.provenance["cover"] == "openlibrary"
+
+    none = resolve_book_metadata(BookSource(ebook=bare, cover_dir=tmp_path / "w4"))
+    assert none.cover is None
+    assert "cover" not in none.metadata.provenance
+
+
+def test_a_rung_that_fails_leaves_its_fields_empty(tmp_path):
+    def angry(system: str, user: str) -> str:
+        raise ConnectionError("no LLM endpoint")
+
+    resolved = resolve_book_metadata(
+        BookSource(
+            ebook=_epub(tmp_path / "a_ordem_do_capital.epub"),
+            text=lambda: "The ice came early.",
+        ),
+        Enrichment(catalogues=[_Catalogue(raises=True)], infer=angry),
+    )
+
+    assert resolved.metadata.title == "A Ordem do Capital"
+    assert resolved.metadata.publisher == ""
+    assert resolved.metadata.description == ""
+
+
+def test_a_book_text_that_cannot_be_read_skips_the_llm(tmp_path):
+    asked: list[str] = []
+
+    def unreadable() -> str:
+        raise RuntimeError("the spine is not readable")
+
+    def generate(system: str, user: str) -> str:
+        asked.append(user)
+        return "{}"
+
+    resolved = resolve_book_metadata(
+        BookSource(ebook=_epub(tmp_path / "b.epub"), text=unreadable),
+        Enrichment(infer=generate),
+    )
+
+    assert asked == []
+    assert resolved.metadata.description == ""
+
+
+@pytest.mark.parametrize("written", ["pt-BR", "por", "Portuguese"])
+def test_an_override_language_becomes_one_iso_639_1_code(tmp_path, written):
+    resolved = resolve_book_metadata(
+        BookSource(
+            ebook=_epub(tmp_path / "b.epub"),
+            work_dir=_write_override(tmp_path / "work", {"language": written}),
+        )
+    )
+
+    assert resolved.metadata.language == "pt"
+
+
+def test_a_fallback_language_is_normalised_too(tmp_path):
+    resolved = resolve_book_metadata(
+        BookSource(ebook=None, fallback_language="en-US", fallback_title="A Title")
+    )
+
+    assert resolved.metadata == BookMetadata(title="A Title", language="en")
+    assert resolved.metadata.provenance == {"title": "filename", "language": "audify"}
+
+
+def test_the_narrator_is_named_by_the_caller(tmp_path):
+    resolved = resolve_book_metadata(
+        BookSource(
+            ebook=_epub(tmp_path / "b.epub"),
+            narrators=[narrator_label("kokoro", "pf_dora", model="phonon:40m-pt")],
+        )
+    )
+
+    assert resolved.metadata.narrators == ["Phonon (pf_dora)"]
+    assert resolved.metadata.provenance["narrators"] == "audify"
+
+
+# --- the callers -----------------------------------------------------------
+
+
+def test_the_creator_resolves_the_ebook_the_override_and_the_narrator(tmp_path):
+    source = _epub(tmp_path / "a_ordem_do_capital.epub")
+    _write_override(tmp_path / "output" / "a_ordem_do_capital")
+
+    creator = make_creator(
+        tmp_path,
+        source=source,
+        voice="pf_dora",
+        tts_provider="kokoro",
+        task="direct",
+        translate=None,
+    )
+
+    metadata = creator.book_metadata
+    assert metadata.title == "A Ordem do Capital"
+    assert metadata.authors == ["Alfred W. Crosby"]
+    assert metadata.narrators == ["Kokoro (pf_dora)"]
+    assert metadata.publisher == "Boitempo"
+    # One ISO 639-1 code, even though the override wrote a region.
+    assert metadata.language == "pt"
+    assert metadata.provenance["title"] == "ebook"
+    assert metadata.provenance["language"] == "override"
+    assert metadata.provenance["publisher"] == "override"
+    assert metadata.provenance["narrators"] == "audify"
+
+
+def test_the_creator_enriches_only_when_it_publishes(tmp_path, monkeypatch):
+    monkeypatch.setenv("AUDIFY_METADATA_LOOKUP", "1")
+    catalogue = _Catalogue(CatalogueRecord("openlibrary", publisher="Catalogue Press"))
+
+    with patch(
+        "audify.audiobook_creator.default_catalogues", return_value=[catalogue]
+    ) as factory:
+        creator = make_creator(
+            tmp_path,
+            source=_epub(tmp_path / "a_ordem_do_capital.epub"),
+            library_root=tmp_path / "lib",
+            task="direct",
+            translate=None,
+        )
+
+    assert creator.book_metadata.publisher == "Catalogue Press"
+    assert creator.book_metadata.provenance["publisher"] == "openlibrary"
+    assert factory.called
+
+    unpublished = tmp_path / "unpublished"
+    with patch("audify.audiobook_creator.default_catalogues") as factory:
+        make_creator(
+            unpublished,
+            source=_epub(unpublished / "b.epub"),
+            task="direct",
+            translate=None,
+        )
+
+    factory.assert_not_called()
+
+
+def test_a_titleless_epub_is_titled_from_its_file_name(tmp_path):
+    """``EpubReader.get_title`` hands over ``missing title`` for an OPF with
+    none, and that stand-in used to be published as the book's title."""
+    source = _epub(tmp_path / "the_wandering_earth.epub", title=None)
+
+    creator = make_creator(tmp_path, source=source, task="direct", translate=None)
+
+    assert creator.book_metadata.title == "The Wandering Earth"
+    assert creator.book_metadata.provenance["title"] == "filename"
+
+
+def _old_output(tmp_path: Path, work_name: str = "a_ordem_do_capital") -> OldOutput:
+    work = tmp_path / "output" / work_name
+    work.mkdir(parents=True, exist_ok=True)
+    m4b = work / f"{work_name}.m4b"
+    m4b.write_bytes(b"not really an m4b")
+    return OldOutput(name=work_name, audio=[m4b], work_dir=work)
+
+
+def test_adoption_resolves_the_ebook_and_the_override(tmp_path):
+    source = _epub(tmp_path / "books" / "a_ordem_do_capital.epub")
+    output = _old_output(tmp_path)
+    _write_override(output.work_dir)
+
+    plan = plan_adoption(
+        tmp_path / "library",
+        output,
+        {"a_ordem_do_capital": [source]},
+        scratch_dir=tmp_path / "scratch",
+    )
+
+    assert plan.metadata.title == "A Ordem do Capital"
+    assert plan.metadata.publisher == "Boitempo"
+    # One ISO 639-1 code, like every other caller: the override wrote pt-BR.
+    assert plan.metadata.language == "pt"
+
+
+def test_adoption_takes_the_cover_from_the_ebook(tmp_path):
+    source = _epub(
+        tmp_path / "books" / "a_ordem_do_capital.epub",
+        cover=b"\xff\xd8\xff\xe0epub-cover",
+    )
+    output = _old_output(tmp_path)
+
+    plan = plan_adoption(
+        tmp_path / "library",
+        output,
+        {"a_ordem_do_capital": [source]},
+        scratch_dir=tmp_path / "scratch",
+    )
+
+    assert plan.cover is not None
+    assert plan.cover.read_bytes() == b"\xff\xd8\xff\xe0epub-cover"
+    assert plan.metadata.provenance["cover"] == "ebook"
+
+
+def test_adoption_keeps_a_free_text_narrator(tmp_path):
+    source = _epub(tmp_path / "books" / "a_ordem_do_capital.epub")
+    output = _old_output(tmp_path)
+
+    plan = plan_adoption(
+        tmp_path / "library",
+        output,
+        {"a_ordem_do_capital": [source]},
+        narrators=["an older Audify"],
+        scratch_dir=tmp_path / "scratch",
+    )
+
+    assert plan.metadata.narrators == ["an older Audify"]
+
+
+def test_the_direct_path_reads_the_override_in_its_work_directory(tmp_path):
+    """The direct path used to ignore the override entirely.
+
+    It names its work directory after the title, while the creator names it
+    after the ebook's file name, so an override still has to be in the
+    folder the run writes (see "needs owner decision" in the migration).
+    """
+    source = _epub(tmp_path / "a_ordem_do_capital_mattei_2023.epub")
+    out = tmp_path / "out"
+    _write_override(out / get_file_name_title("A Ordem do Capital"))
+
+    synthesizer = EpubSynthesizer(path=source, output_dir=out, confirm=False)
+
+    metadata = synthesizer.book_metadata
+    assert metadata.title == "A Ordem do Capital"
+    assert metadata.authors == ["Alfred W. Crosby"]
+    assert metadata.publisher == "Boitempo"
+    assert metadata.provenance["publisher"] == "override"
+    # The override wrote pt-BR; the library holds one code per language.
+    assert metadata.language == "pt"
+
+
+@pytest.mark.parametrize(
+    ("translate_to", "prompted_in"),
+    [("pt", "in Portuguese"), ("en", "in English"), (None, "in English")],
+)
+def test_rung_2_writes_in_the_language_of_the_rendition(
+    tmp_path, translate_to, prompted_in
+):
+    """A Translated rendition's blurb is in its target language, not the book's.
+
+    Translating an English book into English is no translation, so its
+    fields stay in English, as they do without --translate.
+    """
+    systems: list[str] = []
+
+    def generate(system: str, user: str) -> str:
+        systems.append(system)
+        return "{}"
+
+    resolve_book_metadata(
+        BookSource(ebook=_epub(tmp_path / "b.epub"), text=lambda: "Some text."),
+        Enrichment(infer=generate, translate_to=translate_to),
+    )
+
+    assert len(systems) == 1
+    assert prompted_in in systems[0]
