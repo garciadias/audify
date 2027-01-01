@@ -137,13 +137,16 @@ def test_a_book_missing_a_part_has_no_parts_to_publish(tmp_path):
     assert assembled.written == (work / "a_book_part1.m4b",)
     assert len(assembled.failures) == 1
     assert "Part 2" in assembled.failures[0]
+    # The Part that failed leaves no temporary file for a retry to reuse.
+    assert not list(work.glob("*.tmp.m4b"))
 
 
 @needs_ffmpeg
-def test_an_existing_temporary_file_is_not_encoded_again(tmp_path):
-    """Hours of audio are not re-encoded when a run resumes."""
+def test_a_stale_temporary_file_is_never_reused(tmp_path):
+    """A temporary M4B of another track list must not ship as this book."""
     work = tmp_path / "work"
     work.mkdir()
+    # One second of audio left by an earlier run, four seconds of tracks now.
     aac_track(work / "a_book.tmp.m4b", seconds=1)
     request = AssemblyRequest(
         tracks=_tracks(tmp_path, ("Opening", 2), ("Ending", 2)),
@@ -155,8 +158,9 @@ def test_an_existing_temporary_file_is_not_encoded_again(tmp_path):
     assembled = assemble_audio(request)
 
     m4b = assembled.parts[0]
-    assert AudioProcessor.get_duration(str(m4b)) == pytest.approx(1, abs=0.3)
+    assert AudioProcessor.get_duration(str(m4b)) == pytest.approx(4, abs=0.3)
     assert [mark.title for mark in read_chapters(m4b)] == ["Opening", "Ending"]
+    assert not (work / "a_book.tmp.m4b").exists()
 
 
 @needs_ffmpeg
@@ -229,3 +233,61 @@ def test_a_track_with_no_readable_duration_gets_no_chapter(tmp_path):
     silent = Track(tmp_path / "quiet.mp3", "Quiet")
     with patch.object(AudioProcessor, "get_duration", return_value=0.0):
         assert chapter_marks([silent]) == ()
+
+
+@needs_ffmpeg
+def test_a_part_with_no_usable_audio_is_a_failure_not_an_exception(tmp_path):
+    """A Part the combiner refuses is recorded, like a Part FFmpeg refuses."""
+    work = tmp_path / "work"
+    work.mkdir()
+    tracks = _tracks(tmp_path, ("One", 2), ("Two", 2))
+    tracks[1].audio.write_bytes(b"not audio at all")
+    request = AssemblyRequest(
+        tracks=tracks,
+        work_dir=work,
+        name="a_book",
+        tags=_book_tags,
+        max_part_hours=3 / 3600,
+    )
+
+    with patch(
+        "audify.utils.audio.AudioProcessor.get_duration",
+        side_effect=lambda path: 2.0,
+    ):
+        assembled = assemble_audio(request)
+
+    assert assembled.parts == ()
+    assert assembled.written == (work / "a_book_part1.m4b",)
+    assert len(assembled.failures) == 1
+    assert "Part 2" in assembled.failures[0]
+
+
+def test_an_encoder_error_leaves_no_temporary_file(tmp_path):
+    """pydub reports a refused export as CouldntEncodeError, not OSError."""
+    from pydub.exceptions import CouldntEncodeError
+
+    work = tmp_path / "work"
+    work.mkdir()
+    audio = tmp_path / "track_001.mp3"
+    audio.write_bytes(b"an mp3")
+    request = AssemblyRequest(
+        tracks=[Track(audio, "Opening")],
+        work_dir=work,
+        name="a_book",
+    )
+
+    def half_written(files, output, **_):
+        Path(output).write_bytes(b"half an m4b")
+        raise CouldntEncodeError("encoder refused")
+
+    with (
+        patch("audify.library.assembly.AudioProcessor.get_duration", return_value=1.0),
+        patch(
+            "audify.library.assembly.AudioProcessor.combine_audio_files",
+            side_effect=half_written,
+        ),
+        pytest.raises(CouldntEncodeError),
+    ):
+        assemble_audio(request)
+
+    assert not (work / "a_book.tmp.m4b").exists()
