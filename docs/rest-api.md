@@ -72,6 +72,30 @@ curl -X POST http://localhost:8000/audiobook \
   --output book.m4b
 ```
 
+### Publishing an upload into a library
+
+An upload publishes a Library item only when the request says where. The
+service never reads its own `AUDIFY_LIBRARY_ROOT`, so a caller who cannot see
+the server's environment cannot write into its library by accident:
+
+```bash
+curl -X POST http://localhost:8000/audiobook \
+  -F "file=@book.epub" \
+  -F "library_root=/srv/audiobooks" \
+  -F "replace_item=true" \
+  --output book.m4b
+```
+
+Without `library_root` the finished M4B comes back in the response only. The
+root must be a different folder from the request's work directory, and a root
+that overlaps it is a 400.
+
+:::{note}
+A deployment that used to publish through the server's `AUDIFY_LIBRARY_ROOT`
+must now send `library_root` with each request; the variable is a command line
+default only.
+:::
+
 ### List available providers
 
 ```bash

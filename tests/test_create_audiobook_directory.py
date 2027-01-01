@@ -65,6 +65,33 @@ class TestMainDirectoryMode:
 
     @patch("audify.cli.DirectoryAudiobookCreator")
     @patch("os.get_terminal_size")
+    def test_directory_mode_publishes_nothing(
+        self, mock_terminal_size, mock_dir_creator, monkeypatch, tmp_path
+    ):
+        """A folder of files has no Library item, configured root or not.
+
+        It used to publish one half finished item per file and none for the
+        audio the run was asked for.
+        """
+        monkeypatch.setenv("AUDIFY_LIBRARY_ROOT", str(tmp_path / "library"))
+        mock_terminal_size.return_value = (80, 24)
+        mock_instance = stub_creator()
+        mock_instance.synthesize.return_value = "/path/to/output"
+        mock_dir_creator.return_value = mock_instance
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            result = self.runner.invoke(cli, ["--language", "en", tmpdir])
+
+        assert result.exit_code == 0
+        settings = mock_dir_creator.call_args.kwargs["settings"]
+        assert settings.publishes is False
+        inner = settings.inner_run(
+            source="article.epub", work_dir=tmp_path / "temp_001"
+        )
+        assert inner.publishes is False
+
+    @patch("audify.cli.DirectoryAudiobookCreator")
+    @patch("os.get_terminal_size")
     def test_directory_mode_keyboard_interrupt(
         self, mock_terminal_size, mock_dir_creator, caplog
     ):

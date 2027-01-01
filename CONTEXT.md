@@ -189,7 +189,9 @@ without conditional edges.
   never replaced, and rung 2 never replaces rung 1. Every filled field records
   its **provenance**: `override`, `ebook`, the catalogue's name, or `llm`. A
   missing cover is filled by rung 1 only (Open Library, by ISBN). A cover is
-  never generated.
+  never generated. Both rungs are a spend of catalogue and LLM calls, so a run
+  states whether it wants them (`--enrich`/`--no-enrich`); by default a run
+  that publishes does and a run that does not publish does not.
 - **Text-derivable field:** a Book metadata field that the book's own text can
   support: description, genres, tags, and a subtitle shown on the title page.
   Only these may come from LLM inference. **Factual fields** (ISBN, published
@@ -281,7 +283,9 @@ without conditional edges.
   into parts. Every part carries the same title tags and a track number `n/N`, so
   the server plays them in order. The book's one continuous **chapter list**
   (offsets across all parts) lives in `metadata.json`, not only in each part's
-  embedded chapters.
+  embedded chapters. Audio that is not a book (a directory run's output) is
+  tagged from the folder's name instead, by the same rule: a part says what it
+  belongs to and where in it.
 - **Adopt:** Publish applied to an output made before Library items existed
   (`audify publish --adopt`). It needs no new TTS. It pairs the old M4B with
   its Source ebook by Book key, writes tags, `metadata.json` and the Item
