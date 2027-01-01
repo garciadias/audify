@@ -39,6 +39,11 @@ jobs:
       - name: Install uv (if used for dependency management)
         run: pip install uv
 
+      # Assembly, tagging and chapter marks are FFmpeg work; without it their
+      # tests skip and the code that builds every M4B goes unmeasured.
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
       - name: Run tests with pytest and coverage
         run: uv run task test
 
