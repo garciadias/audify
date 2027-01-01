@@ -11,6 +11,8 @@ import os
 from pathlib import Path
 from typing import Dict, Optional
 
+from audify.utils import constants
+
 logger = logging.getLogger(__name__)
 
 # A key's last characters are shown in diagnostics only when at least this
@@ -39,13 +41,12 @@ class APIKeyManager:
         Initialize API key manager.
 
         Args:
-            keys_file: Path to the .keys file. If None, looks for
-                .keys in the project root.
+            keys_file: Path to the .keys file. If None, uses the file the rest
+                of audify reads (``AUDIFY_KEYS_FILE``, else the one next to the
+                package), so there is one keys file per run and not two.
         """
         if keys_file is None:
-            # Look for .keys file in project root
-            project_root = Path(__file__).parents[2].resolve()
-            keys_file = project_root / ".keys"
+            keys_file = constants.keys_file()
 
         self.keys_file = Path(keys_file)
         self._keys: Dict[str, str] = {}

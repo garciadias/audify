@@ -384,6 +384,13 @@ Create a `.keys` file in the project root:
 cp .keys.example .keys
 ```
 
+Set `AUDIFY_KEYS_FILE` to read a file somewhere else instead (the default is
+the `.keys` next to the package):
+
+```bash
+export AUDIFY_KEYS_FILE=/etc/audify/production.keys
+```
+
 Edit `.keys` and add your credentials:
 
 ```bash
@@ -472,6 +479,9 @@ docker compose --profile kokoro --profile ollama --profile stt up -d
 
 # Start all local services including the API
 docker compose --profile kokoro --profile ollama --profile stt --profile api up -d
+
+# Read the API's log (it writes to the api_logs volume)
+docker compose exec api tail -f /app/logs/audify.log
 ```
 
 The STT service is consumed by the agentic QA pipeline's
@@ -508,8 +518,16 @@ data/output/
         │   ├── chapter_titles.json
         │   └── ...
         ├── chapters.txt            # FFmpeg metadata
+        ├── audify.log              # The run's log, moved in here
         └── [book_name].m4b         # Final M4B audiobook
 ```
+
+A run logs into a temporary directory until its work folder exists, then moves
+`audify.log` in there and keeps logging to it, so no run leaves a log file in
+the directory it was started from. A run that ends before it has a work folder
+prints the path of the log it left behind. The REST API keeps a log file of its
+own (`AUDIFY_API_LOG_FILE`). See
+[docs/configuration.md](docs/configuration.md#where-the-log-file-is).
 
 A book's work folder is named after the book's own title, cleaned for the
 filesystem, whichever command made it; a book whose ebook declares no title
@@ -563,6 +581,7 @@ data/output/
     │   ├── episode_001_script.txt
     │   └── ...
     ├── chapters.txt            # Chapter metadata
+    ├── audify.log              # The run's log, moved in here
     └── [directory_name].m4b    # Combined audiobook
 ```
 
@@ -600,11 +619,24 @@ The item records which chapters it was made from (`--chapters`,
 `--max-chapters`). A re-run with the same chapters updates it; a run of other
 chapters (say `--chapters 3-5` over the whole book) is not published, so it
 never replaces the full audiobook. The run's M4B stays in its work folder and
-`audify.log` names both selections. Pass `--replace-item` to replace the item
-anyway. An item published before selections were recorded cannot be checked,
+the work folder's `audify.log` names both selections. Pass `--replace-item` to
+replace the item anyway. An item published before selections were recorded
+cannot be checked,
 so its next publish updates it, with a warning; re-run each such book once with
 its original `--chapters` to record them. Items made by `publish --adopt` are
 the exception: their old work folder's name tells which chapters they hold.
+
+A book whose Episodes have a gap (Episode 2 failed, say) is still assembled
+and published, so the audio you waited for is not lost. The run warns, and
+`.audify.json` records the Episode numbers it has no audio for
+(`"missing_episodes": [2]`), which marks the item incomplete until a run of
+the whole book replaces it. To see that for a book already in the library,
+point `compare` at it:
+
+```bash
+audify compare ~/Documents/Books/book.epub \
+    ~/Audiobooks/"Clara E. Mattei"/"A Ordem do Capital"/"A Ordem do Capital.m4b"
+```
 
 ### Correcting a book's metadata
 

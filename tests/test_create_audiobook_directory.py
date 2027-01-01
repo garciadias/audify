@@ -3,11 +3,12 @@
 
 import logging
 import tempfile
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from click.testing import CliRunner
 
 from audify.cli import cli
+from tests.fixtures.creators import stub_creator
 
 
 class TestMainDirectoryMode:
@@ -21,7 +22,7 @@ class TestMainDirectoryMode:
     def test_directory_mode_success(self, mock_terminal_size, mock_dir_creator, caplog):
         """Test main function with a directory path."""
         mock_terminal_size.return_value = (80, 24)
-        mock_instance = Mock()
+        mock_instance = stub_creator()
         mock_instance.synthesize.return_value = "/path/to/output"
         mock_dir_creator.return_value = mock_instance
 
@@ -46,7 +47,7 @@ class TestMainDirectoryMode:
     ):
         """Test directory mode displays translation info."""
         mock_terminal_size.return_value = (80, 24)
-        mock_instance = Mock()
+        mock_instance = stub_creator()
         mock_instance.synthesize.return_value = "/path/to/output"
         mock_dir_creator.return_value = mock_instance
 
@@ -69,7 +70,7 @@ class TestMainDirectoryMode:
     ):
         """Test directory mode handles KeyboardInterrupt."""
         mock_terminal_size.return_value = (80, 24)
-        mock_instance = Mock()
+        mock_instance = stub_creator()
         mock_instance.synthesize.side_effect = KeyboardInterrupt()
         mock_dir_creator.return_value = mock_instance
 
@@ -90,7 +91,7 @@ class TestMainDirectoryMode:
     ):
         """Test directory mode handles generic exceptions."""
         mock_terminal_size.return_value = (80, 24)
-        mock_instance = Mock()
+        mock_instance = stub_creator()
         mock_instance.synthesize.side_effect = Exception("Something failed")
         mock_dir_creator.return_value = mock_instance
 
@@ -114,7 +115,7 @@ class TestMainDirectoryMode:
     ):
         """Test directory mode shows LLM connection tip."""
         mock_terminal_size.return_value = (80, 24)
-        mock_instance = Mock()
+        mock_instance = stub_creator()
         mock_instance.synthesize.side_effect = Exception(
             "Could not connect to LLM server"
         )
@@ -145,7 +146,7 @@ class TestMainDirectoryMode:
             patch("audify.convert.get_creator") as mock_get_creator,
             patch("audify.cli.get_file_extension", return_value=".epub"),
         ):
-            mock_creator = Mock()
+            mock_creator = stub_creator()
             mock_creator.synthesize.return_value = "/out"
             mock_get_creator.return_value = mock_creator
 

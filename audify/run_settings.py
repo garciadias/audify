@@ -29,7 +29,7 @@ where a refusal can be phrased for the person who typed it.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal, Optional, Union
 
@@ -37,11 +37,16 @@ from audify.library.publish import check_separate, resolve_library_root
 from audify.utils.chapter_selection import selection_label
 from audify.utils.constants import (
     DEFAULT_SPEAKER,
-    DEFAULT_TTS_PROVIDER,
-    OLLAMA_API_BASE_URL,
-    OLLAMA_DEFAULT_MODEL,
+    MAX_PART_HOURS,
     OUTPUT_BASE_DIR,
-    TTS_MODEL,
+    mojibake_threshold_default,
+    nonword_ratio_threshold_default,
+    ollama_api_base_url_default,
+    ollama_model_default,
+    stt_base_url_default,
+    tts_api_base_url_default,
+    tts_model_default,
+    tts_provider_default,
 )
 
 Mode = Literal["full", "process", "synthesize"]
@@ -85,11 +90,14 @@ Delivery = Union[NoDelivery, PublishTo]
 
 @dataclass(frozen=True)
 class Narration:
-    """Who speaks the audio, in which language."""
+    """Who speaks the audio, through which endpoint, in which language."""
 
     voice: str
     tts_provider: str
     voice_model: Optional[str] = None
+    # Where the "kokoro" provider's speech requests go. Every other provider
+    # reaches its own service and ignores this.
+    tts_api_base_url: str = field(default_factory=tts_api_base_url_default)
     # What the run asked for; None means "detect it from the source".
     language: Optional[str] = None
     translate: Optional[str] = None
@@ -101,8 +109,8 @@ class Scripting:
 
     task: str = "audiobook"
     prompt_file: Optional[Path] = None
-    llm_base_url: str = OLLAMA_API_BASE_URL
-    llm_model: str = OLLAMA_DEFAULT_MODEL
+    llm_base_url: str = field(default_factory=ollama_api_base_url_default)
+    llm_model: str = field(default_factory=ollama_model_default)
     save_text: bool = True
 
 
@@ -117,7 +125,7 @@ class Scope:
 
 @dataclass(frozen=True)
 class Checks:
-    """What the run verifies, and whether it stops to ask."""
+    """What the run verifies, how strictly, and whether it stops to ask."""
 
     use_graph: bool = False
     fidelity_check: bool = False
@@ -125,6 +133,14 @@ class Checks:
     # Ask before narrating. The CLI flag is the negative (``--confirm/-y``
     # skips the question), inverted once, in for_book.
     confirm: bool = True
+    # Where the fidelity check transcribes its sample windows.
+    stt_base_url: str = field(default_factory=stt_base_url_default)
+    # How much of a chapter's text may be mojibake, and how much may be
+    # non-alphanumeric, before the extraction counts as garbage.
+    mojibake_threshold: float = field(default_factory=mojibake_threshold_default)
+    nonword_ratio_threshold: float = field(
+        default_factory=nonword_ratio_threshold_default
+    )
 
 
 @dataclass(frozen=True)
@@ -134,11 +150,14 @@ class RunSettings:
     source: Path
     work_dir: Path
     narration: Narration
-    scripting: Scripting = Scripting()
+    scripting: Scripting = field(default_factory=Scripting)
     scope: Scope = Scope()
     delivery: Delivery = NoDelivery(NOT_CONFIGURED)
     mode: Mode = "full"
-    checks: Checks = Checks()
+    checks: Checks = field(default_factory=Checks)
+    # Longest single M4B this run writes, in hours; longer books become
+    # ordered Parts.
+    max_part_hours: float = MAX_PART_HOURS
 
     def __post_init__(self) -> None:
         if self.mode not in MODES:
@@ -175,7 +194,7 @@ class RunSettings:
         """Settings for a book a person asked for on the command line.
 
         *keywords* are the settings themselves, named as
-        :meth:`from_creator_keywords` names them. The two parameters spelled
+        :meth:`from_options` names them. The two parameters spelled
         out here are the ones the command line words differently:
         ``--confirm/-y`` skips the question, so it is the negative of the
         ``confirm`` setting, and ``--graph`` chooses the pipeline rather than
@@ -203,7 +222,7 @@ class RunSettings:
                 "The fidelity check runs in the graph pipeline only; "
                 "ask for the graph as well."
             )
-        settings = cls.from_creator_keywords(
+        settings = cls.from_options(
             source_path,
             # The flag says "skip the question"; the run setting says "ask".
             # Inverted here and nowhere else.
@@ -246,7 +265,7 @@ class RunSettings:
                 raise ValueError(
                     "max_chapters applies to EPUB uploads only; a PDF is one chapter"
                 )
-        settings = cls.from_creator_keywords(
+        settings = cls.from_options(
             source_path,
             work_dir=work_dir,
             # The form's own voice default, which is not the command line's.
@@ -257,20 +276,21 @@ class RunSettings:
         return replace(settings, checks=replace(settings.checks, use_graph=use_graph))
 
     @classmethod
-    def from_creator_keywords(
+    def from_options(
         cls,
         source: str | Path,
         *,
         work_dir: Optional[str | Path] = None,
         language: Optional[str] = None,
         voice: str = CLI_DEFAULT_VOICE,
-        voice_model: Optional[str] = TTS_MODEL,
+        voice_model: Optional[str] = None,
+        tts_api_base_url: Optional[str] = None,
         tts_provider: Optional[str] = None,
         translate: Optional[str] = None,
         task: Optional[str] = None,
         prompt_file: Optional[str | Path] = None,
-        llm_base_url: str = OLLAMA_API_BASE_URL,
-        llm_model: str = OLLAMA_DEFAULT_MODEL,
+        llm_base_url: Optional[str] = None,
+        llm_model: Optional[str] = None,
         save_text: bool = True,
         mode: str = "full",
         chapter_selection: Optional[list[int]] = None,
@@ -278,34 +298,39 @@ class RunSettings:
         confirm: bool = True,
         warn_stop: bool = False,
         fidelity_check: bool = False,
+        stt_base_url: Optional[str] = None,
+        mojibake_threshold: Optional[float] = None,
+        nonword_ratio_threshold: Optional[float] = None,
+        max_part_hours: float = MAX_PART_HOURS,
         library_root: Optional[str | Path] = None,
         replace_item: bool = False,
     ) -> "RunSettings":
-        """Settings for a creator that was still built keyword by keyword.
+        """Settings named one option at a time, with the defaults filled in.
 
-        The creators accept one keyword per setting, and the entry points that
-        have not been moved yet still call them that way. This gathers those
-        keywords into the value, so a creator has one settings object however
-        it was built. It applies the invariants only: the rules that belong to
-        an entry point are checked by that entry point's adapter, because
-        these keywords never carried them. ``confirm`` here means "ask", as
-        the keyword does, not "skip the question" as the flag does.
+        This is the defaults table: one keyword per setting, the value every
+        entry point starts from and the only place a default is written down.
+        It applies the invariants only; the rules that belong to an entry
+        point are checked by that entry point's adapter, which is why
+        :meth:`for_book` and :meth:`for_upload` call this and add their own.
+        ``confirm`` here means "ask", not "skip the question" as the command
+        line flag does.
         """
         return cls(
             source=Path(source),
             work_dir=_resolve_work_dir(work_dir),
             narration=Narration(
                 voice=voice,
-                tts_provider=tts_provider or DEFAULT_TTS_PROVIDER,
-                voice_model=voice_model,
+                tts_provider=tts_provider or tts_provider_default(),
+                voice_model=voice_model or tts_model_default(),
+                tts_api_base_url=tts_api_base_url or tts_api_base_url_default(),
                 language=language,
                 translate=translate,
             ),
             scripting=Scripting(
                 task=task or "audiobook",
                 prompt_file=Path(prompt_file) if prompt_file else None,
-                llm_base_url=llm_base_url,
-                llm_model=llm_model,
+                llm_base_url=llm_base_url or ollama_api_base_url_default(),
+                llm_model=llm_model or ollama_model_default(),
                 save_text=save_text,
             ),
             scope=Scope(
@@ -320,7 +345,19 @@ class RunSettings:
                 fidelity_check=fidelity_check,
                 warn_stop=warn_stop,
                 confirm=confirm,
+                stt_base_url=stt_base_url or stt_base_url_default(),
+                mojibake_threshold=(
+                    mojibake_threshold
+                    if mojibake_threshold is not None
+                    else mojibake_threshold_default()
+                ),
+                nonword_ratio_threshold=(
+                    nonword_ratio_threshold
+                    if nonword_ratio_threshold is not None
+                    else nonword_ratio_threshold_default()
+                ),
             ),
+            max_part_hours=max_part_hours,
         )
 
     def inner_run(self, *, source: str | Path, work_dir: str | Path) -> "RunSettings":
@@ -340,7 +377,15 @@ class RunSettings:
             source=Path(source),
             work_dir=Path(work_dir).resolve(),
             scope=Scope(),
-            checks=Checks(confirm=False),
+            # The thresholds and the services are the directory run's; what
+            # it verifies about the whole directory is not asked of one file.
+            checks=replace(
+                self.checks,
+                use_graph=False,
+                fidelity_check=False,
+                warn_stop=False,
+                confirm=False,
+            ),
         )
 
 

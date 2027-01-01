@@ -17,7 +17,7 @@ import requests
 
 from audify.utils.api_config import get_tts_config
 from audify.utils.api_keys import key_hint
-from audify.utils.constants import AVAILABLE_TTS_PROVIDERS, TTS_API_BASE_URL
+from audify.utils.constants import AVAILABLE_TTS_PROVIDERS, tts_api_base_url_default
 
 
 def check_provider_health(provider: str, language: str = "en") -> bool:
@@ -119,7 +119,7 @@ def check_api_endpoints() -> None:
     qwen_config = get_tts_config(provider="qwen")
     endpoints = {
         "Qwen TTS": getattr(qwen_config, "health_url", "http://localhost:8890/health"),
-        "Kokoro TTS": f"{TTS_API_BASE_URL}/health",
+        "Kokoro TTS": f"{tts_api_base_url_default()}/health",
     }
 
     for name, url in endpoints.items():

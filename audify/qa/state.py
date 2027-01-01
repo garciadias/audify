@@ -5,6 +5,8 @@ from typing import TYPE_CHECKING, Any
 
 from typing_extensions import Literal, TypeAlias, TypedDict
 
+from audify.run_settings import Checks
+
 if TYPE_CHECKING:
     # Only imported for type-checkers; the runtime field is kept as ``Any``
     # because LangGraph resolves TypedDict annotations via
@@ -99,3 +101,16 @@ class GraphState(TypedDict):
     # ``synthesize`` to all episodes on the first pass, and to just the
     # re-synthesized episodes on a retry pass.
     episodes_to_check: list[int]
+
+
+def run_checks(creator: Any) -> Checks:
+    """What the run under this graph verifies, and how strictly.
+
+    The nodes read their thresholds and the speech-to-text endpoint from the
+    run's settings rather than from the environment, so two runs on one
+    machine can differ. A test double has no settings of its own, and gets
+    the same defaults the entry points would have given it.
+    """
+    settings = getattr(creator, "__dict__", {}).get("settings")
+    checks = getattr(settings, "checks", None)
+    return checks if isinstance(checks, Checks) else Checks()

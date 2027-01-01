@@ -13,9 +13,10 @@ from audify.library.assembly import (
     _plan_parts,
     assemble_audio,
     chapter_marks,
+    missing_episode_numbers,
 )
 from audify.utils.audio import AudioProcessor
-from tests.fixtures.audio import aac_track, m4b_tags, silent_mp3
+from tests.fixtures.audio import aac_track, bit_rate, m4b_tags, silent_mp3, tone_mp3
 from tests.fixtures.capabilities import needs_ffmpeg
 
 
@@ -33,6 +34,16 @@ def _tracks(tmp_path, *titled_durations) -> list:
     audio.mkdir(parents=True, exist_ok=True)
     return [
         Track(silent_mp3(audio / f"track_{index:03d}.mp3", seconds), title)
+        for index, (title, seconds) in enumerate(titled_durations, start=1)
+    ]
+
+
+def _audible_tracks(tmp_path, *titled_durations) -> list:
+    """The same, with real sound in it, so the encoding density is readable."""
+    audio = tmp_path / "audible"
+    audio.mkdir(parents=True, exist_ok=True)
+    return [
+        Track(tone_mp3(audio / f"track_{index:03d}.mp3", seconds), title)
         for index, (title, seconds) in enumerate(titled_durations, start=1)
     ]
 
@@ -110,6 +121,36 @@ def test_a_long_book_becomes_ordered_parts(tmp_path):
     )
     assert not list(work.glob("chapters_part*.txt"))
     assert not list(work.glob("*.tmp.m4b"))
+
+
+@needs_ffmpeg
+def test_every_part_is_as_dense_as_a_book_that_fits_in_one_file(tmp_path):
+    """A long book is not encoded more thinly than a short one."""
+    tracks = _audible_tracks(tmp_path, ("One", 2), ("Two", 2), ("Three", 2))
+    whole = tmp_path / "whole"
+    whole.mkdir()
+    split = tmp_path / "split"
+    split.mkdir()
+
+    one_file = assemble_audio(
+        AssemblyRequest(tracks=tracks, work_dir=whole, name="a_book")
+    )
+    parts = assemble_audio(
+        AssemblyRequest(
+            tracks=tracks,
+            work_dir=split,
+            name="a_book",
+            # Five seconds of Part: the first two tracks fit, the third does not.
+            max_part_hours=5 / 3600,
+        )
+    )
+
+    assert len(parts.parts) == 2
+    reference = bit_rate(one_file.parts[0])
+    assert [bit_rate(part) for part in parts.parts] == [
+        pytest.approx(reference, rel=0.2),
+        pytest.approx(reference, rel=0.2),
+    ]
 
 
 @needs_ffmpeg
@@ -233,6 +274,29 @@ def test_a_track_with_no_readable_duration_gets_no_chapter(tmp_path):
     silent = Track(tmp_path / "quiet.mp3", "Quiet")
     with patch.object(AudioProcessor, "get_duration", return_value=0.0):
         assert chapter_marks([silent]) == ()
+
+
+def test_a_gap_in_the_episode_numbers_is_reported(tmp_path):
+    """Which Episodes a run never produced, for the item that publishes it."""
+    episodes = tmp_path / "episodes"
+    episodes.mkdir()
+    assert missing_episode_numbers(episodes) == ()
+    assert missing_episode_numbers(None) == ()
+
+    (episodes / "episode_001.mp3").write_bytes(b"")
+    (episodes / "episode_004.mp3").write_bytes(b"")
+    assert missing_episode_numbers(episodes) == (2, 3)
+
+    # A run of part of a book holds only its own Episodes, and no gap.
+    selection = tmp_path / "selection"
+    selection.mkdir()
+    (selection / "episode_003.mp3").write_bytes(b"")
+    (selection / "episode_004.mp3").write_bytes(b"")
+    assert missing_episode_numbers(selection) == ()
+
+    # A file with no number in its name says nothing about the gaps.
+    (selection / "episode_.mp3").write_bytes(b"")
+    assert missing_episode_numbers(selection) == ()
 
 
 @needs_ffmpeg

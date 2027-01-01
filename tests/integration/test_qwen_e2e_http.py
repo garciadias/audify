@@ -17,6 +17,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from audify.audiobook_creator import AudiobookEpubCreator
+from audify.run_settings import RunSettings
 from audify.utils.api_config import QwenTTSConfig
 from tests.fixtures.audio import wav_bytes
 from tests.fixtures.books import Chapter, make_epub
@@ -193,14 +194,16 @@ class TestQwenE2EPipeline:
             return_value=None,
         ):
             creator = AudiobookEpubCreator(
-                path=str(epub_path),
-                language="en",
-                voice="Vivian",
-                llm_model="api:deepseek/deepseek-chat",
-                confirm=False,
-                output_dir=str(output_dir),
-                tts_provider="qwen",
-                save_text=True,
+                settings=RunSettings.from_options(
+                    epub_path,
+                    language="en",
+                    voice="Vivian",
+                    llm_model="api:deepseek/deepseek-chat",
+                    confirm=False,
+                    work_dir=output_dir,
+                    tts_provider="qwen",
+                    save_text=True,
+                )
             )
 
         # Override the TTS config to point at our mock server
@@ -248,14 +251,16 @@ class TestQwenE2EPipeline:
             return_value=None,
         ):
             creator = AudiobookEpubCreator(
-                path=str(epub_path),
-                language="en",
-                voice="Vivian",
-                llm_model="api:deepseek/deepseek-chat",
-                confirm=False,
-                output_dir=str(output_dir),
-                tts_provider="qwen",
-                save_text=True,
+                settings=RunSettings.from_options(
+                    epub_path,
+                    language="en",
+                    voice="Vivian",
+                    llm_model="api:deepseek/deepseek-chat",
+                    confirm=False,
+                    work_dir=output_dir,
+                    tts_provider="qwen",
+                    save_text=True,
+                )
             )
 
         # Override TTS config

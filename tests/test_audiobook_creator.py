@@ -16,14 +16,13 @@ from ebooklib import epub
 from audify.audiobook_creator import (
     AudiobookCreator,
     AudiobookEpubCreator,
-    DirectoryAudiobookCreator,
     LLMClient,
 )
 from audify.readers.ebook import EpubReader
 from audify.run_settings import RunSettings
 from audify.utils.api_config import TTSAPIConfig
 from audify.utils.prompts import AUDIOBOOK_PROMPT
-from tests.fixtures.creators import make_creator, tiny_epub
+from tests.fixtures.creators import make_creator, make_directory_creator, tiny_epub
 
 
 def create_mock_text_file():
@@ -454,7 +453,9 @@ class TestAudiobookCreatorInitialization:
         with patch("audify.audiobook_creator.BaseSynthesizer.__init__"):
             # Create the AudiobookCreator with EPUB file
             creator = AudiobookCreator(
-                path=str(test_epub_file), llm_model="test-model"
+                settings=RunSettings.from_options(
+                    str(test_epub_file), llm_model="test-model"
+                )
             )
 
             # Verify initialization
@@ -477,8 +478,7 @@ class TestAudiobookCreatorInitialization:
 
         with patch("audify.audiobook_creator.BaseSynthesizer.__init__"):
             creator = AudiobookCreator(
-                path="test.epub",
-                llm_model="test-model",
+                settings=RunSettings.from_options("test.epub", llm_model="test-model"),
                 llm_config=mock_llm_config,
             )
             assert creator.reader.llm_config is mock_llm_config
@@ -497,7 +497,11 @@ class TestAudiobookCreatorInitialization:
 
         with patch("audify.audiobook_creator.BaseSynthesizer.__init__"):
             # Create the AudiobookCreator with PDF file
-            creator = AudiobookCreator(path=str(test_pdf_file), llm_model="test-model")
+            creator = AudiobookCreator(
+                settings=RunSettings.from_options(
+                    str(test_pdf_file), llm_model="test-model"
+                )
+            )
 
             # Verify initialization
             assert creator.resolved_language == "en"  # Default for PDF
@@ -520,13 +524,15 @@ class TestAudiobookCreatorInitialization:
         with patch("audify.audiobook_creator.BaseSynthesizer.__init__"):
             # Create the AudiobookCreator with all parameters
             creator = AudiobookCreator(
-                path=str(test_epub_file),
-                language="es",
-                voice="custom-voice",
-                translate="fr",
-                max_chapters=5,
-                confirm=False,
-                llm_model="test-model",
+                settings=RunSettings.from_options(
+                    str(test_epub_file),
+                    language="es",
+                    voice="custom-voice",
+                    translate="fr",
+                    max_chapters=5,
+                    confirm=False,
+                    llm_model="test-model",
+                )
             )
 
             # Verify all attributes are set
@@ -537,7 +543,9 @@ class TestAudiobookCreatorInitialization:
     def test_init_with_unsupported_file_raises_error(self):
         """Test initialization with an unsupported file type raises ValueError."""
         with pytest.raises(ValueError, match="Unsupported file format: .txt"):
-            AudiobookCreator(path="test.txt", llm_model="test-model")
+            AudiobookCreator(
+                settings=RunSettings.from_options("test.txt", llm_model="test-model")
+            )
 
     @patch("audify.audiobook_creator.EpubReader")
     @patch("pathlib.Path.exists", return_value=True)
@@ -557,7 +565,11 @@ class TestAudiobookCreatorInitialization:
             with pytest.raises(
                 ValueError, match="Language must be provided or detectable"
             ):
-                AudiobookCreator(path="test.epub", llm_model="test-model")
+                AudiobookCreator(
+                    settings=RunSettings.from_options(
+                        "test.epub", llm_model="test-model"
+                    )
+                )
 
 
 class TestAudiobookCreatorSetupPaths:
@@ -570,10 +582,10 @@ class TestAudiobookCreatorSetupPaths:
         directory.mkdir()
 
         with patch("audify.text_to_speech.BaseSynthesizer.__init__", return_value=None):
-            single = AudiobookCreator(path=book, output_dir=output)
-            batch = DirectoryAudiobookCreator(
-                directory_path=directory, output_dir=output
+            single = AudiobookCreator(
+                settings=RunSettings.from_options(book, work_dir=output)
             )
+            batch = make_directory_creator(directory, work_dir=output)
 
         for creator, name in ((single, "三体"), (batch, "東京物語")):
             work = output.resolve() / name
@@ -607,10 +619,10 @@ class TestAudiobookCreatorSetupPaths:
                 book = tiny_epub(tmp_path / title, title=title)
                 directory = tmp_path / "dirs" / title
                 directory.mkdir(parents=True)
-                single = AudiobookCreator(path=book, output_dir=output / "single")
-                batch = DirectoryAudiobookCreator(
-                    directory_path=directory, output_dir=output / "batch"
+                single = AudiobookCreator(
+                    settings=RunSettings.from_options(book, work_dir=output / "single")
                 )
+                batch = make_directory_creator(directory, work_dir=output / "batch")
                 assert single.audiobook_path.name == title
                 assert batch.audiobook_path.name == title
 
@@ -1433,7 +1445,9 @@ class TestAudiobookEpubCreator:
         from audify.audiobook_creator import AudiobookEpubCreator
 
         creator = AudiobookEpubCreator(
-            path=str(test_epub_file), llm_model="test-model"
+            settings=RunSettings.from_options(
+                str(test_epub_file), llm_model="test-model"
+            )
         )
 
         # Verify it's properly initialized
@@ -1454,7 +1468,11 @@ class TestAudiobookEpubCreator:
         from audify.audiobook_creator import AudiobookEpubCreator
 
         with pytest.raises(ValueError, match="requires an EPUB reader"):
-            AudiobookEpubCreator(path=str(test_pdf_file), llm_model="test-model")
+            AudiobookEpubCreator(
+                settings=RunSettings.from_options(
+                    str(test_pdf_file), llm_model="test-model"
+                )
+            )
 
 
 class TestAudiobookPdfCreator:
@@ -1474,7 +1492,11 @@ class TestAudiobookPdfCreator:
 
         from audify.audiobook_creator import AudiobookPdfCreator
 
-        creator = AudiobookPdfCreator(path=str(test_pdf_file), llm_model="test-model")
+        creator = AudiobookPdfCreator(
+            settings=RunSettings.from_options(
+                str(test_pdf_file), llm_model="test-model"
+            )
+        )
 
         # Should initialize without error
         assert creator is not None
@@ -1915,14 +1937,14 @@ class TestConstructionFromRunSettings:
         from_keywords = make_creator(
             tmp_path,
             source=source,
-            output_dir=tmp_path / "work",
+            work_dir=tmp_path / "work",
             voice="pf_dora",
             max_chapters=2,
             confirm=False,
         )
         from_settings = make_creator(
             tmp_path,
-            settings=RunSettings.from_creator_keywords(
+            settings=RunSettings.from_options(
                 source,
                 work_dir=tmp_path / "work",
                 voice="pf_dora",
@@ -1933,8 +1955,9 @@ class TestConstructionFromRunSettings:
 
         assert from_keywords.settings == from_settings.settings
 
-    def test_a_source_file_is_required(self, tmp_path):
-        with pytest.raises(ValueError, match="source file is required"):
+    def test_the_settings_are_the_only_way_in(self, tmp_path):
+        """There is no second construction path to keep in step with this one."""
+        with pytest.raises(TypeError, match="settings"):
             AudiobookCreator()
 
 # --- Translated titles (--translate) ----------------------------------------
@@ -1971,13 +1994,15 @@ def _creator(
         "audify.audiobook_creator.translate_text", side_effect=_fake_translate
     ):
         return AudiobookEpubCreator(
-            path=str(_chinese_epub(tmp_path / "chandou.epub", declared=declared)),
-            language="zh",
-            translate=translate,
-            llm_model="api:test/model",
-            confirm=False,
-            output_dir=str(tmp_path / "out"),
-            task="direct",
+            settings=RunSettings.from_options(
+                _chinese_epub(tmp_path / "chandou.epub", declared=declared),
+                language="zh",
+                translate=translate,
+                llm_model="api:test/model",
+                confirm=False,
+                work_dir=tmp_path / "out",
+                task="direct",
+            )
         )
 
 

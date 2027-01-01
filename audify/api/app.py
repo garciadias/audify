@@ -34,9 +34,10 @@ from audify.utils.chapter_selection import parse_chapter_selection
 from audify.utils.constants import (
     AVAILABLE_TTS_PROVIDERS,
     DEFAULT_SPEAKER,
-    DEFAULT_TTS_PROVIDER,
-    OLLAMA_API_BASE_URL,
-    OLLAMA_DEFAULT_MODEL,
+    api_log_file_default,
+    ollama_api_base_url_default,
+    ollama_model_default,
+    tts_provider_default,
 )
 from audify.utils.logging_utils import configure_logging, get_logger
 
@@ -54,9 +55,10 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
     The server is an entry point of its own: importing the package no longer
     installs handlers, so without this the API would log nothing below a
-    warning.
+    warning. It names its log file (AUDIFY_API_LOG_FILE), because it has no
+    work folder to move one into the way a command line run has.
     """
-    configure_logging()
+    configure_logging(log_file=api_log_file_default())
     logger.info("Audify API starting (version %s)", _version)
     yield
 
@@ -101,7 +103,7 @@ def list_providers() -> JSONResponse:
 
 @app.get("/voices", tags=["metadata"])
 def list_voices(
-    provider: str = DEFAULT_TTS_PROVIDER,
+    provider: str = tts_provider_default(),
     language: str = "en",
 ) -> JSONResponse:
     """Return available voices for *provider*.
@@ -165,7 +167,9 @@ def synthesize(
     file: UploadFile = File(..., description="EPUB or PDF file to synthesize"),
     voice: str = Form(DEFAULT_SPEAKER, description="Voice ID"),
     language: Optional[str] = Form(None, description="Override language (e.g. 'en')"),
-    tts_provider: str = Form(DEFAULT_TTS_PROVIDER, description="TTS provider name"),
+    tts_provider: str = Form(
+        tts_provider_default(), description="TTS provider name"
+    ),
     translate: Optional[str] = Form(
         None, description="Translate to this language before synthesis"
     ),
@@ -255,11 +259,15 @@ def create_audiobook(
     file: UploadFile = File(..., description="EPUB or PDF file"),
     voice: str = Form(DEFAULT_SPEAKER, description="Voice ID"),
     language: Optional[str] = Form(None, description="Override language"),
-    tts_provider: str = Form(DEFAULT_TTS_PROVIDER, description="TTS provider name"),
-    llm_model: str = Form(
-        OLLAMA_DEFAULT_MODEL, description="LLM model for script generation"
+    tts_provider: str = Form(
+        tts_provider_default(), description="TTS provider name"
     ),
-    llm_base_url: str = Form(OLLAMA_API_BASE_URL, description="Ollama base URL"),
+    llm_model: str = Form(
+        ollama_model_default(), description="LLM model for script generation"
+    ),
+    llm_base_url: str = Form(
+        ollama_api_base_url_default(), description="Ollama base URL"
+    ),
     translate: Optional[str] = Form(None, description="Translate to this language"),
     max_chapters: Optional[int] = Form(
         None, description="Limit number of chapters (useful for testing)"

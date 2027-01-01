@@ -61,8 +61,14 @@ services:
       - OLLAMA_API_URL=http://ollama:11434
       - QWEN_API_URL=http://qwen-tts:8890
       - TTS_PROVIDER=kokoro
+      # The server keeps its own rotating log file (a run of the command line
+      # tool moves its log into the work folder of the book instead). On a
+      # volume, so it outlives the container: read it with
+      # `docker compose exec api tail -f /app/logs/audify.log`.
+      - AUDIFY_API_LOG_FILE=/app/logs/audify.log
     volumes:
       - ./data:/app/data
+      - api_logs:/app/logs
     profiles: ["api"]
     restart: unless-stopped
 
@@ -140,5 +146,6 @@ services:
     profiles: [ "stt" ]
 
 volumes:
+  api_logs:
   qwen_hf_cache:
   whisper_models:
