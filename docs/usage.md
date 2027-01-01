@@ -166,6 +166,20 @@ audify path/to/articles/ --translate es
 
 Each file becomes a separate episode with a synthesized title, and all episodes are combined into a single M4B audiobook with chapter markers.
 
+## Spoken Chapter Titles
+
+Every episode opens with its chapter title spoken aloud, followed by a short
+pause (`CHAPTER_TITLE_PAUSE_MS`, see [Configuration](configuration.md)). When
+the chapter's own text begins with that same heading, the heading is left out
+of the narration, so the title is heard once rather than twice. The heading
+and the announced title are compared with case, spacing and punctuation
+ignored, so a heading set in capitals, a title translated on its own, and a
+CJK title carrying a space the text lacks all match.
+
+A heading that does not repeat the title, a title that appears only later in
+the text, and a chapter whose text is nothing but its heading are all narrated
+as written. So is every chapter of a run that announces no title.
+
 ## Listing Available Options
 
 ```bash

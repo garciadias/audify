@@ -134,6 +134,15 @@ Auto-generated documentation for the `audify` Python package.
    :show-inheritance:
 ```
 
+### Chapter titles (`audify.utils.titles`)
+
+```{eval-rst}
+.. automodule:: audify.utils.titles
+   :members:
+   :undoc-members:
+   :show-inheritance:
+```
+
 ### Constants (`audify.utils.constants`)
 
 ```{eval-rst}
