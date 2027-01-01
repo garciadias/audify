@@ -31,6 +31,7 @@ from audify.qa.stt import STTClient, STTServiceError, WhisperSTTClient
 from audify.qa.wer import comparable_reference, word_error_rate
 from audify.utils.narration import estimate_narration_seconds
 from audify.utils.text import format_title_announcement
+from audify.utils.titles import strip_announced_title
 
 logger = logging.getLogger(__name__)
 
@@ -92,14 +93,17 @@ def fidelity_node(state: GraphState) -> dict:
             continue
 
         # The episode audio opens with the spoken chapter-title announcement
-        # (see synthesize_episode), so the head-window reference must include
-        # it — otherwise every announced episode scores a spurious head WER.
-        announcement = (
-            format_title_announcement(chapter_titles[episode_number - 1])
+        # and then the narration, which no longer repeats a heading the
+        # announcement already says (#82). The reference is built the same
+        # way, or an announced episode scores a spurious head WER.
+        title = (
+            chapter_titles[episode_number - 1]
             if 0 < episode_number <= len(chapter_titles)
             else ""
         )
-        reference = f"{announcement} {script}".strip()
+        announcement = format_title_announcement(title)
+        narrated = strip_announced_title(script, title)
+        reference = f"{announcement} {narrated}".strip()
 
         try:
             head_wer, tail_wer = _window_wers(

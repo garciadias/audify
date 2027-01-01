@@ -27,6 +27,7 @@ from audify.utils.constants import (
     nonword_ratio_threshold_default,
 )
 from audify.utils.text import format_title_announcement
+from audify.utils.titles import strip_announced_title
 from tests.fixtures.books import Chapter, make_epub, write_pdf
 from tests.fixtures.creator_access import creator_uses, is_private_name
 from tests.fixtures.creators import make_creator
@@ -1061,11 +1062,14 @@ class _FidelityCreator:
         self.synth_titles.append(title)
         self._attempts[episode_number] = self._attempts.get(episode_number, 0) + 1
         path = self.episodes_path / f"episode_{episode_number:03d}.mp3"
-        words = script.split()
+        # Mirror production: a script that opens with the heading the
+        # announcement is about to speak is narrated without it (#82).
+        narrated = strip_announced_title(script, title)
+        words = narrated.split()
         if self._attempts[episode_number] <= self._truncate_after:
             content = " ".join(words[: len(words) // 2])  # drop the tail
         else:
-            content = script  # re-chunk restored full fidelity
+            content = narrated  # re-chunk restored full fidelity
         # Mirror production audio: the episode opens with the spoken
         # chapter-title announcement followed by the narration.
         announcement = format_title_announcement(title or "")
@@ -1157,6 +1161,30 @@ class TestFidelityCycle:
         assert audio_text.startswith("Chapter 1.")
         # And the fidelity check still reports the episode as clean.
         assert creator.synth_calls == [(1, None)]  # no retry scheduled
+        report = self._load_report(creator)
+        assert report["chapters"]["chapter_1"]["verdict"] == "clean"
+
+    def test_a_script_opening_with_its_heading_does_not_trip_head_window(
+        self, tmp_path, fixed_duration
+    ):
+        """The head-window reference follows the narration, heading and all.
+
+        A chapter whose script begins with the heading the announcement
+        speaks is narrated without that heading (#82), so a reference built
+        from the script as saved would say the title twice and score a
+        spurious head WER.
+        """
+        creator = _FidelityCreator(
+            tmp_path, {1: f"Chapter 1 {_SCRIPT_20}"}, truncate_after=0
+        )
+
+        run_graph(creator)
+
+        # The audio says the title once: the announcement, then the body.
+        audio_text = (creator.episodes_path / "episode_001.mp3").read_text()
+        assert audio_text == f"Chapter 1. {_SCRIPT_20}"
+        # So no retry was scheduled and the chapter is clean.
+        assert creator.synth_calls == [(1, None)]
         report = self._load_report(creator)
         assert report["chapters"]["chapter_1"]["verdict"] == "clean"
 
