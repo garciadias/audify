@@ -57,7 +57,7 @@ task format    # ruff check --fix
 task run book.epub       # Basic TTS conversion (audify book.epub --task direct)
 task audiobook book.epub # LLM-powered audiobook (audify book.epub --task audiobook)
 task api       # Start REST API (dev mode)
-task up        # docker compose up
+task up        # Start Kokoro, Ollama and STT with Docker
 ```
 
 Run a single test file:
@@ -78,7 +78,7 @@ mypy ./audify ./tests --ignore-missing-imports
 - **Type checker**: mypy
 - **Python**: 3.11--3.13
 - **Package manager**: uv
-- **CI**: GitHub Actions runs `uv run task test` on Python 3.11
+- **CI**: GitHub Actions runs `uv run task test` on Python 3.11, and `uv run task integration-test` in a separate job
 
 ## Design Conventions
 
@@ -196,16 +196,22 @@ silence the check.
 
 ```text
 audify/
-    cli.py                  # CLI entry point
-    start.py                # Basic TTS command
-    create_audiobook.py     # Audiobook command
-    convert.py              # Unified convert command
-    audiobook_creator.py    # LLMClient + AudiobookCreator
+    cli.py                  # CLI entry point (audify PATH, publish, compare, ...)
+    run_settings.py         # RunSettings: one run's settings, built at each entry point
+    convert.py              # Picks the creator class for a file
+    audiobook_creator.py    # LLMClient + AudiobookCreator and its subclasses
     text_to_speech.py       # TTS synthesizers
+    translate.py            # Text translation
+    verify.py               # Audiobook verification (audify compare)
+    domain/                 # The Reader interface
+    readers/                # EPUB and PDF readers
+    library/                # Metadata resolution, Part assembly, publishing, adopt
+    qa/                     # LangGraph QA pipeline and the STT client
     prompts/                # Task/prompt system
-    readers/                # EPUB, PDF, text readers
-    utils/                  # Audio, config, text utilities
+    runtime/                # Container path handling
+    utils/                  # Audio, config, API keys, text utilities
     api/                    # REST API
+scripts/                    # STT and Qwen3-TTS service apps, maintenance scripts
 tests/
     test_*.py               # Unit and integration tests
     fixtures/               # Test fixtures

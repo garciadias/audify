@@ -40,15 +40,15 @@ def build_graph(mode: str = "full") -> "CompiledStateGraph":
 
     Three topologies:
 
-    * ``"full"`` — ``read → text_quality → escalate ↔ text_quality → confirm
+    * ``"full"``: ``read → text_quality → escalate ↔ text_quality → confirm
       → script_gen → script_validity → synthesize → fidelity → assemble →
       report → END`` with a cycle-1 ``text_quality → escalate`` escalation
       back-edge, a cycle-2 ``script_validity → script_gen`` reroute back-edge
       and a cycle-3 ``fidelity → synthesize`` retry back-edge.
-    * ``"process"`` — same as ``"full"`` but stops after the report node (no
+    * ``"process"``: same as ``"full"`` but stops after the report node (no
       TTS, no M4B). Cycle-1 and cycle-2 apply; cycle-3 (fidelity) is
       skipped because no synthesis occurs.
-    * ``"synthesize"`` — ``load_scripts → synthesize → fidelity → assemble →
+    * ``"synthesize"``: ``load_scripts → synthesize → fidelity → assemble →
       report → END`` (loads previously-saved scripts, no LLM; cycle-3 retry
       edge applies; cycles 1 and 2 are skipped because extraction and script
       generation are already complete).
@@ -228,7 +228,7 @@ def render_mermaid(output_path: Path = Path("docs/graph.md")) -> None:
         "script_gen → script_validity → synthesize → fidelity → "
         "assemble → report`).\n\n"
         f"```mermaid\n{diagram}\n```\n\n"
-        "## Cycle 1 — text-quality escalation edge\n\n"
+        "## Cycle 1: text-quality escalation edge\n\n"
         "`text_quality` inspects each chapter from the reader with cheap "
         "heuristics (empty-after-clean, mojibake ratio, whitespace ratio, "
         "non-word ratio). Garbage chapters trigger an escalation back-edge "
@@ -236,7 +236,7 @@ def render_mermaid(output_path: Path = Path("docs/graph.md")) -> None:
         "(raw ebooklib walking for EPUB, sort-mode PyMuPDF or OCR for PDF). "
         "Bounded to 3 attempts per chapter; on exhaustion the best-effort "
         "text is kept and the chapter is flagged in the report.\n\n"
-        "## Cycle 2 — script-validity reroute edge\n\n"
+        "## Cycle 2: script-validity reroute edge\n\n"
         "`script_validity` sits between `script_gen` and `synthesize`. It uses "
         "a word-count pre-filter and an LLM judge to check each generated "
         "script for faithfulness (no summaries, refusals, or error messages) "
@@ -244,7 +244,7 @@ def render_mermaid(output_path: Path = Path("docs/graph.md")) -> None:
         "a bad script it loops back to `script_gen` on a reroute edge, bounded "
         "to 3 retries per chapter. On exhaustion the best-effort script is kept "
         "and the chapter is flagged in the report; the run never aborts.\n\n"
-        "## Cycle 3 — fidelity retry edge\n\n"
+        "## Cycle 3: fidelity retry edge\n\n"
         "`fidelity` boundary-samples each freshly-synthesized episode "
         "(head/tail STT round-trip + duration ratio). When it suspects TTS "
         "truncation it loops back to `synthesize` to re-chunk the offending "
@@ -255,11 +255,11 @@ def render_mermaid(output_path: Path = Path("docs/graph.md")) -> None:
         "## Sub-graphs\n\n"
         "* **`process` mode** (`--process-only`): "
         "`read → text_quality → escalate ↔ text_quality → confirm → "
-        "script_gen → script_validity → report → END` — "
+        "script_gen → script_validity → report → END`: "
         "no TTS, no M4B; cycle-1 and cycle-2 apply, cycle-3 (fidelity) "
         "is skipped because no synthesis occurs.\n"
         "* **`synthesize` mode** (`--synthesize-only`): "
-        "`load_scripts → synthesize → fidelity → assemble → report → END` — "
+        "`load_scripts → synthesize → fidelity → assemble → report → END`: "
         "scripts are loaded from a previous `--process-only` run; only cycle-3 "
         "applies.\n"
     )

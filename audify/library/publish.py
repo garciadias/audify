@@ -154,8 +154,8 @@ def audio_names(
 def ebook_name(metadata: BookMetadata, source_ebook: Path) -> str:
     """File name of the Source ebook inside a Library item: ``Title.epub``.
 
-    Downloads arrive named like ``Title{Author}(2026, Publisher){id}
-    libgen.li.epub``; the server lists that name as the ebook's.
+    Downloads arrive named like ``Title{Author}(2026, Publisher){id}.epub``;
+    the server lists that name as the ebook's.
     """
     return (
         f"{item_title(metadata, source_ebook=source_ebook)}"

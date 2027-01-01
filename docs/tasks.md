@@ -55,11 +55,11 @@ audify validate-prompt my-prompt.txt
 
 A good custom prompt should:
 
-1. **Define the role** -- Tell the LLM what kind of writer/narrator it is.
-2. **Specify the output format** -- What should the final text look like?
-3. **Set the tone** -- Professional, casual, calming, energetic, etc.
-4. **Include constraints** -- What to include, what to exclude.
-5. **Audio-specific rules** -- No citations, no URLs, no visual references, only speakable text.
+1. **Define the role**: Tell the LLM what kind of writer/narrator it is.
+2. **Specify the output format**: What should the final text look like?
+3. **Set the tone**: Professional, casual, calming, energetic, etc.
+4. **Include constraints**: What to include, what to exclude.
+5. **Audio-specific rules**: No citations, no URLs, no visual references, only speakable text.
 
 ### Example: Children's story prompt
 

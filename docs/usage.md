@@ -81,17 +81,13 @@ When using `--translate` with audiobook generation, the LLM processes the extrac
 ### Using commercial LLM APIs
 
 ```bash
-# DeepSeek (cost-effective)
+# DeepSeek
 audify book.epub -m "api:deepseek/deepseek-chat"
 
-# Claude (high quality)
-audify book.epub -m "api:anthropic/claude-3-5-sonnet-20240620"
-
-# GPT-4
-audify book.epub -m "api:openai/gpt-4-turbo-preview"
-
-# Gemini
-audify book.epub -m "api:gemini/gemini-1.5-pro"
+# Any other LiteLLM provider: api:<provider>/<model>
+audify book.epub -m "api:anthropic/<model>"
+audify book.epub -m "api:openai/<model>"
+audify book.epub -m "api:gemini/<model>"
 ```
 
 See [Commercial APIs](commercial-apis.md) for API key setup.
@@ -131,7 +127,7 @@ into two stages:
 # Stage 1: Extract text and generate LLM scripts (no TTS)
 audify book.epub --process-only
 
-# Review or edit generated scripts in audiobooks/[book_name]/scripts/
+# Review or edit generated scripts in data/output/[book_name]/scripts/
 
 # Stage 2: Synthesise audio from saved scripts
 audify book.epub --synthesize-only
@@ -194,21 +190,11 @@ audify --list-tts-providers
 
 ## Output Structure
 
-### Basic TTS (`audify book.epub --task direct`)
+Every run, `--task direct` included, writes one work folder per book under
+the work directory (`--output`, `data/output` in a checkout):
 
 ```text
 data/output/[book_name]/
-    chapters.txt           # Metadata
-    cover.jpg              # Cover image (EPUB)
-    chapters_001.mp3       # Chapter audio files
-    chapters_002.mp3
-    book_name.m4b          # Final audiobook
-```
-
-### LLM Audiobook (`audify book.epub`)
-
-```text
-audiobooks/[book_name]/
     episodes/
         episode_001.mp3
         episode_002.mp3
@@ -217,7 +203,8 @@ audiobooks/[book_name]/
         original_text_001.txt
         chapter_titles.json
     chapters.txt
-    book_name.m4b
+    audify.log
+    book_name.m4b          # or book_name_part1.m4b, book_name_part2.m4b, ...
 ```
 
 `[book_name]` is the book's own title, cleaned for the filesystem, on both

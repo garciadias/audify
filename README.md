@@ -434,8 +434,8 @@ Edit `.keys` and add your credentials:
 ```bash
 # OpenAI TTS
 OPENAI_API_KEY=sk-your-openai-api-key
-OPENAI_TTS_MODEL=tts-1-hd
-OPENAI_TTS_VOICE=alloy
+OPENAI_TTS_MODEL=gpt-4o-mini-tts-2025-03-20
+OPENAI_TTS_VOICE=coral
 
 # AWS Polly
 AWS_ACCESS_KEY_ID=your-aws-access-key
@@ -446,7 +446,7 @@ AWS_POLLY_ENGINE=neural
 
 # Google Cloud TTS
 GOOGLE_APPLICATION_CREDENTIALS=/path/to/credentials.json
-GOOGLE_TTS_VOICE=en-US-Chirp-HD-F
+GOOGLE_TTS_VOICE=en-US-Neural2-F
 GOOGLE_TTS_LANGUAGE_CODE=en-US
 
 # Default TTS Provider
@@ -461,14 +461,14 @@ export TTS_API_URL="http://localhost:8887/v1"
 export TTS_MODEL="kokoro"  # model name sent with each request
 
 # Phonon TTS through Ollama, on the same Kokoro provider
-# (ollama pull phonon; Phonon voices such as Zoey or Easton)
+# (ollama pull phonon:40m-en; English voices such as Zoey)
 # export TTS_API_URL="http://localhost:11434/v1"
-# export TTS_MODEL="phonon"   # or pass --voice-model phonon --voice Zoey
+# export TTS_MODEL="phonon:40m-en"   # or pass --voice-model phonon:40m-en --voice Zoey
 
 # OpenAI TTS
 export OPENAI_API_KEY="sk-your-key"
-export OPENAI_TTS_MODEL="tts-1-hd"  # or "tts-1"
-export OPENAI_TTS_VOICE="alloy"     # alloy, echo, fable, onyx, nova, shimmer
+export OPENAI_TTS_MODEL="gpt-4o-mini-tts-2025-03-20"  # the default
+export OPENAI_TTS_VOICE="coral"                        # the default
 
 # AWS Polly
 export AWS_ACCESS_KEY_ID="your-key"
@@ -479,7 +479,7 @@ export AWS_POLLY_ENGINE="neural"    # "standard" or "neural"
 
 # Google Cloud TTS
 export GOOGLE_APPLICATION_CREDENTIALS="/path/to/credentials.json"
-export GOOGLE_TTS_VOICE="en-US-Chirp-HD-F"
+export GOOGLE_TTS_VOICE="en-US-Neural2-F"
 export GOOGLE_TTS_LANGUAGE_CODE="en-US"
 
 # Qwen3-TTS (Local, docker compose profile "qwen")
@@ -496,25 +496,40 @@ export OLLAMA_MODEL="magistral:24b"
 
 ### Choosing a TTS Provider
 
-| Provider | Pros | Cons | Best For |
-|----------|------|------|----------|
-| **Kokoro** (Local) | Free, privacy-friendly, GPU-accelerated | Requires local setup | Development, privacy-sensitive projects |
-| **Qwen3-TTS** (Local) | Free, runs on your GPU | Requires local setup | Local narration with Qwen voices |
-| **OpenAI** | High quality, easy setup | Pay per character | Production, high-quality output |
-| **AWS Polly** | Neural voices, scalable | AWS account required | Enterprise, AWS-integrated projects |
-| **Google Cloud TTS** | Natural voices, many languages | GCP account required | Multi-language projects |
+| Provider | Select it with | Runs | Needs | Default voice |
+|----------|----------------|------|-------|---------------|
+| **Kokoro** | `--tts-provider kokoro` (the default) | Locally, compose profile `kokoro` (GPU) | `TTS_API_URL`, default `http://localhost:8887/v1` | `af_bella` (`--voice`) |
+| **Phonon** | `--tts-provider kokoro --voice-model phonon:40m-en` (`phonon:40m-pt` for Portuguese) | Locally, inside the `ollama` service | `TTS_API_URL=http://localhost:11434/v1` and the model pulled into Ollama | None: pass `--voice`, such as `Zoey` (English) or `Débora` (Portuguese) |
+| **Qwen3-TTS** | `--tts-provider qwen` | Locally, compose profile `qwen` (GPU) | `QWEN_API_URL`, default `http://localhost:8890` | `Vivian` (`QWEN_TTS_VOICE`), also for an English Kokoro voice |
+| **OpenAI** | `--tts-provider openai` | Cloud | `OPENAI_API_KEY` | Nine English Kokoro voices map to OpenAI ones (`af_bella` becomes `nova`); with no voice, `OPENAI_TTS_VOICE` (`coral`). Model `gpt-4o-mini-tts-2025-03-20` (`OPENAI_TTS_MODEL`) |
+| **AWS Polly** | `--tts-provider aws` | Cloud | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` | `Joanna`, neural engine (`AWS_POLLY_VOICE`, `AWS_POLLY_ENGINE`), also for an English Kokoro voice |
+| **Google Cloud TTS** | `--tts-provider google` | Cloud | `GOOGLE_APPLICATION_CREDENTIALS` | One voice per language (`GOOGLE_TTS_VOICE_<LANG>`, such as `pt-BR-Neural2-C` for `GOOGLE_TTS_VOICE_PT`), also for an English Kokoro voice |
+
+Phonon is not a provider of its own: it speaks the same speech API as Kokoro,
+so the `kokoro` provider drives it once `TTS_API_URL` points at Ollama and
+`--voice-model` names the Phonon model. The CLI's default `--voice` is the Kokoro voice
+`af_bella`. The cloud and Qwen providers replace only English Kokoro voices
+(names starting `af_`, `am_`, `bf_` or `bm_`), as the last column says; any
+other voice is passed to the provider as given, so with those providers pass
+a voice of their own, such as `--voice pt-BR-Neural2-C` for Google. `audify --list-tts-providers` shows which providers
+are configured on this machine.
 
 ### Docker Services
 
 The `docker-compose.yml` configures local services using Docker Compose profiles:
 
-| Service      | Profile   | Port  | Description                                            |
-|--------------|-----------|-------|--------------------------------------------------------|
-| Kokoro TTS   | `kokoro`  | 8887  | GPU-accelerated speech synthesis (local)               |
-| Ollama       | `ollama`  | 11434 | LLM for translation and audiobook gen.                 |
-| Qwen3-TTS    | `qwen`    | 8890  | Qwen3-TTS speech synthesis (local)                     |
-| STT          | `stt`     | 8888  | faster-whisper large-v3 for the QA fidelity check      |
-| Audify API   | `api`     | 8000  | REST API (depends on Kokoro and Ollama)                |
+| Service    | Profile  | Port  | Built from | GPU | What it does |
+|------------|----------|-------|------------|-----|--------------|
+| `ollama`   | `ollama` | 11434 | `ollama/ollama` | Yes | Script and translation LLMs; also serves Phonon speech |
+| `kokoro`   | `kokoro` | 8887  | `ghcr.io/remsky/kokoro-fastapi-gpu` | Yes | Kokoro speech API (8880 inside the container) |
+| `qwen-tts` | `qwen`   | 8890  | `Dockerfile.qwen-tts`, model `Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice` | Yes | Qwen3-TTS speech API |
+| `stt`      | `stt`    | 8888  | `Dockerfile.stt`, faster-whisper `large-v3` | Yes | Speech to text for the QA fidelity check |
+| `api`      | `api`    | 8000  | `Dockerfile.api` | No | REST API; needs `kokoro` and `ollama`, and reaches `qwen-tts` when it runs |
+
+Ollama keeps its models in `~/.ollama` on the host. The Qwen3-TTS and STT
+models are downloaded on first start into the `qwen_hf_cache` and
+`whisper_models` volumes, so those services take minutes to report healthy
+the first time.
 
 ```bash
 # Start specific services by profile
@@ -522,6 +537,9 @@ docker compose --profile kokoro --profile ollama --profile stt up -d
 
 # Start all local services including the API
 docker compose --profile kokoro --profile ollama --profile stt --profile api up -d
+
+# Add Qwen3-TTS to any of these with --profile qwen
+docker compose --profile qwen up -d
 
 # Read the API's log (it writes to the api_logs volume)
 docker compose exec api tail -f /app/logs/audify.log
@@ -559,6 +577,10 @@ data/output/
     └── [book_name].m4b             # Final M4B audiobook (or Parts)
 ```
 
+Every M4B and every Part is encoded at 64 kbps. A book longer than 14 hours
+of audio is cut at chapter boundaries into Parts (`[book_name]_part1.m4b`,
+`[book_name]_part2.m4b`, ...); a Library item names them `... - Part 01.m4b`.
+
 A run logs into a temporary directory until its work folder exists, then moves
 `audify.log` in there and keeps logging to it, so no run leaves a log file in
 the directory it was started from. A run that ends before it has a work folder
@@ -569,7 +591,7 @@ own (`AUDIFY_API_LOG_FILE`). See
 A book's work folder is named after the book's own title, cleaned for the
 filesystem, whichever command made it; a book whose ebook declares no title
 is named after its file, and a directory run is named after the directory.
-`audify convert` used to name the folder after the ebook's file name, so a
+The former `audify convert` command named the folder after the ebook's file name, so a
 book narrated both ways had two work folders and a `metadata.override.json`
 that applied to one of them. A `convert` book in progress whose file name
 differs from its title (a download names the file its own way) is therefore
@@ -857,7 +879,7 @@ The API runs on `http://localhost:8000` by default.
 | `GET` | `/metrics` | Prometheus metrics (request counts, latencies) |
 | `GET` | `/providers` | List available TTS providers |
 | `GET` | `/voices?provider=kokoro&language=en` | List voices for a provider |
-| `POST` | `/synthesize` | Convert EPUB or PDF to MP3 |
+| `POST` | `/synthesize` | Narrate an EPUB to M4B or a PDF to MP3, without an LLM |
 | `POST` | `/audiobook` | Convert EPUB or PDF to M4B audiobook |
 
 ### Example: Synthesize an EPUB
@@ -867,7 +889,7 @@ curl -X POST http://localhost:8000/synthesize \
   -F "file=@book.epub" \
   -F "voice=af_bella" \
   -F "language=en" \
-  --output book.mp3
+  --output book.m4b
 ```
 
 ### Example: Create an M4B Audiobook

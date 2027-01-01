@@ -259,7 +259,7 @@ def test_creator_without_library_root_publishes_nothing(tmp_path):
 def test_a_downloaded_ebook_is_named_after_the_book(tmp_path):
     root = tmp_path / "library"
     audio = _files(tmp_path, "slug.m4b")
-    download = "Ordem{Mattei, Clara}(2023, Boitempo){123} libgen.li.EPUB"
+    download = "Ordem{Mattei, Clara}(2023, Boitempo){123}.EPUB"
     ebook = _files(tmp_path, download)[0]
     item = publish_item(make_request(root, _meta(), audio, source_ebook=ebook))
     assert (item / "A Ordem do Capital.epub").exists()
