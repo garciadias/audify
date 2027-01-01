@@ -998,6 +998,16 @@ def compare(source_file: str, audiobook_file: str, json: bool, verbose: bool):
     f"'api:model_name'.",
 )
 @click.option(
+    "--replace-item",
+    is_flag=True,
+    default=False,
+    help=(
+        "Re-publish over a Library item made from other chapters. Careless "
+        "use overwrites an item: the adopted output replaces the audio of "
+        "the item it matches, and its old M4B is then removed."
+    ),
+)
+@click.option(
     "--apply",
     "apply_changes",
     is_flag=True,
@@ -1013,6 +1023,7 @@ def publish(
     infer: bool,
     llm_base_url: str,
     llm_model: Optional[str],
+    replace_item: bool,
     apply_changes: bool,
 ):
     """Publish existing outputs into the Library root without new TTS.
@@ -1023,6 +1034,7 @@ def publish(
     folders keep their scripts and episodes, only the old M4B goes.
     """
     from audify.audiobook_creator import LLMClient, metadata_generator
+    from audify.library.adopt import Adoption
     from audify.library.adopt import adopt as run_adopt
     from audify.library.metadata import looks_like_narrator
     from audify.library.publish import check_separate
@@ -1047,9 +1059,12 @@ def publish(
         library_root,
         list(ebook_dirs),
         apply=apply_changes,
-        narrators=[narrator] if narrator else None,
+        adoption=Adoption(
+            narrators=[narrator] if narrator else (),
+            infer=generate,
+            replace_item=replace_item,
+        ),
         echo=click.echo,
-        infer=generate,
     )
 
 

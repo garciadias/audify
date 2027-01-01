@@ -344,6 +344,49 @@ def test_book_key_for_pdf_and_on_failure(tmp_path):
     creator.reader = MagicMock()  # not a PDF, and the "EPUB" is not a zip
     creator.path = _file(tmp_path / "not-really.epub")
     assert creator._book_key() is None
+    assert creator.book_key_error
+
+
+def _unreadable_book(tmp_path: Path) -> AudiobookCreator:
+    """A finished run whose Book key cannot be computed."""
+    creator = _creator(tmp_path)
+    creator.reader = MagicMock()  # not a PDF, and the "EPUB" is not a zip
+    creator.path = _file(tmp_path / "not-really.epub")
+    return creator
+
+
+def _warnings(caplog: Any) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+
+
+def test_without_a_book_key_a_republish_says_why_nothing_was_published(
+    tmp_path, caplog
+):
+    """The Book key is what finds the book's own item, so the run cannot
+    Re-publish; the folder in the way is not the whole story."""
+    creator = _unreadable_book(tmp_path)
+    (creator.library_root / "A" / "T").mkdir(parents=True)
+    with caplog.at_level(logging.WARNING):
+        assert creator._publish_library_item() is None
+    assert len(_warnings(caplog)) == 1
+    message = _warnings(caplog)[0]
+    assert "Nothing was published" in message
+    assert '"T"' in message
+    assert "Book key" in message
+    assert "already exists" in message
+    assert not (creator.library_root / "A" / "T" / MANIFEST).exists()
+
+
+def test_without_a_book_key_a_first_publish_warns_it_cannot_be_matched(
+    tmp_path, caplog
+):
+    creator = _unreadable_book(tmp_path)
+    with caplog.at_level(logging.WARNING):
+        item = creator._publish_library_item()
+    assert item == creator.library_root / "A" / "T"
+    assert len(_warnings(caplog)) == 1
+    assert "without a Book key" in _warnings(caplog)[0]
+    assert read_manifest(item)["identity"] is None
 
 
 def test_chapter_list_skips_empty_episodes_and_numbers_strays_by_position(tmp_path):

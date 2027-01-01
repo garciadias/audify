@@ -85,11 +85,14 @@ class Adoption:
             a running LLM for every book in it.
         scratch_dir: Where a cover found now is written. It never goes into
             the old output folder (ADR-0003); ``None`` makes a temporary one.
+        replace_item: Re-publish over a Library item that was made from
+            other chapters, exactly as ``convert --replace-item`` does.
     """
 
     narrators: Sequence[str] = ()
     infer: Optional[Generate] = None
     scratch_dir: Optional[Path] = None
+    replace_item: bool = False
 
     def enrichment(self) -> Enrichment:
         """The rungs of Metadata enrichment this adoption may use."""
@@ -411,6 +414,7 @@ def plan_adoption(
             source_ebook=ebook,
             cover=cover,
             selection=folder_selection(output.name),
+            replace_item=adoption.replace_item,
             manifest_extra={
                 "provenance": dict(metadata.provenance),
                 "adopted_from": [str(p) for p in output.audio],
@@ -420,14 +424,6 @@ def plan_adoption(
     identity = publish.identity
     if identity is None:  # unreachable: every branch above sets a Book key
         raise ValueError(f"no Book key for {output.name}")
-    if publish.existing is not None and _SELECTION_RE.search(output.name):
-        # A --chapters run is part of the book: published over the item, it
-        # would replace the whole audiobook, and adopting removes the old
-        # M4B, so the full book would be gone from both places.
-        raise ValueError(
-            "a --chapters run of a book that already has a Library item "
-            f"({publish.target}); not replacing it"
-        )
     if publish.action is PublishAction.REFUSE:
         raise ValueError(f"{publish.refusal}; not replacing it")
 
@@ -489,22 +485,20 @@ def adopt(
     library_root: Path,
     ebook_dirs: Sequence[Path],
     apply: bool = False,
-    narrators: Optional[list[str]] = None,
+    adoption: Optional[Adoption] = None,
     echo: Callable[[str], Any] = print,
-    infer: Optional[Generate] = None,
 ) -> list[AdoptPlan]:
     """Plan (and with *apply*, carry out) the adoption of *output_dir*.
 
-    *infer* runs rung 2 of Metadata enrichment for each adopted book; without
-    it an adoption makes no LLM call at all.
+    *adoption* says what the caller decided (Narrator, rung 2 of Metadata
+    enrichment, replacing an item of other chapters); without an ``infer``
+    call in it an adoption makes no LLM call at all.
     """
     outputs = find_old_outputs(output_dir)
     index = index_ebooks(ebook_dirs)
     plans: list[AdoptPlan] = []
     scratch = Path(tempfile.mkdtemp(prefix="audify-adopt-"))
-    adoption = Adoption(
-        narrators=list(narrators or []), infer=infer, scratch_dir=scratch
-    )
+    adoption = replace(adoption or Adoption(), scratch_dir=scratch)
     try:
         _adopt_all(library_root, outputs, index, adoption, apply, echo, plans)
     finally:

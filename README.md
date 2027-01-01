@@ -229,7 +229,23 @@ are translated with the `-m` model, so the player shows the chapters in the
 language it speaks. The author names are kept, and the description ends with
 the book's original title. Each title is translated once and kept in
 `translations.<lang>.json` in the book's work folder, so re-runs use it
-without calling the model. Correct a translation by editing that file between
+without calling the model. Titles are listed under `texts`, keyed by the text
+they translate; the description is listed under `fields` by its field name,
+with the text it was translated from, so a paragraph never becomes a key:
+
+```json
+{
+  "version": 2,
+  "texts": { "第一章": "Chapter One" },
+  "fields": {
+    "description": { "source": "简介", "text": "A blurb in English" }
+  }
+}
+```
+
+A file written by an earlier version keeps working: its description entry is
+moved under `fields` the first time the book is run again, and nothing is
+translated twice. Correct a translation by editing that file between
 runs, not during one: the next run shows it in the chapter markers, in
 `metadata.json` and in the item folder name. The title spoken at the start of
 an episode is already part of that episode's audio, so delete the matching
@@ -639,16 +655,44 @@ is kept, even when the title or author changed. Files you replaced by hand (for
 example `cover.jpg`) are kept. Other tasks publish separate items:
 `Title (Podcast)` for derived works, and `Title [pt]` for `--translate pt`.
 
+A translated item is the one exception to the folder staying put: when its
+translated title changes between runs (the first run could not reach the
+model, or you corrected the wording in `translations.<lang>.json`), the
+folder is renamed with the audio and the metadata, so all three agree. The
+rename is listed in the plan a dry run prints. The server treats the new
+path as a new book, so progress on it starts over and any link or playlist
+pointing at the old folder breaks; if a folder of the new name is already
+there, the rename is skipped with a warning and the item keeps its own.
+
+Items published by an older version with `--translate` set to the book's own
+language (`-l en -t en`) recorded that language in `.audify.json`, where a run
+records none today, and the fallback that still recognised them is gone. Such
+an item is no longer matched: the next run either refuses, because the book's
+folder is in the way, or publishes a second item next to it. Two ways to avoid
+that, both before you re-run the book: re-publish each affected book with the
+previous version, which rewrote the identity in place, or open the item's
+`.audify.json` and set `"language": null` inside `"identity"`. A duplicate
+that already happened is fixed by deleting the newer folder and correcting
+the older item's manifest the same way.
+
 The item records which chapters it was made from (`--chapters`,
 `--max-chapters`). A re-run with the same chapters updates it; a run of other
 chapters (say `--chapters 3-5` over the whole book) is not published, so it
 never replaces the full audiobook. The run's M4B stays in its work folder and
 the work folder's `audify.log` names both selections. Pass `--replace-item` to
-replace the item anyway. An item published before selections were recorded
+replace the item anyway, on a conversion or on `publish --adopt`. An item
+published before selections were recorded
 cannot be checked,
 so its next publish updates it, with a warning; re-run each such book once with
 its original `--chapters` to record them. Items made by `publish --adopt` are
 the exception: their old work folder's name tells which chapters they hold.
+
+A book is recognised across runs by a hash of its text, so a book Audify
+cannot read the text of (a damaged EPUB, a PDF that yields nothing) has no
+such key. That book is published the first time and never updated after: the
+run warns, naming the book and why the key could not be computed, and says
+that nothing was published when its folder is already there. Repair or
+re-export the file, then run it again.
 
 A book whose Episodes have a gap (Episode 2 failed, say) is still assembled
 and published, so the audio you waited for is not lost. The run warns, and
@@ -732,8 +776,12 @@ Folders named after a title that differs from the ebook's file name, which
 is what a run writes today, are reported without an ebook: rename such a
 folder to the ebook's cleaned file name before applying if you want them
 paired. A `--chapters` run (`<book>_chapters_<selection>/`) is paired with
-its book's ebook too, but it never replaces a book that already has a
-Library item, and when a full
+its book's ebook too, and the same rule as `--replace-item` on a conversion
+decides whether it may replace an existing item: by default a run of other
+chapters than the item holds is reported as `SKIP`, and `--replace-item`
+publishes it anyway. Use that flag deliberately: the adopted output replaces
+the item's audio and its own old M4B is then removed, so a selection adopted
+over a full book leaves the full audiobook nowhere. When a full
 run and a selection of one book sit side by side, only the first is adopted;
 the other is reported as `SKIP` and keeps its M4B. The item records the
 selection read from the folder name. That is a best guess: `--max-chapters`

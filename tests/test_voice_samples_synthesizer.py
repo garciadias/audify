@@ -1,5 +1,6 @@
 """Tests for VoiceSamplesSynthesizer class."""
 
+import gc
 import tempfile
 from pathlib import Path
 from unittest.mock import MagicMock, Mock, mock_open, patch
@@ -471,6 +472,10 @@ class TestVoiceSamplesSynthesizer:
 
     def test_cleanup_on_deletion(self, mock_temp_dir, mock_output_dir):
         """Test that temporary directory is cleaned up on object deletion."""
+        # Any synthesizer an earlier test left pending runs its own __del__
+        # when it is collected; collect them before rmtree is patched, so
+        # the call counted below is this object's and not the collector's.
+        gc.collect()
         with (
             patch("pathlib.Path.exists", return_value=True),
             patch("shutil.rmtree") as mock_rmtree,

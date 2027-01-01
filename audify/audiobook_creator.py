@@ -33,6 +33,7 @@ from audify.library.metadata import (
 from audify.library.publish import (
     ChapterMark,
     PublishAction,
+    PublishPlan,
     PublishRequest,
     apply_publish,
     describe_missing_episodes,
@@ -579,6 +580,9 @@ class AudiobookCreator(BaseSynthesizer):
         self._chunk_count: Optional[int] = None
         self.m4b_outputs: List[Path] = []
         self.published_item: Optional[Path] = None
+        # Why the Book key could not be computed, None while it can be. The
+        # warning that nothing was published names it.
+        self.book_key_error: Optional[str] = None
         self.book_metadata = self._build_book_metadata()
 
     def _book_source(self) -> BookSource:
@@ -1523,13 +1527,17 @@ class AudiobookCreator(BaseSynthesizer):
         )
 
     def _book_key(self) -> Optional[str]:
-        """The book's key across runs, or None when it cannot be computed."""
+        """The book's key across runs, or None when it cannot be computed.
+
+        The reason is kept, not logged here: a run that publishes nothing
+        says so in one warning, with the reason in it.
+        """
         try:
             if isinstance(self.reader, PdfReader):
                 return book_key_from_text(self.reader.cleaned_text)
             return book_key_from_epub(self.path)
         except Exception as e:
-            logger.warning(f"Could not compute the Book key: {e}")
+            self.book_key_error = str(e)
             return None
 
     def _publish_request(
@@ -1550,6 +1558,38 @@ class AudiobookCreator(BaseSynthesizer):
             manifest_extra={"provenance": dict(self.book_metadata.provenance)},
         )
 
+    def _no_book_key_message(self, plan: PublishPlan) -> str:
+        """Why a run without a Book key published nothing, or a new item.
+
+        The Book key is what finds the book's own Library item, so a run
+        that could not compute one cannot Re-publish; saying only that the
+        folder exists would leave the reason unexplained.
+        """
+        reason = self.book_key_error or "the book's text could not be read"
+        book = self.book_metadata.title or self.path.name
+        if plan.action is PublishAction.REFUSE:
+            return (
+                f'Nothing was published for "{book}": its Book key could not be '
+                f"computed ({reason}), so this run could not recognise the "
+                f"book's own Library item. {plan.refusal}. The audio stays in "
+                f"{self.audiobook_path}."
+            )
+        return (
+            f'Published "{book}" as a new Library item without a Book key '
+            f"({reason}), so a later run cannot recognise it and will not "
+            "Re-publish it."
+        )
+
+    def _refusal_message(self, plan: PublishPlan, outputs: List[Path]) -> str:
+        """Why a refused plan published nothing, for a run that has a key."""
+        if plan.existing is not None:
+            return (
+                f"{plan.refusal}. Not replacing it; pass --replace-item to "
+                f"replace it. The M4B stays in "
+                f"{', '.join(str(p.parent) for p in outputs)}."
+            )
+        return f"{plan.refusal}. Not overwriting it."
+
     def _publish_library_item(self) -> Optional[Path]:
         """Publish the finished book into the Library root, when one is set.
 
@@ -1565,15 +1605,11 @@ class AudiobookCreator(BaseSynthesizer):
             return None
         try:
             plan = plan_publish(self._publish_request(library_root, outputs))
+            if plan.identity is None:
+                logger.warning(self._no_book_key_message(plan))
+            elif plan.action is PublishAction.REFUSE:
+                logger.error(self._refusal_message(plan, outputs))
             if plan.action is PublishAction.REFUSE:
-                if plan.existing is not None:
-                    logger.error(
-                        f"{plan.refusal}. Not replacing it; pass --replace-item to "
-                        f"replace it. The M4B stays in "
-                        f"{', '.join(str(p.parent) for p in outputs)}."
-                    )
-                else:
-                    logger.error(f"{plan.refusal}. Not overwriting it.")
                 return None
             item = apply_publish(plan)
         except Exception as e:

@@ -237,7 +237,10 @@ without conditional edges.
   are not), and the description ends with `Original title: <title>` so the
   book stays findable by its own name. Each title is translated once and kept
   in the work directory's `translations.<lang>.json`, where it can be
-  corrected between runs; an override wins over it. A corrected entry reaches
+  corrected between runs; an override wins over it. Titles are keyed by the
+  text they translate; the description is kept under its field name, with the
+  text it was translated from, so a blurb never becomes a key (a cache from
+  before that is migrated when it is read). A corrected entry reaches
   the markers and the metadata on the next run, while an announcement already
   synthesized into an episode changes only when that episode is deleted and
   made again. It still holds the Source ebook, and it carries the tag
@@ -264,13 +267,20 @@ without conditional edges.
 - **Re-publish:** Publish into a Library item that already exists. It replaces
   the M4B, `metadata.json` and `cover.jpg`, keeps the Source ebook, and keeps
   every file Audify did not create. The folder path does not change, so the
-  server keeps the same book and every listener's progress.
+  server keeps the same book and every listener's progress. The one exception
+  is a Translated item whose folder no longer matches its translated title:
+  that folder is renamed, as part of the publish plan, so the folder, the
+  audio and the metadata agree. The server then treats it as a new book, and
+  any link or playlist to the old path breaks; a rename onto a name that is
+  already taken is skipped, with a warning, and the item keeps its folder.
 - **Item manifest:** `.audify.json` inside a Library item (the dot prefix keeps
   the server from scanning it). It records the item's identity, the folder path
-  fixed at first Publish, the **selection** (the chapters the item was made
+  fixed at first Publish (a renamed Translated item records where it went),
+  the **selection** (the chapters the item was made
   from, `"2-14"`, or `null` for the whole book), and every file Audify wrote
   together with its hash. Re-publish uses it in three ways. It refuses a run
-  of other chapters than the selection, unless `--replace-item` is given,
+  of other chapters than the selection, unless `--replace-item` is given
+  (`convert` and `publish --adopt` take the flag and share the one rule),
   because a selection run has the book's Item identity and would otherwise
   replace the full audiobook. It finds the existing item, so a later change
   of title or author never moves the folder; only `metadata.json` changes. And
@@ -284,6 +294,10 @@ without conditional edges.
   book's text: the EPUB spine (chapter content, excluding the OPF metadata and
   the cover), or the extracted text of a PDF. A metadata fix made in Calibre
   keeps the key. A different edition, with different text, gets a new key.
+  A file whose text cannot be read has no key, so its run can only create a
+  Library item, never Re-publish one: the run says so in one warning that
+  names the book and why the key failed, instead of leaving the outcome to be
+  guessed from a folder that is in the way.
   _Avoid_: whole-file hash (any metadata edit changes it). See ADR-0004.
 - **Item identity:** what Re-publish matches on. It is the Book key plus the
   rendition kind and the translation target language, if any. The `audiobook`
