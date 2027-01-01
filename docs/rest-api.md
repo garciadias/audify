@@ -65,7 +65,8 @@ Both `POST` endpoints take a multipart form:
 | `replace_item` | `/audiobook` | `false` | With `library_root`: replace an item made from other chapters |
 
 The default voice is the server's (`ef_dora`), not the command line's
-(`af_bella`), so send `voice` with each request.
+(`af_bella`), so send `voice` with each request. It is a Kokoro voice, so a
+run on another provider replaces it with a voice of that provider's own.
 
 ## Examples
 

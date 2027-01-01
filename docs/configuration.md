@@ -78,18 +78,21 @@ Never commit `.keys` to version control. It is already in `.gitignore`.
 |----------|----------------|------|-------|---------------|
 | **Kokoro** | `--tts-provider kokoro` (the default) | Locally, compose profile `kokoro` (GPU) | `TTS_API_URL`, default `http://localhost:8887/v1` | `af_bella` (`--voice`) |
 | **Phonon** | `--tts-provider kokoro --voice-model phonon:40m-en` (`phonon:40m-pt` for Portuguese) | Locally, inside the `ollama` service | `TTS_API_URL=http://localhost:11434/v1` and the model pulled into Ollama | None: pass `--voice`, such as `Zoey` (English) or `Débora` (Portuguese) |
-| **Qwen3-TTS** | `--tts-provider qwen` | Locally, compose profile `qwen` (GPU) | `QWEN_API_URL`, default `http://localhost:8890` | `Vivian` (`QWEN_TTS_VOICE`), also for an English Kokoro voice |
-| **OpenAI** | `--tts-provider openai` | Cloud | `OPENAI_API_KEY` | Nine English Kokoro voices map to OpenAI ones (`af_bella` becomes `nova`); with no voice, `OPENAI_TTS_VOICE` (`coral`). Model `gpt-4o-mini-tts-2025-03-20` (`OPENAI_TTS_MODEL`) |
-| **AWS Polly** | `--tts-provider aws` | Cloud | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` | `Joanna`, neural engine (`AWS_POLLY_VOICE`, `AWS_POLLY_ENGINE`), also for an English Kokoro voice |
-| **Google Cloud TTS** | `--tts-provider google` | Cloud | `GOOGLE_APPLICATION_CREDENTIALS` | One voice per language (`GOOGLE_TTS_VOICE_<LANG>`, such as `pt-BR-Neural2-C` for `GOOGLE_TTS_VOICE_PT`), also for an English Kokoro voice |
+| **Qwen3-TTS** | `--tts-provider qwen` | Locally, compose profile `qwen` (GPU) | `QWEN_API_URL`, default `http://localhost:8890` | `Vivian` (`QWEN_TTS_VOICE`), also for any Kokoro voice |
+| **OpenAI** | `--tts-provider openai` | Cloud | `OPENAI_API_KEY` | Nine English Kokoro voices map to OpenAI ones (`af_bella` becomes `nova`); with any other Kokoro voice, or none, `OPENAI_TTS_VOICE` (`coral`). Model `gpt-4o-mini-tts-2025-03-20` (`OPENAI_TTS_MODEL`) |
+| **AWS Polly** | `--tts-provider aws` | Cloud | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` | `Joanna`, neural engine (`AWS_POLLY_VOICE`, `AWS_POLLY_ENGINE`), also for any Kokoro voice |
+| **Google Cloud TTS** | `--tts-provider google` | Cloud | `GOOGLE_APPLICATION_CREDENTIALS` | One voice per language (`GOOGLE_TTS_VOICE_<LANG>`, such as `pt-BR-Neural2-C` for `GOOGLE_TTS_VOICE_PT`), also for any Kokoro voice |
 
 Phonon is not a provider of its own: it speaks the same speech API as Kokoro,
 so the `kokoro` provider drives it once `TTS_API_URL` points at Ollama and
 `--voice-model` names the Phonon model. The CLI's default `--voice` is the Kokoro voice
-`af_bella`. The cloud and Qwen providers replace only English Kokoro voices
-(names starting `af_`, `am_`, `bf_` or `bm_`), as the last column says; any
-other voice is passed to the provider as given, so with those providers pass
-a voice of their own, such as `--voice pt-BR-Neural2-C` for Google. `audify --list-tts-providers` shows which providers
+`af_bella`. The cloud and Qwen providers replace every Kokoro voice with one
+of their own, as the last column says: a Kokoro name is
+`<language letter><f|m>_<name>` over the nine languages Kokoro ships (`af_bella`,
+`ef_dora`, `zm_yunjian` and so on), and no other provider can resolve one. Any
+voice of another shape is passed to the provider as given, so with those
+providers pass a voice of their own, such as `--voice pt-BR-Neural2-C` for
+Google. `audify --list-tts-providers` shows which providers
 are configured on this machine.
 
 ### Qwen3-TTS
@@ -97,14 +100,14 @@ are configured on this machine.
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `QWEN_API_URL` | `http://localhost:8890` | Qwen3-TTS service the `qwen` provider calls |
-| `QWEN_TTS_VOICE` | `Vivian` | Voice used when the run names none, or names an English Kokoro voice |
+| `QWEN_TTS_VOICE` | `Vivian` | Voice used when the run names none, or names a Kokoro voice |
 | `QWEN_HEALTH_TIMEOUT` | `8` | Seconds each health check may take |
 | `QWEN_HEALTH_RETRIES` | `3` | Health checks before the provider counts as unavailable |
 
 ## Google Cloud TTS Configuration
 
 A Google voice passed with `--voice` is used as given. Otherwise (no voice, or
-an English Kokoro voice such as the default `af_bella`) each language has a
+a Kokoro voice such as the default `af_bella`) each language has a
 default,
 which `GOOGLE_TTS_VOICE_<LANG>` overrides:
 

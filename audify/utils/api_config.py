@@ -1319,6 +1319,19 @@ class QwenTTSConfig(TTSAPIConfig):
             return False
 
 
+# Kokoro names a voice <language letter><f|m>_<name>, over the nine languages
+# it ships (a, b, e, f, h, i, j, p, z). No other provider can resolve such a
+# name, and none of them names its own voices this way: AWS and Qwen
+# capitalise (Joanna, Vivian), Google prefixes a locale (pt-BR-Neural2-C) and
+# OpenAI uses bare words (coral).
+_KOKORO_VOICE_SHAPE = re.compile(r"^[a-z][fm]_")
+
+
+def is_kokoro_voice(voice: Optional[str]) -> bool:
+    """Whether *voice* is a Kokoro voice id, for any of Kokoro's languages."""
+    return bool(voice and _KOKORO_VOICE_SHAPE.match(voice))
+
+
 def get_tts_config(
     provider: Optional[str] = None,
     voice: Optional[str] = None,
@@ -1363,24 +1376,26 @@ def get_tts_config(
     if provider == "kokoro":
         return KokoroTTSConfig(voice=voice, language=language, model=model, **kwargs)
     elif provider == "openai":
-        # Map Kokoro voice to OpenAI voice if needed
-        if voice and voice in kokoro_to_openai:
-            voice = kokoro_to_openai[voice]
+        # Nine Kokoro voices have an OpenAI counterpart; any other Kokoro
+        # voice is dropped, so OpenAI's own default is used.
+        if voice and is_kokoro_voice(voice):
+            voice = kokoro_to_openai.get(voice)
         return OpenAITTSConfig(voice=voice, language=language, model=model, **kwargs)
     elif provider == "aws":
-        # For AWS, use default voice if Kokoro voice provided
-        if voice and voice.startswith(("af_", "am_", "bf_", "bm_")):
-            voice = None  # Use AWS default
+        # A Kokoro voice means nothing to Polly: use the AWS default.
+        if is_kokoro_voice(voice):
+            voice = None
         return AWSTTSConfig(voice=voice, language=language, **kwargs)
     elif provider == "google":
-        # For Google, use default voice if Kokoro voice provided
-        if voice and voice.startswith(("af_", "am_", "bf_", "bm_")):
-            voice = None  # Use Google default
+        # A Kokoro voice means nothing to Google: use its default for the
+        # language.
+        if is_kokoro_voice(voice):
+            voice = None
         return GoogleTTSConfig(voice=voice, language=language, **kwargs)
     elif provider == "qwen":
-        # For Qwen, use default voice if Kokoro voice provided
-        if voice and voice.startswith(("af_", "am_", "bf_", "bm_")):
-            voice = None  # Use Qwen default
+        # A Kokoro voice means nothing to Qwen: use the Qwen default.
+        if is_kokoro_voice(voice):
+            voice = None
         return QwenTTSConfig(voice=voice, language=language, **kwargs)
     else:
         raise ValueError(
