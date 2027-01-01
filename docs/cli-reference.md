@@ -54,6 +54,29 @@ directory, processes all supported files inside it.
 | `--replace-item`  | Replace the book's Library item even when it was made from other chapters | off |
 | `--enrich` / `--no-enrich` | Fill empty book metadata from the public catalogues and the run's LLM. `AUDIFY_METADATA_LOOKUP=0` turns both lookups off for every run | on when the run publishes |
 
+### Options a directory input refuses
+
+When `PATH` is a directory, audify narrates the folder as one episode per file.
+Six options belong to a single book and a folder cannot honour any of them:
+
+| Option | Why a folder cannot honour it |
+|--------|-------------------------------|
+| `--graph` | The graph pipeline narrates one book; a directory run uses the default orchestrator |
+| `--fidelity-check` | Runs inside the graph pipeline only |
+| `--max-chapters` | A folder has no chapters to count; each file is one episode |
+| `--chapters` | A folder has no chapters to select |
+| `--library-root` | A folder of mixed files has no Book key, so it has no Library item |
+| `--replace-item` | There is no Library item to replace |
+
+Any of them given with a directory is refused before the run starts, with one
+message naming every offending option and exit status 1, instead of being
+accepted and then ignored. Every other option applies to a directory as it does
+to a single file.
+
+`AUDIFY_LIBRARY_ROOT` in the environment is a setting of the machine, not an
+option this run typed, so it never refuses a directory run; the run publishes
+nothing, which is the rule for a folder either way.
+
 ### Info / listing options
 
 | Option                   | Short  | Description                                               | Default |
