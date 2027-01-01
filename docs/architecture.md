@@ -53,6 +53,13 @@ Extract text from source files:
 
 Abstract interface: `audify/domain/reader.py`
 
+A reader's `cleaned_text` keeps the line structure of the source: the
+audiobook cleaning downstream (`clean_text_for_audiobook`) strips figure
+labels at the start of a line and truncates a reference block under its
+heading line, and the LLM chunker splits on the blank lines between
+paragraphs. Whitespace is collapsed once, at the end of that cleaning, by
+`collapse_whitespace` in `audify/utils/text.py`.
+
 TXT and MD files do not go through a reader. `DirectoryAudiobookCreator`
 opens them inline (`process_text_file`), so the `Reader` interface covers
 EPUB and PDF only.
