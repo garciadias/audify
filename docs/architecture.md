@@ -48,8 +48,8 @@
 
 Extract text from source files:
 
-- `EpubReader` -- EPUB with chapter detection
-- `PdfReader` -- PDF documents
+- `EpubReader`: EPUB with chapter detection
+- `PdfReader`: PDF documents
 
 Abstract interface: `audify/domain/reader.py`
 
@@ -59,20 +59,20 @@ EPUB and PDF only.
 
 ### Task System (`audify/prompts/`)
 
-- `PromptManager` -- Loads built-in and custom prompts
-- `TaskRegistry` -- Maps task names to `TaskConfig` (prompt + LLM params)
+- `PromptManager`: Loads built-in and custom prompts
+- `TaskRegistry`: Maps task names to `TaskConfig` (prompt + LLM params)
 - Built-in prompts stored as text files in `audify/prompts/builtin/`
 
 ### AudiobookCreator (`audify/audiobook_creator.py`)
 
 Orchestrates LLM script generation:
 
-- `LLMClient` -- Routes to Ollama or commercial APIs (via LiteLLM)
-  - `generate_script()` -- Accepts any prompt + LLM params
-  - `generate_audiobook_script()` -- Backward-compatible wrapper
-- `AudiobookCreator` -- Base class for LLM-powered audiobook creation
-- `AudiobookEpubCreator` / `AudiobookPdfCreator` -- Format-specific subclasses
-- `DirectoryAudiobookCreator` -- Multi-file processing
+- `LLMClient`: Routes to Ollama or commercial APIs (via LiteLLM)
+  - `generate_script()`: Accepts any prompt + LLM params
+  - `generate_audiobook_script()`: Backward-compatible wrapper
+- `AudiobookCreator`: Base class for LLM-powered audiobook creation
+- `AudiobookEpubCreator` / `AudiobookPdfCreator`: Format-specific subclasses
+- `DirectoryAudiobookCreator`: Multi-file processing
 
 Every creator is built from one `RunSettings` (`audify/run_settings.py`) and
 nothing else: `AudiobookEpubCreator(settings=settings)`. The entry points build
@@ -87,9 +87,9 @@ request names, and a directory run publishes nothing at all.
 
 Convert text to speech via TTS providers:
 
-- `BaseSynthesizer` -- Manages TTS config, sentence splitting, WAV/MP3 conversion
-- `EpubSynthesizer` / `PdfSynthesizer` -- Direct TTS (no LLM)
-- `VoiceSamplesSynthesizer` -- Voice comparison tool
+- `BaseSynthesizer`: Manages TTS config, sentence splitting, WAV/MP3 conversion
+- `EpubSynthesizer` / `PdfSynthesizer`: Direct TTS (no LLM)
+- `VoiceSamplesSynthesizer`: Voice comparison tool
 
 Sentence splitting keeps short chapter headings with the following text.
 Western punctuation needs trailing whitespace to split a sentence, so decimal
@@ -98,8 +98,8 @@ splits sentences without a space.
 
 ### Audio Processing (`audify/utils/`)
 
-- `audio.py` -- Combines audio, format conversion
-- `m4b_builder.py` -- FFmpeg metadata, chapter markers, M4B assembly
+- `audio.py`: Combines audio, format conversion
+- `m4b_builder.py`: FFmpeg metadata, chapter markers, M4B assembly
 
 ### Part assembly (`audify/library/assembly.py`)
 
@@ -107,6 +107,23 @@ Turns the ordered audio of a run into the finished files: one M4B while the
 book fits inside the duration limit, otherwise ordered Parts, each carrying
 the book's tags and its track number. Returns the Parts, the book's one
 continuous chapter list and what failed; publishing is the caller's step.
+
+### Library delivery (`audify/library/`)
+
+- `resolve.py`: `resolve_book_metadata` resolves a book's metadata for every
+  caller, in order: the `metadata.override.json`, the Source ebook, the public
+  catalogues, then LLM inference
+- `assembly.py`: `assemble_audio` turns Episodes into one M4B or into Parts
+  and returns an `AssembledAudio`
+- `publish.py`: `plan_publish` decides a Publish before anything is written,
+  and `apply_publish` carries it out
+- `adopt.py`: `plan_adoption` and `adopt` publish old outputs through the same
+  plan
+- `translation.py`: translates and caches a translated run's titles
+
+A run's `RunSettings.delivery` (`NoDelivery` or `PublishTo`) decides whether
+it publishes at all; `convert.get_creator(file_extension, settings)` only
+picks the creator class.
 
 ### QA pipeline (`audify/qa/`)
 
@@ -124,12 +141,20 @@ by its own path.
 
 ## External Services
 
-Configured via `docker-compose.yml`:
+Configured via `docker-compose.yml`, one profile each (see
+[Docker Services](configuration.md#docker-services)):
 
-- **Kokoro TTS** -- Port 8887 (GPU)
-- **Ollama LLM** -- Port 11434 (GPU)
+- **Ollama**: port 11434 (GPU); the Script and translation LLMs, and Phonon speech
+- **Kokoro TTS**: port 8887 (GPU)
+- **Qwen3-TTS**: port 8890 (GPU)
+- **Speech to text** (faster-whisper): port 8888 (GPU); backs the QA
+  pipeline's boundary-sampling fidelity check (`audify/qa/stt.py`).
+  `STT_MOCK=true` skips the model load
+- **Audify API**: port 8000
 
 Commercial APIs (no Docker needed):
 
-- LLM: DeepSeek, Claude, GPT-4, Gemini (via LiteLLM)
+- LLM: DeepSeek, Claude, GPT, Gemini and the rest of LiteLLM's providers.
+  Keys are read from `.keys` by `audify/utils/api_keys.py` and configured
+  through `CommercialAPIConfig` in `audify/utils/api_config.py`
 - TTS: OpenAI, AWS Polly, Google Cloud TTS
