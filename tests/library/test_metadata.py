@@ -11,6 +11,7 @@ from audify.library.metadata import (
     SeriesEntry,
     book_metadata_from_epub,
     narrator_label,
+    work_folder_name,
 )
 from audify.utils.m4b_builder import escape_ffmetadata, write_metadata_header
 from tests.fixtures.audio import aac_track
@@ -132,6 +133,27 @@ def test_m4b_tags_use_standard_mp4_keys_only():
 )
 def test_narrator_label(engine, voice, expected):
     assert narrator_label(engine, voice) == expected
+
+
+@pytest.mark.parametrize(
+    ("title", "source", "expected"),
+    [
+        (
+            "A Ordem do Capital",
+            "a ordem (mattei) (z-lib.org).epub",
+            "a_ordem_do_capital",
+        ),
+        ("三体", "liu-cixin.epub", "三体"),
+        # A reader with nothing to read hands over a stand-in, and a PDF
+        # generator writes its own: the file names the book instead.
+        ("missing title", "An Untitled Package.epub", "an_untitled_package"),
+        ("Untitled", "report-2024.pdf", "report2024"),
+        ("   ", "A Loose Scan.pdf", "a_loose_scan"),
+    ],
+)
+def test_work_folder_name(title, source, expected):
+    """One book, one work folder, named after the book and not after a file."""
+    assert work_folder_name(title, Path(source)) == expected
 
 
 @pytest.mark.parametrize(

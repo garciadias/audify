@@ -6,10 +6,13 @@ with its Source ebook, resolves its Book metadata the way a run does (see
 :mod:`audify.library.resolve`), writes the tags, ``metadata.json`` and the
 Item manifest, and publishes a Library item, all without new TTS.
 
-Pairing: the old output folder is named after the ebook's file name
-(``get_file_name_title``), so an ebook whose cleaned file name equals the
-output's name is a candidate; candidates with different Book keys are
+Pairing: an ebook whose cleaned file name equals the output's name is a
+candidate (``get_file_name_title``); candidates with different Book keys are
 ambiguous and none is used. ``_partN`` outputs of one book become its Parts.
+A run names its work folder after the book's title
+(:func:`audify.library.metadata.work_folder_name`), so an output whose
+title differs from its ebook's file name pairs with nothing until one of
+the two is renamed.
 
 After the Library item exists, only the old M4B (and a loose ``cover.jpg``)
 is removed: the old folder is the book's work directory and keeps its
@@ -318,7 +321,8 @@ def plan_adoption(
             ebook=ebook,
             work_dir=output.work_dir,
             narrators=narrators,
-            # The old output folder is named after the ebook's file name.
+            # The old output folder is named after the book, by its title or,
+            # on a run made before that, by the ebook's file name.
             fallback_title=title_from_filename(
                 Path(_SELECTION_RE.sub("", output.name))
             ),
