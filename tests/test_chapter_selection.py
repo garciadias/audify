@@ -99,8 +99,8 @@ class TestChaptersCliOption:
             )
         assert result.exit_code == 0, result.output
         assert "Chapters: 7-9,12" in result.output
-        kwargs = mock_get_creator.call_args.kwargs
-        assert kwargs["chapter_selection"] == [7, 8, 9, 12]
+        settings = mock_get_creator.call_args.args[1]
+        assert settings.scope.chapter_selection == (7, 8, 9, 12)
 
     @pytest.mark.parametrize(
         ("flag", "expected"), [([], False), (["--replace-item"], True)]
@@ -108,13 +108,38 @@ class TestChaptersCliOption:
     @patch("audify.convert.get_creator")
     @patch("audify.cli.get_file_extension", return_value=".epub")
     def test_replace_item_reaches_the_creator(
-        self, mock_ext, mock_get_creator, flag, expected
+        self, mock_ext, mock_get_creator, flag, expected, tmp_path
     ):
         mock_get_creator.return_value.synthesize.return_value = "/path/to/output"
         with tempfile.NamedTemporaryFile(suffix=".epub") as book:
-            result = CliRunner().invoke(cli, [*flag, "--confirm", book.name])
+            result = CliRunner().invoke(
+                cli,
+                [
+                    *flag,
+                    "--library-root",
+                    str(tmp_path / "library"),
+                    "--confirm",
+                    book.name,
+                ],
+            )
         assert result.exit_code == 0, result.output
-        assert mock_get_creator.call_args.kwargs["replace_item"] is expected
+        delivery = mock_get_creator.call_args.args[1].delivery
+        assert delivery.library_root == (tmp_path / "library").resolve()
+        assert delivery.replace_item is expected
+
+    @patch("audify.convert.get_creator")
+    @patch("audify.cli.get_file_extension", return_value=".epub")
+    def test_replace_item_without_a_library_root_publishes_nothing(
+        self, mock_ext, mock_get_creator
+    ):
+        """There is no Library item to replace when nothing is published."""
+        mock_get_creator.return_value.synthesize.return_value = "/path/to/output"
+        with tempfile.NamedTemporaryFile(suffix=".epub") as book:
+            result = CliRunner().invoke(
+                cli, ["--replace-item", "--confirm", book.name]
+            )
+        assert result.exit_code == 0, result.output
+        assert mock_get_creator.call_args.args[1].publishes is False
 
     @patch("audify.convert.get_creator")
     def test_malformed_selection_is_a_usage_error(self, mock_get_creator):
@@ -147,7 +172,7 @@ class TestChaptersApiField:
         with (
             patch("audify.api.app.os.remove"),
             patch(
-                "audify.audiobook_creator.AudiobookEpubCreator",
+                "audify.convert.AudiobookEpubCreator",
                 return_value=creator,
             ) as mock_cls,
         ):
@@ -155,7 +180,8 @@ class TestChaptersApiField:
                 "/audiobook", files=self._upload(), data={"chapters": "2-3"}
             )
         assert response.status_code == 200
-        assert mock_cls.call_args.kwargs["chapter_selection"] == [2, 3]
+        settings = mock_cls.call_args.kwargs["settings"]
+        assert settings.scope.chapter_selection == (2, 3)
 
 
 class TestSelectionBounds:

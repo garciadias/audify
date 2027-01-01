@@ -101,6 +101,19 @@ the confirm prompt is a `confirm_node` between `read` and `script_gen`, and an
 abort propagates as `{"chapters": []}` so downstream nodes naturally no-op
 without conditional edges.
 
+## Run settings
+
+- **Run settings:** everything one run was asked to do (source, Work
+  directory, narration, Script task and model, chapter scope, mode, checks,
+  delivery), as one immutable value built at the entry point that started the
+  run: the command line, the REST endpoint, or the directory run that derives
+  one per file. Settings arrive as arguments from there; the Library root is
+  read from the environment once, where the value is built.
+- **Delivery:** what a run does with the finished book. Either it publishes
+  into a named Library root, with or without permission to replace an item
+  made from other chapters, or it publishes nothing and says why. There is no
+  third state and no unset root: a run that publishes names where.
+
 ## Agents
 
 - **Critic:** the set of Quality Checks plus the routing logic that decides

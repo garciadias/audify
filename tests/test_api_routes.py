@@ -192,7 +192,7 @@ def test_audiobook_epub_happy_path(tmp_path):
 
     with patch("audify.api.app.os.remove"):
         with patch(
-            "audify.audiobook_creator.AudiobookEpubCreator",
+            "audify.convert.AudiobookEpubCreator",
             return_value=mock_creator,
         ):
             response = client.post(
@@ -215,7 +215,7 @@ def test_audiobook_graph_runs_langgraph_pipeline(tmp_path):
 
     with patch("audify.api.app.os.remove"):
         with patch(
-            "audify.audiobook_creator.AudiobookEpubCreator",
+            "audify.convert.AudiobookEpubCreator",
             return_value=mock_creator,
         ):
             with patch(
@@ -245,7 +245,7 @@ def test_audiobook_graph_defaults_off(tmp_path):
 
     with patch("audify.api.app.os.remove"):
         with patch(
-            "audify.audiobook_creator.AudiobookEpubCreator",
+            "audify.convert.AudiobookEpubCreator",
             return_value=mock_creator,
         ):
             with patch("audify.qa.graph.run_graph") as run_graph:
@@ -270,7 +270,7 @@ def test_audiobook_pdf_happy_path(tmp_path):
 
     with patch("audify.api.app.os.remove"):
         with patch(
-            "audify.audiobook_creator.AudiobookPdfCreator",
+            "audify.convert.AudiobookPdfCreator",
             return_value=mock_creator,
         ):
             response = client.post(
@@ -283,6 +283,36 @@ def test_audiobook_pdf_happy_path(tmp_path):
     assert response.headers["content-type"].startswith("audio/mp4")
 
 
+def test_audiobook_pdf_ignores_a_chapter_limit(tmp_path):
+    """A PDF is one chapter, so max_chapters has nothing to cut.
+
+    The upload is accepted and the limit is dropped, as it always has been;
+    only an EPUB upload can be cut short.
+    """
+    output_dir = tmp_path / "out"
+    output_dir.mkdir()
+    (output_dir / "book.m4b").write_bytes(b"fake m4b")
+
+    mock_creator = MagicMock()
+    mock_creator.synthesize.return_value = output_dir
+
+    with patch("audify.api.app.os.remove"):
+        with patch(
+            "audify.convert.AudiobookPdfCreator",
+            return_value=mock_creator,
+        ) as mock_cls:
+            response = client.post(
+                "/audiobook",
+                files=_pdf_upload(),
+                data={"max_chapters": "3"},
+            )
+
+    assert response.status_code == 200
+    settings = mock_cls.call_args.kwargs["settings"]
+    assert settings.scope.max_chapters is None
+    assert settings.checks.confirm is False
+
+
 def test_audiobook_no_m4b_produced(tmp_path):
     """POST /audiobook returns 500 when no M4B file is produced."""
     output_dir = tmp_path / "out"
@@ -293,7 +323,7 @@ def test_audiobook_no_m4b_produced(tmp_path):
     mock_creator.synthesize.return_value = output_dir
 
     with patch(
-        "audify.audiobook_creator.AudiobookEpubCreator",
+        "audify.convert.AudiobookEpubCreator",
         return_value=mock_creator,
     ):
         response = client.post(
@@ -312,7 +342,7 @@ def test_audiobook_server_error():
     mock_creator.synthesize.side_effect = RuntimeError("LLM crashed")
 
     with patch(
-        "audify.audiobook_creator.AudiobookEpubCreator",
+        "audify.convert.AudiobookEpubCreator",
         return_value=mock_creator,
     ):
         response = client.post(
@@ -331,7 +361,7 @@ def test_audiobook_invalid_params():
     mock_creator.synthesize.side_effect = ValueError("bad language")
 
     with patch(
-        "audify.audiobook_creator.AudiobookEpubCreator",
+        "audify.convert.AudiobookEpubCreator",
         return_value=mock_creator,
     ):
         response = client.post(

@@ -459,47 +459,25 @@ class TestAudiobookCommandTaskOptions:
 
     def test_get_creator_passes_task(self):
         from audify.convert import get_creator
+        from audify.run_settings import RunSettings
 
+        settings = RunSettings.for_book("test.epub", task="podcast")
         with patch("audify.convert.AudiobookEpubCreator") as mock_creator:
-            mock_creator.return_value = Mock()
-            get_creator(
-                file_extension=".epub",
-                path="test.epub",
-                language="en",
-                voice="af_bella",
-                model_name="kokoro",
-                translate=None,
-                save_text=False,
-                llm_base_url="http://localhost:11434",
-                llm_model="llama3.1",
-                max_chapters=None,
-                confirm=True,
-                task="podcast",
-                prompt_file=None,
-            )
-            call_kwargs = mock_creator.call_args.kwargs
-            assert call_kwargs["task"] == "podcast"
-            assert call_kwargs["prompt_file"] is None
+            get_creator(".epub", settings)
+
+            scripting = mock_creator.call_args.kwargs["settings"].scripting
+            assert scripting.task == "podcast"
+            assert scripting.prompt_file is None
 
     def test_get_creator_passes_prompt_file(self):
         from audify.convert import get_creator
+        from audify.run_settings import RunSettings
 
+        settings = RunSettings.for_book(
+            "test.pdf", prompt_file="/path/to/prompt.txt"
+        )
         with patch("audify.convert.AudiobookPdfCreator") as mock_creator:
-            mock_creator.return_value = Mock()
-            get_creator(
-                file_extension=".pdf",
-                path="test.pdf",
-                language="en",
-                voice="af_bella",
-                model_name="kokoro",
-                translate=None,
-                save_text=False,
-                llm_base_url="http://localhost:11434",
-                llm_model="llama3.1",
-                max_chapters=None,
-                confirm=True,
-                task=None,
-                prompt_file="/path/to/prompt.txt",
-            )
-            call_kwargs = mock_creator.call_args.kwargs
-            assert call_kwargs["prompt_file"] == "/path/to/prompt.txt"
+            get_creator(".pdf", settings)
+
+            scripting = mock_creator.call_args.kwargs["settings"].scripting
+            assert scripting.prompt_file == Path("/path/to/prompt.txt")

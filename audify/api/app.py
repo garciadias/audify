@@ -28,6 +28,7 @@ from fastapi.background import BackgroundTasks
 from fastapi.responses import FileResponse, JSONResponse
 from prometheus_fastapi_instrumentator import Instrumentator
 
+from audify.run_settings import RunSettings
 from audify.utils.api_config import get_tts_config
 from audify.utils.chapter_selection import parse_chapter_selection
 from audify.utils.constants import (
@@ -304,40 +305,25 @@ def create_audiobook(
         output_dir.mkdir()
 
         try:
-            from audify.audiobook_creator import (
-                AudiobookCreator,
-                AudiobookEpubCreator,
-                AudiobookPdfCreator,
-            )
+            from audify.convert import get_creator
 
-            creator: AudiobookCreator
-            ext = input_path.suffix.lower()
-            if ext == ".epub":
-                creator = AudiobookEpubCreator(
-                    path=input_path,
-                    language=language,
-                    voice=voice,
-                    llm_base_url=llm_base_url,
-                    llm_model=llm_model,
-                    translate=translate,
-                    max_chapters=max_chapters,
-                    chapter_selection=chapter_selection,
-                    confirm=False,
-                    output_dir=output_dir,
-                    tts_provider=tts_provider,
-                )
-            else:
-                creator = AudiobookPdfCreator(
-                    path=input_path,
-                    language=language,
-                    voice=voice,
-                    llm_base_url=llm_base_url,
-                    llm_model=llm_model,
-                    translate=translate,
-                    confirm=False,
-                    output_dir=output_dir,
-                    tts_provider=tts_provider,
-                )
+            is_epub = input_path.suffix.lower() == ".epub"
+            settings = RunSettings.for_upload(
+                input_path,
+                work_dir=output_dir,
+                language=language,
+                voice=voice,
+                tts_provider=tts_provider,
+                llm_base_url=llm_base_url,
+                llm_model=llm_model,
+                translate=translate,
+                # Both count chapters, so both need an EPUB; a PDF upload is
+                # one chapter and the form's chapter fields do not apply.
+                chapter_selection=chapter_selection if is_epub else None,
+                max_chapters=max_chapters if is_epub else None,
+                use_graph=graph,
+            )
+            creator = get_creator(input_path.suffix.lower(), settings)
 
             if graph:
                 from audify.qa.graph import run_graph

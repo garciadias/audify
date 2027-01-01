@@ -35,10 +35,12 @@ mypy ./audify ./tests --ignore-missing-imports
 
 **Pipeline:** CLI → Creator → Synthesizer → Reader
 
+- **Run settings** (`audify/run_settings.py`): `RunSettings` is built once at each entry point (`RunSettings.for_book` in the CLI, `for_upload` in the REST API) and passed to the creator; its `delivery` (`NoDelivery` or `PublishTo`) decides whether a run publishes. `convert.get_creator(file_extension, settings)` only picks the creator class
 - **Readers** (`audify/readers/`): Extract text from EPUB and PDF via the abstract `Reader` interface in `audify/domain/reader.py`; TXT and MD input is read inline by `DirectoryAudiobookCreator._process_text_file`
 - **AudiobookCreator** (`audify/audiobook_creator.py`): Orchestrates LLM script generation. `LLMClient` routes to Ollama or commercial APIs based on `api:` model prefix (e.g., `api:deepseek/deepseek-chat`). Subclasses: `AudiobookEpubCreator`, `AudiobookPdfCreator`; `DirectoryAudiobookCreator` is a separate class that builds one creator per input file
 - **Synthesizers** (`audify/text_to_speech.py`): Convert text to speech via Kokoro API. Base class `BaseSynthesizer` with format-specific subclasses
-- **Audio processing** (`audify/utils/audio.py`): Combines episodes, adds chapter markers, embeds covers, produces M4B
+- **Library** (`audify/library/`): `resolve.py` resolves Book metadata (override, Source ebook, catalogues, LLM inference) for every caller; `assembly.py` turns Episodes into one M4B or into Parts (`assemble_audio` returns `AssembledAudio`); `publish.py` decides a Publish with `plan_publish` and carries it out with `apply_publish`; `adopt.py` publishes old outputs through the same plan
+- **Audio processing** (`audify/utils/audio.py`, `audify/utils/m4b_builder.py`): combines audio files and runs FFmpeg for the assembly module
 
 **External services** (via `docker-compose.yml`):
 
