@@ -870,13 +870,19 @@ class EpubReader(Reader):
         return ""
 
     def get_title(self) -> str:
+        """The title the package document declares, or an empty string.
+
+        An ebook without a title gets no stand-in here: a reader reports what
+        the book says, and each caller decides what to put in its place (the
+        file name for the published title, the file's stem for the work
+        folder, nothing at all for a spoken announcement). A stand-in
+        returned from here travelled as data into names, tags and metadata.
+        """
         title = self.book.title
         if not title and self.book.get_metadata("DC", "title"):
             if self.book.get_metadata("DC", "title")[0]:
                 title = self.book.get_metadata("DC", "title")[0][0]
-        if not title:
-            title = "missing title"
-        return title
+        return title or ""
 
     def get_cover_image(self, output_path: str | Path) -> Path | None:
         # If ITEM_COVER is available, use it

@@ -2100,13 +2100,21 @@ class TestTranslatedTitles:
     def test_a_mislabelled_ebook_still_announces_the_narration_language(
         self, tmp_path
     ):
-        """The OPF declares en while -l zh -t en translates: no title translator.
+        """The OPF declares en while -l zh -t en translates the text.
 
-        docs/usage.md invites exactly that input, so the announcement must
-        still follow the narration instead of staying in the source language.
+        docs/usage.md invites exactly that input. The run was told which
+        language it reads, so the declaration in the file changes nothing:
+        the titles are translated like the sentences, and the announcement
+        is translated once, not twice.
         """
         creator = _creator(tmp_path, "en", declared="en")
-        assert creator.title_translator is None
+
+        assert creator.translation_target == "en"
+        assert creator.title_translator is not None
+        assert creator.book_metadata.title == "EN 缠斗"
+        assert creator.item_folder_title == "EN 缠斗 [en]"
+        assert "translated-from-zh" in creator.book_metadata.tags
+
         tts = _RecordingTTS()
         creator._tts_config = tts
         with (
@@ -2126,6 +2134,27 @@ class TestTranslatedTitles:
             creator.synthesize_episode(body, 1, title="第一章 变局与重构")
         assert "EN 第一章 变局与重构." in tts.texts
         assert not [t for t in tts.texts if "EN EN" in t]
+
+    def test_an_ebook_declaring_another_language_is_not_translated_into_it(
+        self, tmp_path
+    ):
+        """The converse: -l zh -t zh over an ebook that declares en.
+
+        The run reads and speaks Chinese, so it is the book itself: nothing
+        is translated, the item keeps the language the run read and gets no
+        folder suffix, however the file is labelled.
+        """
+        creator = _creator(tmp_path, "zh", declared="en")
+
+        assert creator.translation_target is None
+        assert creator.translate is None
+        assert creator.title_translator is None
+        assert creator.book_metadata.title == "缠斗"
+        assert creator.book_metadata.language == "zh"
+        assert creator.item_folder_title == "缠斗"
+        assert not any(
+            tag.startswith("translated-from") for tag in creator.book_metadata.tags
+        )
 
 
 class _RecordingTTS(TTSAPIConfig):

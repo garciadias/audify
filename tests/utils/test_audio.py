@@ -74,7 +74,7 @@ class TestAudioProcessor:
             assert result == mp3_path
             mock_from_wav.assert_called_once_with(str(wav_path))
             mock_audio.export.assert_called_once_with(
-                str(mp3_path), format="mp3", bitrate="192k"
+                str(mp3_path), format="mp3", bitrate="192k", tags=None, cover=None
             )
 
     def test_convert_wav_to_mp3_custom_bitrate(self, tmp_path):
@@ -90,7 +90,11 @@ class TestAudioProcessor:
             )
 
             mock_audio.export.assert_called_once_with(
-                str(tmp_path / "test.mp3"), format="mp3", bitrate="320k"
+                str(tmp_path / "test.mp3"),
+                format="mp3",
+                bitrate="320k",
+                tags=None,
+                cover=None,
             )
 
     def test_convert_wav_to_mp3_file_not_found(self, tmp_path):

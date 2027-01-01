@@ -1,14 +1,20 @@
 """Tests for PDF as Source ebook: metadata, Book key and publishing."""
 
+import json
 from pathlib import Path
 from typing import Any, Optional
+from unittest.mock import patch
 
 from reportlab.pdfgen import canvas
 
 from audify.audiobook_creator import AudiobookCreator
 from audify.library.identity import ItemIdentity
 from audify.library.metadata import book_metadata_from_pdf, title_from_filename
+from audify.library.override import OVERRIDE_FILE
 from audify.library.publish import find_library_item, publish_item
+from audify.text_to_speech import PdfSynthesizer
+from tests.fixtures.audio import m4b_tags, wav_bytes
+from tests.fixtures.capabilities import needs_ffmpeg
 from tests.fixtures.creators import make_creator
 from tests.fixtures.publishing import make_request
 
@@ -140,6 +146,70 @@ def test_author_separator_is_case_insensitive(tmp_path):
 
 def _creator(tmp_path: Path, pdf: Path) -> AudiobookCreator:
     return make_creator(tmp_path, source=pdf, task="direct", translate=None)
+
+
+class _WritingTTSConfig:
+    """A speech provider that writes real WAV bytes for whatever it is asked.
+
+    A real object rather than a mock: the synthesizer asks it six things
+    about itself before it synthesizes anything, and a mock answers each of
+    them with another mock.
+    """
+
+    provider_name = "kokoro"
+    voice = "Zoey"
+    max_text_length = 1000
+    limit_unit = "characters"
+
+    def is_available(self) -> bool:
+        return True
+
+    def get_available_voices(self) -> list[str]:
+        return []
+
+    def synthesize(self, text: str, output_path: Path) -> bool:
+        Path(output_path).write_bytes(wav_bytes())
+        return True
+
+
+@needs_ffmpeg
+def test_a_direct_pdf_run_tags_the_audio_it_writes(tmp_path):
+    """A direct PDF run used to write an untagged file.
+
+    PdfSynthesizer resolved no Book metadata at all, so the tag builder had
+    nothing to write and the audio carried no title and no author. It now
+    resolves the PDF's info dictionary and the Metadata override through the
+    same resolver as the EPUB path, and embeds the result.
+    """
+    out = tmp_path / "out"
+    out.mkdir()
+    pdf = _pdf(
+        out / "book.pdf",
+        title="MLOps with Databricks",
+        author="Maria Vechtomova",
+    )
+    (out / OVERRIDE_FILE).write_text(
+        json.dumps({"authors": ["Ann Author"]}), encoding="utf-8"
+    )
+
+    synthesizer = PdfSynthesizer(
+        pdf_path=pdf,
+        output_dir=out,
+        speaker="Zoey",
+        model_name="phonon:40m-en",
+        tts_provider="kokoro",
+    )
+    with patch(
+        "audify.text_to_speech.get_tts_config", return_value=_WritingTTSConfig()
+    ):
+        result = synthesizer.synthesize()
+
+    assert synthesizer.book_metadata.title == "MLOps with Databricks"
+    assert synthesizer.book_metadata.provenance["authors"] == "override"
+    tags = m4b_tags(result)
+    assert tags["title"] == "MLOps with Databricks"
+    assert tags["artist"] == "Ann Author"
+    assert tags["composer"] == "Phonon (Zoey)"
 
 
 def test_rerunning_the_same_pdf_finds_the_same_item(tmp_path):

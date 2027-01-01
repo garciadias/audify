@@ -212,6 +212,18 @@ audify book.epub -T direct -l zh -t en -v Zoey -vm phonon:40m-en \
     -m api:deepseek/deepseek-chat
 ```
 
+Those two values are the only ones that decide whether a run is translated.
+The language written inside the ebook is a hint, used when `-l` is left out:
+a file that declares English while its text is Chinese narrates, titles and
+publishes exactly as the command says. Asking to translate into the language
+the run already reads (`-l en -t en`) is no translation at all: no model is
+called, the item is the book itself and keeps its own folder.
+
+Migration: a book whose ebook declares one language while `-l` says another
+used to be published as if it were not translated. Re-running such a book now
+publishes a translated item instead (its own `Title [lang]` folder), so the
+item made by the earlier run stays behind and can be deleted by hand.
+
 The text, the book's title, subtitle and description, and every chapter title
 are translated with the `-m` model, so the player shows the chapters in the
 language it speaks. The author names are kept, and the description ends with
@@ -711,6 +723,14 @@ Small local models can get details of a blurb wrong, so review fields marked
 `llm` in `.audify.json` and correct them in the override. Set
 `AUDIFY_METADATA_LOOKUP=0` to turn both lookups off.
 
+A title cleared with `null` stays cleared: it is not refilled from the file
+name, and the library item's title field stays empty. Such an item is named
+after the source ebook's file instead (`the_wandering_earth/`,
+`the_wandering_earth.m4b`), with the rendition's own suffix kept
+(`the_wandering_earth [pt]`), and `Untitled` only when the run has no ebook
+at all. The work folder is unaffected: it is still named after the title the
+ebook itself declares, so clearing a title does not start a new run.
+
 Accepted fields: `title`, `subtitle`, `authors`, `narrators`, `series`,
 `genres`, `tags`, `published_date`, `publisher`, `description`, `isbn`,
 `language`.
@@ -747,7 +767,15 @@ the other is reported as `SKIP` and keeps its M4B. The item records the
 selection read from the folder name. That is a best guess: `--max-chapters`
 is not part of a folder name, so such a run is recorded as the whole book. A
 `metadata.override.json` in the old folder is applied first, so wrong titles
-can be fixed before applying. Once the Library item exists, only the old M4B
+can be fixed before applying. `--narrator` is taken as given, because a book
+made by an older Audify may name a voice no current setting can produce; a
+label that does not read as `Engine (voice)` is reported and adopted anyway.
+Empty fields are filled from the public catalogues, as they are for a new
+run. The LLM rung is off, so adopting a whole folder needs no model running;
+add `--infer` (with `--llm-model` and `--llm-base-url`, the same options and
+defaults as a conversion) to fill an empty description, genres, tags and
+subtitle from each book's own text.
+Once the Library item exists, only the old M4B
 and `cover.jpg` are removed; the folder keeps its scripts and episodes.
 Outputs with no ebook are published without one and reported. Running it
 again does nothing.

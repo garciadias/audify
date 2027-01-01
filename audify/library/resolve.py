@@ -4,8 +4,11 @@ CONTEXT.md fixes the precedence (Metadata override, then Source ebook, then
 catalogue, then LLM), the policy of each rung (fill gaps only; a factual
 field stays empty rather than be invented; every filled field records its
 provenance) and the shape of the result (one ISO 639-1 language code,
-display-name authors, a non-empty title, a cover that is only ever found,
-never generated).
+display-name authors, a title taken from the file name when no source has
+one, a cover that is only ever found, never generated). A title the override
+cleared on purpose is the one field that stays empty: the override wins over
+every source, including the file name, and publish names such an item after
+its Source ebook instead.
 
 One module implements each source: :mod:`audify.library.metadata` reads the
 Source ebook, :mod:`audify.library.override` a person's corrections,
@@ -43,7 +46,6 @@ from audify.library.metadata import (
     title_from_filename,
 )
 from audify.library.override import OVERRIDE_FILE, apply_override, load_override
-from audify.library.rendition import translation_target
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +69,11 @@ class BookSource:
         narrators: The Narrator, ``Engine (voice)``. There is never a human
             narrator, so it is the caller's to name.
         fallback_title: The title to use when no source has one.
-        fallback_language: The language to use when no source has one.
+        language: The language the run reads the book in (``-l``, or the
+            ebook's own declaration when the run named none). It wins over
+            the declaration in the file, which is only a hint: an ebook that
+            declares a language its text is not in is common, and the run was
+            told what to read. The Metadata override still wins over it.
         cover: A cover the caller already has.
         cover_dir: Where resolution may write a cover it finds. ``None``
             means it may not look for one.
@@ -80,7 +86,7 @@ class BookSource:
     work_dir: Optional[Path] = None
     narrators: Sequence[str] = ()
     fallback_title: str = ""
-    fallback_language: str = ""
+    language: str = ""
     cover: Optional[Path] = None
     cover_dir: Optional[Path] = None
     text: Optional[Callable[[], str]] = None
@@ -99,9 +105,11 @@ class Enrichment:
         catalogues: Rung 1's catalogues, in order. Empty or ``None`` skips it.
         infer: Rung 2's LLM call. ``None`` skips it.
         fetch: How a catalogue cover is downloaded.
-        translate_to: The run's translation language. When the book is in
-            another language, rung 2 writes its fields in this one, the
-            language the Translated rendition is in.
+        translate_to: The run's translation language, as
+            :func:`audify.library.rendition.translation_target` decided it.
+            When it is set, rung 2 writes its fields in that language, the
+            language the Translated rendition is in; None means the run is
+            not translated and rung 2 writes in the book's own language.
     """
 
     catalogues: Optional[Sequence[Any]] = None
@@ -152,21 +160,40 @@ def _apply_override(metadata: BookMetadata, work_dir: Optional[Path]) -> None:
 
 
 def _fill_gaps(metadata: BookMetadata, source: BookSource) -> None:
-    """The title and the language the caller supplies when nothing else does."""
-    if not metadata.title:
+    """The title and the language the caller supplies, over what the file says.
+
+    A title the override cleared keeps its ``override`` provenance and is
+    left empty: clearing a wrong title is how a person says the book has
+    none, so refilling it from the file name would ignore them.
+
+    The run's language replaces the ebook's declaration, which is a hint: a
+    run told to read a book as English narrates it as English, so the
+    Library item says English too, and the one value decides the narration,
+    the titles and the Item identity alike. The override still wins.
+    """
+    if not metadata.title and metadata.provenance.get("title") != "override":
         title = source.fallback_title.strip()
-        # A reader with nothing to read hands over a stand-in ("missing
-        # title"), which is not a title: the file name is the better guess.
+        # A caller's fallback can be a stand-in from data already on disk (an
+        # old work folder named "missing title", a PDF generator's
+        # "Untitled"), which is not a title: the file name is the better guess.
         if (not title or is_placeholder_title(title)) and source.ebook is not None:
             title = title_from_filename(source.ebook)
         if title:
             metadata.title = title
             metadata.mark("filename", ["title"])
-    if not metadata.language and source.fallback_language:
-        metadata.language = source.fallback_language
-        metadata.mark("audify", ["language"])
+    asked = normalize_language(source.language)
+    declared = normalize_language(metadata.language)
+    overridden = metadata.provenance.get("language") == "override"
+    if asked and asked != declared and not overridden:
+        if declared:
+            logger.info(
+                f"This run reads the book as {asked}; its file declares "
+                f"{declared}, which is only a hint."
+            )
+        metadata.language = asked
+        metadata.provenance["language"] = "audify"
     # One code per language in the library, whichever source set it: the
-    # override and the caller's fallback are both raw strings.
+    # override and the caller's own value are both raw strings.
     metadata.language = normalize_language(metadata.language)
 
 
@@ -251,6 +278,5 @@ def resolve_book_metadata(
         records = enrich_from_catalogues(metadata, list(enrichment.catalogues))
     cover = _resolve_cover(metadata, source, records, enrichment.fetch)
     if enrichment.infer is not None:
-        language = translation_target(enrichment.translate_to, metadata.language)
-        _infer(metadata, source, enrichment.infer, language)
+        _infer(metadata, source, enrichment.infer, enrichment.translate_to)
     return ResolvedBook(metadata=metadata, cover=cover, records=records)

@@ -10,6 +10,7 @@ from audify.library.metadata import (
     BookMetadata,
     SeriesEntry,
     book_metadata_from_epub,
+    looks_like_narrator,
     narrator_label,
     work_folder_name,
 )
@@ -133,6 +134,24 @@ def test_m4b_tags_use_standard_mp4_keys_only():
 )
 def test_narrator_label(engine, voice, expected):
     assert narrator_label(engine, voice) == expected
+
+
+@pytest.mark.parametrize(
+    ("label", "shaped"),
+    [
+        ("Kokoro (af_bella)", True),
+        ("Phonon (Isadora)", True),
+        ("  Kokoro (af_bella)  ", True),
+        # What a hand-typed label looks like when it goes wrong.
+        ("kokoro af_bella", False),
+        ("Kokoro", False),
+        ("(af_bella)", False),
+        ("Kokoro ()", False),
+        ("", False),
+    ],
+)
+def test_looks_like_narrator(label, shaped):
+    assert looks_like_narrator(label) is shaped
 
 
 @pytest.mark.parametrize(

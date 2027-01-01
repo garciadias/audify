@@ -116,6 +116,51 @@ def test_audio_names_for_single_file_and_parts(tmp_path):
     ]
 
 
+def test_a_cleared_title_is_named_after_the_source_ebook(tmp_path):
+    """An override that clears the title leaves publish with none to use.
+
+    The item is named after the file the run read, so two titleless books by
+    one author stay two items; the title field itself stays empty, which is
+    what clearing it asked for.
+    """
+    root = tmp_path / "library"
+    ebook = tmp_path / "books" / "the_wandering_earth.epub"
+    ebook.parent.mkdir(parents=True, exist_ok=True)
+    ebook.write_bytes(b"epub")
+    request = make_request(
+        root,
+        _meta(title=""),
+        _files(tmp_path, "slug.m4b"),
+        source_ebook=ebook,
+        book_key="key",
+    )
+
+    item = publish_item(request)
+
+    assert item == root / "Clara E. Mattei" / "the_wandering_earth"
+    assert (item / "the_wandering_earth.m4b").exists()
+    assert (item / "the_wandering_earth.epub").exists()
+    written = json.loads((item / "metadata.json").read_text(encoding="utf-8"))
+    assert written["title"] is None
+
+
+def test_a_cleared_title_keeps_the_rendition_suffix(tmp_path):
+    """A Translated rendition and a Derived work still get folders of their
+    own, and a run with no ebook has nothing left but ``Untitled``."""
+    cleared = _meta(title="")
+    ebook = tmp_path / "the_wandering_earth.epub"
+
+    assert item_relative_dir(cleared, " [pt]", ebook) == Path(
+        "Clara E. Mattei/the_wandering_earth [pt]"
+    )
+    assert item_relative_dir(cleared, " (Podcast)") == Path(
+        "Clara E. Mattei/Untitled (Podcast)"
+    )
+    assert audio_names(cleared, _files(tmp_path, "slug.m4b"), ebook) == [
+        "the_wandering_earth.m4b"
+    ]
+
+
 def test_publish_creates_complete_item(tmp_path):
     root = tmp_path / "library"
     audio = _files(tmp_path, "slug.m4b")

@@ -426,7 +426,9 @@ class TestBaseSynthesizer:
 
         result = synthesizer._convert_to_mp3(Path("/tmp/input.wav"))
         assert result == Path("/tmp/output.mp3")
-        mock_convert.assert_called_once_with(Path("/tmp/input.wav"))
+        mock_convert.assert_called_once_with(
+            Path("/tmp/input.wav"), tags=None, cover=None
+        )
 
     @patch("audify.text_to_speech.tempfile.TemporaryDirectory")
     def test_stop_method(self, mock_temp_dir):
@@ -2015,3 +2017,29 @@ class TestEpubSynthesizerAssembly:
         synthesizer._process_single_chapter(3, "x" * 20, 0)
 
         assert synthesizer.chapter_titles[3] == "Chapter 3"
+
+
+def test_a_titleless_epub_is_named_from_its_file(tmp_path):
+    """A reader reports no title, so each caller falls back for itself.
+
+    The work folder takes the file's stem, the published title is read off
+    the file name, and nothing goes to the translator: an empty title is not
+    a sentence to translate.
+    """
+    epub = make_epub(
+        tmp_path / "the_wandering_earth.epub",
+        title=None,
+        language="zh",
+        authors=["Liu Cixin"],
+        chapters=[Chapter(title="One", content="<h1>One</h1><p>Text.</p>")],
+    )
+
+    with patch("audify.text_to_speech.translate_sentence") as translate:
+        synthesizer = EpubSynthesizer(
+            path=epub, output_dir=tmp_path / "out", translate="en"
+        )
+
+    assert synthesizer.title == ""
+    assert synthesizer.file_name == "the_wandering_earth"
+    assert synthesizer.book_metadata.title == "The Wandering Earth"
+    translate.assert_not_called()

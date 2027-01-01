@@ -22,6 +22,7 @@ from audify.library.metadata import (
     narrator_label,
     work_folder_name,
 )
+from audify.library.rendition import translation_target
 from audify.library.resolve import BookSource, resolve_book_metadata
 from audify.readers.ebook import EpubReader
 from audify.readers.pdf import PdfReader
@@ -456,9 +457,32 @@ class BaseSynthesizer:
         )
         logger.info(f"Raw WAV synthesis complete: {output_wav_path}")
 
-    def _convert_to_mp3(self, wav_path: Path) -> Path:
-        """Converts a WAV file to MP3 and removes the original WAV."""
-        return AudioProcessor.convert_wav_to_mp3(wav_path)
+    def _convert_to_mp3(
+        self,
+        wav_path: Path,
+        tags: Optional[dict] = None,
+        cover: Optional[Path] = None,
+    ) -> Path:
+        """Converts a WAV file to MP3 and removes the original WAV.
+
+        *tags* and *cover* are embedded when the MP3 is the run's finished
+        audio; a chapter MP3 on its way into an M4B carries neither, because
+        assembly writes the book's tags once, over the whole file.
+        """
+        return AudioProcessor.convert_wav_to_mp3(wav_path, tags=tags, cover=cover)
+
+    def _book_tags(
+        self, track: Optional[int] = None, total_tracks: Optional[int] = None
+    ) -> dict:
+        """Global tags for this book (empty before its metadata exists).
+
+        Every synthesizer that resolves Book metadata writes it the same way,
+        so the carrier is built in one place rather than per subclass.
+        """
+        metadata = getattr(self, "book_metadata", None)
+        if not isinstance(metadata, BookMetadata):
+            return {}
+        return metadata.m4b_tags(track=track, total_tracks=total_tracks)
 
     def _prepend_title_announcement(
         self,
@@ -575,9 +599,13 @@ class EpubSynthesizer(BaseSynthesizer):
             raise ValueError(
                 "Language must be provided or detectable from the EPUB metadata."
             )
+        # One answer to "is this run translated", for the narration and the
+        # title alike: the ebook's own declaration is only a hint once the
+        # run has been told which language to read.
+        translate = translation_target(translate, language)
 
         self.title = self.reader.title
-        if translate:
+        if translate and self.title:
             logger.info(f"Translating title from {language} to {translate}")
             self.title = translate_sentence(
                 sentence=self.title,
@@ -624,20 +652,11 @@ class EpubSynthesizer(BaseSynthesizer):
                     )
                 ],
                 fallback_title=str(self.reader.title),
-                fallback_language=language,
+                language=language,
                 cover=self.cover_image_path,
             )
         ).metadata
         self._initialize_metadata_file()
-
-    def _book_tags(
-        self, track: Optional[int] = None, total_tracks: Optional[int] = None
-    ) -> dict:
-        """Global M4B tags for this book (empty before metadata exists)."""
-        metadata = getattr(self, "book_metadata", None)
-        if not isinstance(metadata, BookMetadata):
-            return {}
-        return metadata.m4b_tags(track=track, total_tracks=total_tracks)
 
     def _setup_paths(self, file_name_base: str) -> None:
         """Sets up the necessary output paths."""
@@ -918,6 +937,9 @@ class PdfSynthesizer(BaseSynthesizer):
 
         output_base_name = file_name or pdf_path.stem
         self.output_wav_path = output_dir_path / f"{output_base_name}.wav"
+        # One answer to "is this run translated": a PDF declares no language
+        # of its own, so the run's own is the whole of it.
+        translate = translation_target(translate, language)
 
         super().__init__(
             path=pdf_path,
@@ -930,6 +952,27 @@ class PdfSynthesizer(BaseSynthesizer):
             llm_model=llm_model,
             llm_base_url=llm_base_url,
         )
+
+        # The same resolution as the EPUB path: the PDF's info dictionary,
+        # then the Metadata override, then the file name for a title none of
+        # them has. The Narrator needs the TTS settings, which exist only
+        # after BaseSynthesizer.__init__. A PDF holds no cover of its own, so
+        # one is found only when the caller asks for Metadata enrichment.
+        resolved = resolve_book_metadata(
+            BookSource(
+                ebook=self.path,
+                work_dir=output_dir_path,
+                narrators=[
+                    narrator_label(
+                        self.tts_provider, self.speaker, model=self.model_name
+                    )
+                ],
+                language=language,
+                cover_dir=output_dir_path,
+            )
+        )
+        self.book_metadata = resolved.metadata
+        self.cover_image_path: Optional[Path] = resolved.cover
 
     def synthesize(self) -> Path:
         """Reads PDF, synthesizes text, and returns the path to the MP3."""
@@ -969,7 +1012,11 @@ class PdfSynthesizer(BaseSynthesizer):
             self.output_wav_path.parent.mkdir(parents=True, exist_ok=True)
 
             self._synthesize_sentences(sentences, self.output_wav_path)
-            final_mp3_path = self._convert_to_mp3(self.output_wav_path)
+            final_mp3_path = self._convert_to_mp3(
+                self.output_wav_path,
+                tags=self._book_tags(),
+                cover=self.cover_image_path,
+            )
             logger.info(f"PDF synthesis complete: {final_mp3_path}")
             return final_mp3_path
 

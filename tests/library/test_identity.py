@@ -2,7 +2,7 @@
 
 from audify.library.identity import ItemIdentity, item_identity
 from audify.library.metadata import BookMetadata
-from audify.library.rendition import apply_rendition
+from audify.library.rendition import apply_rendition, translation_target
 
 
 def _rendition(task: str, translate_to: str | None = None):
@@ -33,7 +33,9 @@ def test_identity_and_folder_agree_on_the_translation_target():
     assert identity.language == "pt"
     assert translated.folder_title.endswith("[pt]")
 
-    same = _rendition("audiobook", translate_to="en")
+    # The run read and spoke the same language, so translation_target gave
+    # the rendition None and both read that one answer.
+    same = _rendition("audiobook", translate_to=translation_target("en", "en"))
     identity = item_identity("v1:abc", same)
     assert identity is not None
     assert identity.language is None

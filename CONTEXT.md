@@ -163,7 +163,10 @@ without conditional edges.
   source. It is the place to correct a book: edits made in the audiobook
   server's UI are overwritten by the next Re-publish, because the server ranks
   `metadata.json` highest. The precedence is override > Source ebook >
-  catalogue > LLM.
+  catalogue > LLM. A field set to `null` or `""` is cleared on purpose and
+  stays cleared, the title included: a Library item may therefore carry no
+  title, and it is then named after its Source ebook's file (`Untitled` only
+  when the run has no ebook).
 - **Book metadata:** the single record of a book's identity (title, subtitle,
   authors, narrators, series and position, genres, published date, publisher,
   description, ISBN, language). Every **metadata carrier** is generated from
@@ -174,7 +177,10 @@ without conditional edges.
   resolution** (`audify/library/resolve.py`) is the one place that consults
   the sources in the precedence order above; a run, a direct reading and an
   adoption all resolve their Book metadata through it, and it is also where a
-  book with no title of its own is titled from its file name.
+  book with no title of its own is titled from its file name. A reader reports
+  the title the book declares or no title at all, never a stand-in, so each
+  caller picks what to put in its place (the file name for the published
+  title, the file's stem for the work folder, no announcement at all).
 - **Metadata carrier:** a place where Book metadata is written for a reader to
   find. A Library item has two: the tags embedded in the M4B (read by any
   player) and the `metadata.json` sidecar (read by Audiobookshelf, and the one
@@ -215,7 +221,15 @@ without conditional edges.
   `abridged` flag stays false. _Avoid_: `ai-narrated` (it reads as "synthetic
   voice", which every rendition is).
 - **Translated rendition:** a Book rendition whose audio is in a different
-  language from its Source ebook (`--translate`). Its language field is the
+  language from the one the run read its Source ebook in (`-l` plus
+  `--translate`). Those two values are the single source of truth for it: the
+  language declared inside the ebook is only a hint, used when the run named
+  none, because an ebook that declares a language its text is not in is
+  common. One value therefore decides whether the sentences are translated,
+  whether the titles and announcements are, the item's language field, its
+  `translated-from-<lang>` tag, its folder suffix and its Item identity.
+  Translating into the language the run already reads is no translation.
+  Its language field is the
   translation target, and what the listener reads is in that language too: the
   title, subtitle, description and chapter titles are translated (the authors
   are not), and the description ends with `Original title: <title>` so the

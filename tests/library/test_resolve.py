@@ -15,7 +15,7 @@ from unittest.mock import patch
 import pytest
 from ebooklib import epub
 
-from audify.library.adopt import AdoptOptions, OldOutput, plan_adoption
+from audify.library.adopt import Adoption, OldOutput, plan_adoption
 from audify.library.catalogue import CatalogueRecord
 from audify.library.metadata import BookMetadata, narrator_label
 from audify.library.override import OVERRIDE_FILE
@@ -256,9 +256,9 @@ def test_an_override_language_becomes_one_iso_639_1_code(tmp_path, written):
     assert resolved.metadata.language == "pt"
 
 
-def test_a_fallback_language_is_normalised_too(tmp_path):
+def test_the_runs_own_language_is_normalised_too(tmp_path):
     resolved = resolve_book_metadata(
-        BookSource(ebook=None, fallback_language="en-US", fallback_title="A Title")
+        BookSource(ebook=None, language="en-US", fallback_title="A Title")
     )
 
     assert resolved.metadata == BookMetadata(title="A Title", language="en")
@@ -338,14 +338,29 @@ def test_the_creator_enriches_only_when_it_publishes(tmp_path, monkeypatch):
 
 
 def test_a_titleless_epub_is_titled_from_its_file_name(tmp_path):
-    """``EpubReader.get_title`` hands over ``missing title`` for an OPF with
-    none, and that stand-in used to be published as the book's title."""
+    """An OPF with no title leaves the reader with none to report, and the
+    file name is what the library gets instead."""
     source = _epub(tmp_path / "the_wandering_earth.epub", title=None)
 
     creator = make_creator(tmp_path, source=source, task="direct", translate=None)
 
     assert creator.book_metadata.title == "The Wandering Earth"
     assert creator.book_metadata.provenance["title"] == "filename"
+
+
+def test_an_override_that_clears_the_title_keeps_it_cleared(tmp_path):
+    """Clearing a wrong title is how a person says the book has none.
+
+    The file-name fallback used to refill it, so a deliberate clear looked
+    ignored. Publish names such an item after its Source ebook instead.
+    """
+    source = _epub(tmp_path / "the_wandering_earth.epub")
+    work = _write_override(tmp_path / "work", {"title": None})
+
+    resolved = resolve_book_metadata(BookSource(ebook=source, work_dir=work))
+
+    assert resolved.metadata.title == ""
+    assert resolved.metadata.provenance["title"] == "override"
 
 
 def _old_output(tmp_path: Path, work_name: str = "a_ordem_do_capital") -> OldOutput:
@@ -365,7 +380,7 @@ def test_adoption_resolves_the_ebook_and_the_override(tmp_path):
         tmp_path / "library",
         output,
         {"a_ordem_do_capital": [source]},
-        scratch_dir=tmp_path / "scratch",
+        Adoption(scratch_dir=tmp_path / "scratch"),
     )
 
     assert plan.metadata.title == "A Ordem do Capital"
@@ -385,7 +400,7 @@ def test_adoption_takes_the_cover_from_the_ebook(tmp_path):
         tmp_path / "library",
         output,
         {"a_ordem_do_capital": [source]},
-        scratch_dir=tmp_path / "scratch",
+        Adoption(scratch_dir=tmp_path / "scratch"),
     )
 
     assert plan.cover is not None
@@ -401,11 +416,58 @@ def test_adoption_keeps_a_free_text_narrator(tmp_path):
         tmp_path / "library",
         output,
         {"a_ordem_do_capital": [source]},
-        AdoptOptions(narrators=["an older Audify"]),
-        scratch_dir=tmp_path / "scratch",
+        Adoption(
+            narrators=["an older Audify"], scratch_dir=tmp_path / "scratch"
+        ),
     )
 
     assert plan.metadata.narrators == ["an older Audify"]
+
+
+def test_adoption_infers_from_the_text_only_when_asked(tmp_path):
+    """Adopt has no LLM client of its own and makes no LLM call by default.
+
+    ``publish --adopt --infer`` hands it one, and rung 2 then fills the
+    fields the book's own text supports, as a run does.
+    """
+    source = _epub(tmp_path / "books" / "a_ordem_do_capital.epub")
+    output = _old_output(tmp_path)
+    reply = json.dumps(
+        {
+            "description": "A history of austerity.",
+            "genres": ["History"],
+            "tags": ["economics"],
+            "subtitle": "",
+        }
+    )
+    calls: list[str] = []
+
+    def generate(system_prompt: str, user_prompt: str) -> str:
+        calls.append(user_prompt)
+        return reply
+
+    offline = plan_adoption(
+        tmp_path / "library",
+        output,
+        {"a_ordem_do_capital": [source]},
+        Adoption(scratch_dir=tmp_path / "scratch"),
+    )
+
+    assert offline.metadata.description == ""
+    assert calls == []
+
+    inferred = plan_adoption(
+        tmp_path / "library",
+        output,
+        {"a_ordem_do_capital": [source]},
+        Adoption(infer=generate, scratch_dir=tmp_path / "scratch"),
+    )
+
+    assert inferred.metadata.description == "A history of austerity."
+    assert inferred.metadata.genres == ["History"]
+    assert inferred.metadata.provenance["description"] == "llm"
+    # The prompt carries the book's own text, read off the matched ebook.
+    assert "The ice came early." in calls[0]
 
 
 def test_the_direct_path_reads_the_override_in_its_work_directory(tmp_path):
