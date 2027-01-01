@@ -642,7 +642,9 @@ def test_cli_directory_mode_with_prompt_file():
         os.makedirs(source_dir)
         output_dir = os.path.join(tmpdir, "output")
         os.makedirs(output_dir)
-        with open(os.path.join(output_dir, "test.mp3"), "w") as f:
+        # A finished run leaves an M4B behind; the CLI refuses a run that
+        # produced only episode audio.
+        with open(os.path.join(output_dir, "test.m4b"), "w") as f:
             f.write("dummy audio")
         mock_creator = stub_creator()
         mock_creator.synthesize.return_value = output_dir
@@ -677,7 +679,9 @@ def test_cli_single_file_mode_with_prompt_file():
         mock_creator = stub_creator()
         output_dir = os.path.join(tmpdir, "output")
         os.makedirs(output_dir)
-        with open(os.path.join(output_dir, "test.mp3"), "w") as f:
+        # A finished run leaves an M4B behind; the CLI refuses a run that
+        # produced only episode audio.
+        with open(os.path.join(output_dir, "test.m4b"), "w") as f:
             f.write("dummy audio")
         mock_creator.synthesize.return_value = output_dir
         with patch("audify.convert.get_creator", return_value=mock_creator):

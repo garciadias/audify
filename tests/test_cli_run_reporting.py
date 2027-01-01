@@ -31,6 +31,11 @@ NO_ARTIFACTS_MESSAGE = (
     "directory. Check TTS/LLM logs for errors and verify "
     "provider settings."
 )
+NO_M4B_MESSAGE = (
+    "No M4B file was assembled in the output directory, so the run "
+    "produced episode audio but no finished audiobook. Check the log "
+    "for assembly errors."
+)
 
 
 @pytest.fixture(autouse=True)
@@ -285,24 +290,57 @@ def test_single_file_run_warns_when_chapters_cannot_apply(tmp_path: Path) -> Non
     )
 
 
-def test_single_file_run_without_m4b_omits_the_m4b_line(tmp_path: Path) -> None:
-    """With audio but no M4B the completion banner has no M4B line."""
+def test_single_file_run_without_an_m4b_fails(tmp_path: Path) -> None:
+    """Episode audio and no M4B is an unfinished run, not a complete one.
+
+    Issue #100: the guard accepted any audio file under the output tree, so
+    a PDF run that synthesised ``episodes/episode_001.mp3`` and assembled
+    nothing printed the completion banner and left with status 0.
+    """
     book = _book(tmp_path)
     output = _empty_output(tmp_path)
-    (output / "episode_001.mp3").write_text("mp3 bytes")
+    (output / "episodes").mkdir()
+    (output / "episodes" / "episode_001.mp3").write_text("mp3 bytes")
     creator = Mock()
     creator.synthesize.return_value = str(output)
 
     result = _run_file([str(book)], creator)
 
-    assert result.exit_code == 0
+    assert result.exit_code == 1
     assert result.stdout == _expected(
-        [
-            RULE,
-            *_settings_block(f"Source file: {book}", []),
-            *_completion_block(output, None),
-        ]
+        [RULE, *_settings_block(f"Source file: {book}", [])]
     )
+    assert result.stderr == _expected(
+        [f"Error: {NO_M4B_MESSAGE}", f"Output directory: {output}"]
+    )
+
+
+def test_synthesize_only_run_without_an_m4b_fails(tmp_path: Path) -> None:
+    """--synthesize-only assembles the M4B too, so it must produce one."""
+    book = _book(tmp_path)
+    output = _empty_output(tmp_path)
+    (output / "episodes").mkdir()
+    (output / "episodes" / "episode_001.mp3").write_text("mp3 bytes")
+    creator = Mock()
+    creator.synthesize.return_value = str(output)
+
+    result = _run_file([str(book), "--synthesize-only"], creator)
+
+    assert result.exit_code == 1
+    assert NO_M4B_MESSAGE in result.stderr
+
+
+def test_synthesize_only_run_with_an_m4b_completes(tmp_path: Path) -> None:
+    book = _book(tmp_path)
+    output = _output_with_m4b(tmp_path)
+    creator = Mock()
+    creator.synthesize.return_value = str(output)
+
+    result = _run_file([str(book), "--synthesize-only"], creator)
+
+    assert result.exit_code == 0
+    assert "Mode: synthesize" in result.stdout
+    assert f"M4B file: {output / 'book.m4b'}" in result.stdout
 
 
 def test_single_file_run_without_audio_artifacts_fails(tmp_path: Path) -> None:
