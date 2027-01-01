@@ -6,7 +6,7 @@ Tests for audify.create_audiobook module.
 import logging
 import tempfile
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import pytest
 from click.testing import CliRunner
@@ -14,6 +14,7 @@ from click.testing import CliRunner
 from audify.cli import cli
 from audify.convert import get_creator
 from audify.run_settings import RunSettings
+from tests.fixtures.creators import stub_creator
 
 
 class TestGetCreator:
@@ -66,7 +67,7 @@ class TestMain:
         mock_terminal_size.return_value = (80, 24)
         mock_get_extension.return_value = ".epub"
 
-        mock_creator = Mock()
+        mock_creator = stub_creator()
         mock_creator.synthesize.return_value = "/path/to/output"
         mock_get_creator.return_value = mock_creator
 
@@ -112,7 +113,7 @@ class TestMain:
         mock_terminal_size.return_value = (80, 24)
         mock_get_extension.return_value = ".pdf"
 
-        mock_creator = Mock()
+        mock_creator = stub_creator()
         mock_creator.synthesize.return_value = "/path/to/output"
         mock_get_creator.return_value = mock_creator
 
@@ -151,7 +152,7 @@ class TestMain:
         mock_terminal_size.return_value = (80, 24)
         mock_get_extension.return_value = ".epub"
 
-        mock_creator = Mock()
+        mock_creator = stub_creator()
         mock_creator.synthesize.side_effect = KeyboardInterrupt()
         mock_get_creator.return_value = mock_creator
 
@@ -177,7 +178,7 @@ class TestMain:
         mock_terminal_size.return_value = (80, 24)
         mock_get_extension.return_value = ".epub"
 
-        mock_creator = Mock()
+        mock_creator = stub_creator()
         mock_creator.synthesize.side_effect = Exception("Generic error")
         mock_get_creator.return_value = mock_creator
 
@@ -206,7 +207,7 @@ class TestMain:
         mock_terminal_size.return_value = (80, 24)
         mock_get_extension.return_value = ".epub"
 
-        mock_creator = Mock()
+        mock_creator = stub_creator()
         mock_creator.synthesize.side_effect = Exception(
             "Could not connect to LLM server"
         )
@@ -247,7 +248,7 @@ class TestMain:
                 patch("audify.convert.get_creator") as mock_get_creator,
                 tempfile.NamedTemporaryFile(suffix=".epub") as temp_file,
             ):
-                mock_creator = Mock()
+                mock_creator = stub_creator()
                 mock_creator.synthesize.return_value = "/path/to/output"
                 mock_get_creator.return_value = mock_creator
 
@@ -292,7 +293,7 @@ class TestMain:
         # Setup mocks
         mock_terminal_size.return_value = (80, 24)
         mock_get_extension.return_value = ".epub"
-        mock_creator = Mock()
+        mock_creator = stub_creator()
         mock_creator.synthesize.return_value = "/path/to/output"
         mock_get_creator.return_value = mock_creator
 
@@ -325,7 +326,7 @@ class TestMain:
         mock_terminal_size.return_value = (80, 24)
         mock_get_extension.return_value = ".pdf"
 
-        mock_creator = Mock()
+        mock_creator = stub_creator()
         mock_creator.synthesize.return_value = "/path/to/output"
         mock_get_creator.return_value = mock_creator
 
@@ -364,7 +365,7 @@ class TestMain:
             (output_path / "episodes").mkdir()
             (output_path / "scripts").mkdir()
 
-            mock_creator = Mock()
+            mock_creator = stub_creator()
             mock_creator.synthesize.return_value = str(output_path)
             mock_get_creator.return_value = mock_creator
 

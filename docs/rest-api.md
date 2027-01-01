@@ -10,12 +10,24 @@ audify api
 # or: task api
 
 # Via Docker (starts with Kokoro and Ollama)
-docker compose up -d
+docker compose --profile kokoro --profile ollama --profile api up -d
 ```
 
 The API runs on `http://localhost:8000` by default.
 
 Interactive Swagger docs: `http://localhost:8000/docs`
+
+## Logs
+
+The server keeps a rotating log file of its own (10 MB, 3 older files) at
+`AUDIFY_API_LOG_FILE`, because it has no work folder to move a log into the way
+a command line run has. The compose service sets it to `/app/logs/audify.log`
+and mounts the directory on the `api_logs` volume, so the log outlives the
+container:
+
+```bash
+docker compose exec api tail -f /app/logs/audify.log
+```
 
 ## Endpoints
 

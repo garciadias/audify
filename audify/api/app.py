@@ -34,6 +34,7 @@ from audify.utils.chapter_selection import parse_chapter_selection
 from audify.utils.constants import (
     AVAILABLE_TTS_PROVIDERS,
     DEFAULT_SPEAKER,
+    api_log_file_default,
     ollama_api_base_url_default,
     ollama_model_default,
     tts_provider_default,
@@ -54,9 +55,10 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
     The server is an entry point of its own: importing the package no longer
     installs handlers, so without this the API would log nothing below a
-    warning.
+    warning. It names its log file (AUDIFY_API_LOG_FILE), because it has no
+    work folder to move one into the way a command line run has.
     """
-    configure_logging()
+    configure_logging(log_file=api_log_file_default())
     logger.info("Audify API starting (version %s)", _version)
     yield
 

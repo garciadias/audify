@@ -40,7 +40,7 @@ directory, processes all supported files inside it.
 | `--warn-stop`    | `-ws`  | Prompt before continuing when a [verification check](verification.md) finds a short episode or a chapter mismatch | |
 | `--process-only` |        | Only extract text and generate scripts (no TTS). Use `--synthesize-only` later to produce audio. |  |
 | `--synthesize-only` |     | Skip extraction/script generation; synthesise audio from previously saved scripts (requires a prior `--process-only` run). | |
-| `--verbose`      |        | Also show log records on the console (they always go to `audify.log`) |                   |
+| `--verbose`      |        | Also show log records on the console (they always go to `audify.log` in the book's [work folder](configuration.md#where-the-log-file-is)) | |
 
 ### Info / listing options
 
@@ -54,6 +54,10 @@ directory, processes all supported files inside it.
 | `--max-samples`          | `-ms`  | Maximum number of voice samples to create                 | `5`     |
 | `--version`              | `-V`   | Print version and exit                                    |         |
 | `--help`                 |        | Show help and exit                                        |         |
+
+A speech server that lists models but has no voice endpoint (Ollama's TTS, for
+example) answers 404 there. `--create-voice-samples` still samples every model
+it listed, once each, with the voice of the run (`--voice`).
 
 ### Examples
 
