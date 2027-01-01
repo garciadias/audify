@@ -4,7 +4,7 @@ from pathlib import Path
 import pypdf
 
 from audify.domain.reader import Reader
-from audify.utils.text import clean_text
+from audify.utils.text import clean_text_preserving_lines
 
 
 class PdfReader(Reader):
@@ -16,8 +16,11 @@ class PdfReader(Reader):
         # Extract text from PDF
         self.text = self.read()
 
-        # Clean the extracted text
-        self.cleaned_text = clean_text(self.text)
+        # Clean the extracted text, line structure and all: the audiobook
+        # cleaning downstream strips figure labels at a line start and
+        # truncates a reference block under its heading line, and the LLM
+        # chunker splits on blank lines.
+        self.cleaned_text = clean_text_preserving_lines(self.text)
 
     def read(self):
         """Extract text from a PDF file."""

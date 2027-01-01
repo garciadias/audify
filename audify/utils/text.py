@@ -28,15 +28,31 @@ def contains_cjk(text: str) -> bool:
     return False
 
 
+_WHITESPACE_RUN = re.compile(r"\s+")
+_PARAGRAPH_BREAK = re.compile(r"\n[^\S\n]*\n\s*")
+
+
+def collapse_whitespace(text: str) -> str:
+    """Collapse every whitespace run in *text* to one space, and strip it.
+
+    The one place the narration path collapses whitespace. Every other
+    stage on the way to the synthesiser (the readers, the audiobook
+    cleaning) keeps the line structure its own rules need and delegates the
+    collapse here, so a second collapse cannot silently disable a rule that
+    matches on lines or a chunker that splits on blank lines.
+    """
+    return _WHITESPACE_RUN.sub(" ", text).strip()
+
+
 def clean_text(text: str) -> str:
     """Clean text for TTS: normalize whitespace, fix punctuation spacing.
 
-    Preserves content within brackets, parentheses, and quotes — only
+    Preserves content within brackets, parentheses, and quotes: only
     normalizes the whitespace around them. Removes bare << and >> markers
     that sometimes survive EPUB parsing.
     """
     # Collapse all whitespace runs to single spaces
-    cleaned = re.sub(r"\s+", " ", text).strip()
+    cleaned = collapse_whitespace(text)
     # Replace @ with 'a' to avoid TTS errors
     cleaned = cleaned.replace("@", "a")
     # Keep spaces before opening punctuation such as ¿ and ¡.
@@ -44,13 +60,37 @@ def clean_text(text: str) -> str:
     # Remove orphaned angle-bracket remnants from HTML parsing
     cleaned = cleaned.replace("<<", "\"").replace(">>", "\"")
     cleaned = re.sub(r"<[^>]*>", "", cleaned)
-    # Remove double spaces again
-    cleaned = re.sub(r" +", " ", cleaned)
+    # Remove the double spaces the tag removal leaves behind
+    cleaned = collapse_whitespace(cleaned)
     # Remove multiple consecutive punctuation marks
     cleaned = re.sub(r"([.,!?;:¿¡]){2,}", r"\1", cleaned)
-    # Remove leading/trailing spaces
-    cleaned = cleaned.strip()
     return cleaned
+
+
+def clean_text_preserving_lines(text: str) -> str:
+    """Clean each line of *text* for TTS, keeping the line structure.
+
+    What a reader hands the pipeline. :func:`clean_text` on the whole text
+    collapses the newlines away with the rest of the whitespace, and the
+    audiobook cleaning downstream matches on lines: a figure label at the
+    start of one, a reference heading alone on one, a blank line between
+    two paragraphs. Cleaning line by line normalises the same text without
+    destroying what those rules read. Runs of blank lines become one.
+    """
+    lines = "\n".join(clean_text(line) for line in text.splitlines())
+    return re.sub(r"\n{3,}", "\n\n", lines).strip()
+
+
+def collapse_paragraph_whitespace(text: str) -> str:
+    """Collapse the whitespace inside each paragraph of *text*.
+
+    Paragraphs come back separated by exactly one blank line, which is the
+    boundary the LLM chunker splits on, and everything else becomes single
+    spaces. The last stage of the audiobook cleaning, once the rules that
+    read lines have had their turn.
+    """
+    paragraphs = (collapse_whitespace(p) for p in _PARAGRAPH_BREAK.split(text))
+    return "\n\n".join(p for p in paragraphs if p)
 
 
 def combine_small_sentences(sentences: list[str], min_length: int = 10) -> list[str]:

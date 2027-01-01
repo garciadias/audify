@@ -83,7 +83,11 @@ from audify.utils.constants import (
 from audify.utils.logging_utils import get_logger
 from audify.utils.progress import ProgressIndicator
 from audify.utils.prompts import AUDIOBOOK_PROMPT
-from audify.utils.text import break_text_into_sentences, clean_text
+from audify.utils.text import (
+    break_text_into_sentences,
+    clean_text,
+    collapse_paragraph_whitespace,
+)
 from audify.verification_integration import (
     check_chapter_during_synthesis,
     verify_complete_audiobook,
@@ -151,6 +155,11 @@ def clean_text_for_audiobook(text: str) -> str:
     # Only strip trailing section headers when they're clearly the START
     # of a reference block (not mid-text). Use a conservative approach that
     # requires the heading to be on its own line followed by list-like content.
+    # The patterns read the newline that ends the last entry as well, so a
+    # text whose last line is unterminated gets one; the collapse at the end
+    # strips whatever this adds.
+    if not text.endswith("\n"):
+        text += "\n"
     for pattern in [
         r"(?i)\nreferences?\s*:?\s*\n(?!\s*$)(?:.{0,200}?\n){0,3}(?=(?:\n|$))",
         r"(?i)\nbibliography\s*:?\s*\n(?!\s*$)(?:.{0,200}?\n){0,3}(?=(?:\n|$))",
@@ -165,9 +174,10 @@ def clean_text_for_audiobook(text: str) -> str:
     # Remove figure/table labels at start of lines (with optional indent)
     text = re.sub(r"(?mi)^\s*(?:figure|fig|table|tab)\s*\.?\s*\d+[\s.:\-].*", "", text)
 
-    text = re.sub(r"\s+", " ", text)
-    text = re.sub(r"\n\s*\n\s*\n+", "\n\n", text)
-    return text.strip()
+    # The collapse comes last and keeps the paragraph breaks: every rule
+    # above matches on lines, and the LLM chunker splits the cleaned text on
+    # the blank lines between paragraphs.
+    return collapse_paragraph_whitespace(text)
 
 
 class LLMClient:
@@ -1728,6 +1738,10 @@ class AudiobookPdfCreator(AudiobookCreator):
 
             if episode_path.exists():
                 logger.info(f"Successfully created audiobook episode: {episode_path}")
+                # The same position the chapter loop assembles from: the
+                # finished audio, and the Library item, are made in the tail
+                # of create_m4b.
+                self.create_m4b()
                 return [episode_path]
             else:
                 logger.warning("Failed to create audiobook episode")
