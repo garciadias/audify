@@ -20,7 +20,7 @@ from click.testing import CliRunner, Result
 
 from audify.cli import cli
 from audify.utils import logging_utils, progress
-from audify.utils.constants import DEFAULT_TTS_PROVIDER, OLLAMA_DEFAULT_MODEL
+from audify.utils.constants import ollama_model_default, tts_provider_default
 
 WIDTH = 80
 RULE = "=" * WIDTH
@@ -164,8 +164,8 @@ def _settings_lines(first_line: str, extra: list[str]) -> list[str]:
     return [
         first_line,
         "Language: en",
-        f"LLM Model: {OLLAMA_DEFAULT_MODEL}",
-        f"TTS Provider: {DEFAULT_TTS_PROVIDER}",
+        f"LLM Model: {ollama_model_default()}",
+        f"TTS Provider: {tts_provider_default()}",
         "Task: audiobook",
         "Mode: full",
         *extra,

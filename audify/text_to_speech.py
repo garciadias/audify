@@ -35,11 +35,11 @@ from audify.utils.audio import AudioProcessor
 from audify.utils.constants import (
     CHAPTER_TITLE_PAUSE_MS,
     DEFAULT_SPEAKER,
-    DEFAULT_TTS_PROVIDER,
     MAX_PART_HOURS,
     OUTPUT_BASE_DIR,
-    TTS_API_BASE_URL,
-    TTS_MODEL,
+    tts_api_base_url_default,
+    tts_model_default,
+    tts_provider_default,
 )
 from audify.utils.logging_utils import get_logger
 from audify.utils.m4b_builder import (
@@ -119,7 +119,10 @@ class BaseSynthesizer:
         Model name for synthesis. To see available models, run: `audify --list-models`
     tts_provider: str
         TTS provider to use. Options: "kokoro", "openai", "aws", "google", "qwen".
-        Defaults to DEFAULT_TTS_PROVIDER from environment or "kokoro".
+        Defaults to the TTS_PROVIDER setting, or "kokoro".
+    tts_api_base_url: Optional[str]
+        Where the "kokoro" provider's speech requests go. Defaults to the
+        TTS_API_URL setting. Every other provider reaches its own service.
 
     """
 
@@ -134,6 +137,7 @@ class BaseSynthesizer:
         tts_provider: Optional[str] = None,
         llm_model: Optional[str] = None,
         llm_base_url: Optional[str] = None,
+        tts_api_base_url: Optional[str] = None,
     ):
         self.path = Path(path).resolve()
         self.language = language
@@ -141,7 +145,10 @@ class BaseSynthesizer:
         self.translate = translate
         self.model_name = model_name
         self.save_text = save_text
-        self.tts_provider = tts_provider or DEFAULT_TTS_PROVIDER
+        self.tts_provider = tts_provider or tts_provider_default()
+        # Where the Kokoro-compatible speech requests of this run go; the
+        # other providers reach their own service.
+        self.tts_api_base_url = tts_api_base_url or tts_api_base_url_default()
         self.llm_model = llm_model
         self.llm_base_url = llm_base_url
         self.tmp_dir_context = tempfile.TemporaryDirectory(
@@ -158,12 +165,17 @@ class BaseSynthesizer:
             # Use the target language for synthesis (translated language if translating)
             synthesis_language = self.translate or self.language
             # model_name is the Kokoro-compatible API's model (--voice-model);
-            # None means "use TTS_MODEL". It is never sent to other providers,
-            # whose own settings (e.g. OPENAI_TTS_MODEL) choose their model.
-            tts_model = self.model_name if self.tts_provider == "kokoro" else None
-            if self.tts_provider != "kokoro" and self.model_name not in (
+            # None means "use the configured TTS_MODEL". It is never sent to
+            # other providers, whose own settings (e.g. OPENAI_TTS_MODEL)
+            # choose their model, and neither is the endpoint.
+            kokoro = self.tts_provider == "kokoro"
+            tts_model = self.model_name if kokoro else None
+            endpoint = (
+                {"base_url": f"{self.tts_api_base_url}/audio"} if kokoro else {}
+            )
+            if not kokoro and self.model_name not in (
                 None,
-                TTS_MODEL,
+                tts_model_default(),
             ):
                 logger.info(
                     f"Ignoring --voice-model {self.model_name!r} for provider "
@@ -176,6 +188,7 @@ class BaseSynthesizer:
                 voice=self.speaker,
                 language=synthesis_language,
                 model=tts_model,
+                **endpoint,
             )
             logger.info(
                 f"Initialized TTS provider: {self._tts_config.provider_name} "
@@ -1054,7 +1067,7 @@ class VoiceSamplesSynthesizer:
         try:
             models = _retry_request(
                 _fetch_models,
-                api_name=f"Kokoro API ({TTS_API_BASE_URL})",
+                api_name=f"Kokoro API ({tts_api_base_url_default()})",
             )
         except ProviderRequestError:
             return [], []

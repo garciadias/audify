@@ -12,11 +12,16 @@ from audify.run_settings import (
 )
 from audify.utils.constants import (
     DEFAULT_SPEAKER,
-    DEFAULT_TTS_PROVIDER,
-    OLLAMA_API_BASE_URL,
-    OLLAMA_DEFAULT_MODEL,
+    MAX_PART_HOURS,
     OUTPUT_BASE_DIR,
-    TTS_MODEL,
+    mojibake_threshold_default,
+    nonword_ratio_threshold_default,
+    ollama_api_base_url_default,
+    ollama_model_default,
+    stt_base_url_default,
+    tts_api_base_url_default,
+    tts_model_default,
+    tts_provider_default,
 )
 
 
@@ -37,27 +42,36 @@ class TestDefaults:
         assert settings.source == book
         assert settings.work_dir == Path(OUTPUT_BASE_DIR).resolve()
         assert settings.narration.voice == CLI_DEFAULT_VOICE
-        assert settings.narration.tts_provider == DEFAULT_TTS_PROVIDER
-        assert settings.narration.voice_model == TTS_MODEL
+        assert settings.narration.tts_provider == tts_provider_default()
+        assert settings.narration.voice_model == tts_model_default()
+        assert settings.narration.tts_api_base_url == tts_api_base_url_default()
         assert settings.narration.language is None
         assert settings.scripting.task == "audiobook"
-        assert settings.scripting.llm_base_url == OLLAMA_API_BASE_URL
-        assert settings.scripting.llm_model == OLLAMA_DEFAULT_MODEL
+        assert settings.scripting.llm_base_url == ollama_api_base_url_default()
+        assert settings.scripting.llm_model == ollama_model_default()
         assert settings.scripting.save_text is True
         assert settings.scope == type(settings.scope)()
         assert settings.mode == "full"
+        assert settings.max_part_hours == MAX_PART_HOURS
         assert settings.checks.confirm is True
         assert settings.checks.use_graph is False
         assert settings.checks.fidelity_check is False
         assert settings.checks.warn_stop is False
+        assert settings.checks.stt_base_url == stt_base_url_default()
+        assert settings.checks.mojibake_threshold == mojibake_threshold_default()
+        assert (
+            settings.checks.nonword_ratio_threshold
+            == nonword_ratio_threshold_default()
+        )
 
     def test_for_upload_shares_the_llm_and_provider_defaults(self, book: Path) -> None:
         upload = RunSettings.for_upload(book, work_dir=book.parent / "out")
 
-        assert upload.narration.tts_provider == DEFAULT_TTS_PROVIDER
-        assert upload.narration.voice_model == TTS_MODEL
-        assert upload.scripting.llm_base_url == OLLAMA_API_BASE_URL
-        assert upload.scripting.llm_model == OLLAMA_DEFAULT_MODEL
+        assert upload.narration.tts_provider == tts_provider_default()
+        assert upload.narration.voice_model == tts_model_default()
+        assert upload.narration.tts_api_base_url == tts_api_base_url_default()
+        assert upload.scripting.llm_base_url == ollama_api_base_url_default()
+        assert upload.scripting.llm_model == ollama_model_default()
         assert upload.scripting.task == "audiobook"
         assert upload.mode == "full"
 
@@ -97,10 +111,74 @@ class TestDefaults:
         They pass the creator's own vocabulary, where ``confirm`` already
         means "ask", so nothing is inverted for them.
         """
-        from_keywords = RunSettings.from_creator_keywords(book, confirm=False)
+        from_keywords = RunSettings.from_options(book, confirm=False)
         from_cli = RunSettings.for_book(book, skip_confirmation=True)
 
         assert from_keywords == from_cli
+
+
+class TestSettingsReadWhenTheRunStarts:
+    """The per-run settings a machine's environment supplies the default for.
+
+    Each used to be evaluated while audify was being imported, so exporting a
+    variable from an application that had already imported audify, or from one
+    test, changed nothing.
+    """
+
+    def test_the_speech_endpoint_and_model_are_read_now(
+        self, book: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("TTS_API_URL", "http://late:9/v1")
+        monkeypatch.setenv("TTS_MODEL", "phonon")
+        monkeypatch.setenv("TTS_PROVIDER", "openai")
+
+        narration = RunSettings.for_book(book).narration
+
+        assert narration.tts_api_base_url == "http://late:9/v1"
+        assert narration.voice_model == "phonon"
+        assert narration.tts_provider == "openai"
+
+    def test_the_script_llm_is_read_now(
+        self, book: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("OLLAMA_API_URL", "http://late:11/v1")
+        monkeypatch.setenv("OLLAMA_MODEL", "llama3.1")
+
+        scripting = RunSettings.for_book(book).scripting
+
+        assert scripting.llm_base_url == "http://late:11/v1"
+        assert scripting.llm_model == "llama3.1"
+
+    def test_the_check_services_and_thresholds_are_read_now(
+        self, book: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("STT_BASE_URL", "http://late:8/")
+        monkeypatch.setenv("MOJIBAKE_THRESHOLD", "0.42")
+        monkeypatch.setenv("NONWORD_RATIO_THRESHOLD", "0.5")
+
+        checks = RunSettings.for_book(book).checks
+
+        assert checks.stt_base_url == "http://late:8/"
+        assert checks.mojibake_threshold == pytest.approx(0.42)
+        assert checks.nonword_ratio_threshold == pytest.approx(0.5)
+
+    def test_an_upload_reads_them_too(
+        self, book: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("TTS_API_URL", "http://late:9/v1")
+
+        upload = RunSettings.for_upload(book, work_dir=book.parent / "out")
+
+        assert upload.narration.tts_api_base_url == "http://late:9/v1"
+
+    def test_what_a_run_states_beats_the_environment(
+        self, book: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("TTS_MODEL", "phonon")
+
+        settings = RunSettings.for_book(book, voice_model="kokoro")
+
+        assert settings.narration.voice_model == "kokoro"
 
 
 class TestValidation:

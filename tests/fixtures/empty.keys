@@ -1,0 +1,8 @@
+# The keys file the suite runs with: deliberately empty.
+#
+# Every audify setting falls back to the keys file, so a value in the
+# developer's own .keys (OLLAMA_MODEL, say) used to decide what a test saw.
+# tests/conftest.py points AUDIFY_KEYS_FILE at this file before any test
+# module imports audify, so the suite reads settings from its own fixtures and
+# from monkeypatched variables only. A test that wants a keys file writes one
+# under tmp_path and points AUDIFY_KEYS_FILE at it.

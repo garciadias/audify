@@ -384,6 +384,13 @@ Create a `.keys` file in the project root:
 cp .keys.example .keys
 ```
 
+Set `AUDIFY_KEYS_FILE` to read a file somewhere else instead (the default is
+the `.keys` next to the package):
+
+```bash
+export AUDIFY_KEYS_FILE=/etc/audify/production.keys
+```
+
 Edit `.keys` and add your credentials:
 
 ```bash
@@ -599,6 +606,18 @@ cannot be checked,
 so its next publish updates it, with a warning; re-run each such book once with
 its original `--chapters` to record them. Items made by `publish --adopt` are
 the exception: their old work folder's name tells which chapters they hold.
+
+A book whose Episodes have a gap (Episode 2 failed, say) is still assembled
+and published, so the audio you waited for is not lost. The run warns, and
+`.audify.json` records the Episode numbers it has no audio for
+(`"missing_episodes": [2]`), which marks the item incomplete until a run of
+the whole book replaces it. To see that for a book already in the library,
+point `compare` at it:
+
+```bash
+audify compare ~/Documents/Books/book.epub \
+    ~/Audiobooks/"Clara E. Mattei"/"A Ordem do Capital"/"A Ordem do Capital.m4b"
+```
 
 ### Correcting a book's metadata
 

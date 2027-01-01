@@ -108,7 +108,15 @@ without conditional edges.
   delivery), as one immutable value built at the entry point that started the
   run: the command line, the REST endpoint, or the directory run that derives
   one per file. Settings arrive as arguments from there; the Library root is
-  read from the environment once, where the value is built.
+  read from the environment once, where the value is built. The creators take
+  that value and nothing else (plus an injected LLM client where a caller has
+  one), so a run cannot be half configured by keyword and half by value. The
+  speech endpoint and model, the provider, the Script LLM, the speech-to-text
+  service and the text-quality thresholds are part of the value as well: the
+  environment supplies their defaults at the entry point, and nothing
+  downstream reads it again. The API keys, the verbosity and the preflight
+  switches stay process wide, because they are the operator's and not the
+  book's.
 - **Delivery:** what a run does with the finished book. Either it publishes
   into a named Library root, with or without permission to replace an item
   made from other chapters, or it publishes nothing and says why. There is no
@@ -243,7 +251,11 @@ without conditional edges.
   replace the full audiobook. It finds the existing item, so a later change
   of title or author never moves the folder; only `metadata.json` changes. And
   it detects hand edits: a file whose hash no longer matches was edited by
-  hand, so it is kept and the skip is logged.
+  hand, so it is kept and the skip is logged. An item whose book has a gap in
+  its Episode numbers also records those numbers (`missing_episodes`), which
+  is what marks it **incomplete**; the key is absent from a complete item and
+  a re-publish of the whole book clears it. `audify compare` reads it and says
+  so, so a short audiobook can be told from a book that was never finished.
 - **Book key:** the identity of a book across runs. It is the hash of the
   book's text: the EPUB spine (chapter content, excluding the OPF metadata and
   the cover), or the extracted text of a PDF. A metadata fix made in Calibre

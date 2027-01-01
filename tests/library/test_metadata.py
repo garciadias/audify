@@ -332,7 +332,7 @@ def test_creator_narrator_names_phonon_behind_the_kokoro_api(tmp_path):
         language="pt",
         voice="Isadora",
         tts_provider="kokoro",
-        model_name="phonon:40m-pt",
+        voice_model="phonon:40m-pt",
     )
     meta = creator.book_metadata
     assert meta.narrators == ["Phonon (Isadora)"]

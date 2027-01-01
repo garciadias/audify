@@ -152,7 +152,6 @@ class AudioProcessor:
             export_params["bitrate"] = "192k"
         elif output_format == "mp4":
             export_params["codec"] = "aac"
-            export_params["bitrate"] = "40k"
         if bitrate is not None and output_format in ("mp3", "mp4"):
             export_params["bitrate"] = bitrate
 

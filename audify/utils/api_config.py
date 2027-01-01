@@ -37,23 +37,23 @@ from audify.utils.constants import (
     AWS_REGION,
     AWS_SECRET_ACCESS_KEY,
     DEFAULT_SPEAKER,
-    DEFAULT_TTS_PROVIDER,
     GOOGLE_APPLICATION_CREDENTIALS,
     GOOGLE_TTS_DEFAULT_VOICE_BY_LANGUAGE,
     GOOGLE_TTS_LANGUAGE_CODE,
     GOOGLE_TTS_VOICE,
     LANG_CODES,
-    OLLAMA_API_BASE_URL,
-    OLLAMA_DEFAULT_MODEL,
     OLLAMA_DEFAULT_TRANSLATION_MODEL,
     OPENAI_API_KEY,
     OPENAI_TTS_MODEL,
     OPENAI_TTS_VOICE,
     QWEN_API_BASE_URL,
     QWEN_TTS_VOICE,
-    TTS_API_BASE_URL,
-    TTS_MODEL,
-    _keys_config,
+    keys_config,
+    ollama_api_base_url_default,
+    ollama_model_default,
+    tts_api_base_url_default,
+    tts_model_default,
+    tts_provider_default,
 )
 
 # google.api_core warns at import time about the running Python's support
@@ -502,8 +502,8 @@ class KokoroTTSConfig(TTSAPIConfig):
         super().__init__(
             voice=voice or DEFAULT_SPEAKER, language=language, timeout=timeout
         )
-        self.base_url = base_url or f"{TTS_API_BASE_URL}/audio"
-        self.model = model or TTS_MODEL
+        self.base_url = base_url or f"{tts_api_base_url_default()}/audio"
+        self.model = model or tts_model_default()
         self._available_voices: Optional[List[str]] = None
 
     @property
@@ -1163,14 +1163,15 @@ class QwenTTSConfig(TTSAPIConfig):
         )
         self.base_url = base_url or QWEN_API_BASE_URL
         self._available_voices: Optional[List[str]] = None
+        from_file = keys_config()
         self.health_timeout = self._parse_positive_int(
             os.getenv("QWEN_HEALTH_TIMEOUT")
-            or _keys_config.get("QWEN_HEALTH_TIMEOUT", "8"),
+            or from_file.get("QWEN_HEALTH_TIMEOUT", "8"),
             default=8,
         )
         self.health_retries = self._parse_positive_int(
             os.getenv("QWEN_HEALTH_RETRIES")
-            or _keys_config.get("QWEN_HEALTH_RETRIES", "3"),
+            or from_file.get("QWEN_HEALTH_RETRIES", "3"),
             default=3,
         )
 
@@ -1329,7 +1330,7 @@ def get_tts_config(
 
     Args:
         provider: TTS provider name ("kokoro", "openai", "aws", "google", "qwen").
-                  Defaults to DEFAULT_TTS_PROVIDER from environment.
+                  Defaults to the TTS_PROVIDER setting.
         voice: Voice identifier for the provider.
         language: Language code (e.g., "en", "es", "fr").
         model: Model name for the Kokoro-compatible API (defaults to
@@ -1344,7 +1345,7 @@ def get_tts_config(
     Raises:
         ValueError: If provider is not supported.
     """
-    provider = provider or DEFAULT_TTS_PROVIDER
+    provider = provider or tts_provider_default()
 
     # Map Kokoro voices to other providers' voices when needed
     kokoro_to_openai = {
@@ -1493,9 +1494,10 @@ class CommercialAPIConfig(APIConfig):
             "GOOGLE": "GEMINI_API_KEY",
         }
 
+        from_file = keys_config()
         for key_name, env_var in key_mappings.items():
-            if key_name in _keys_config and not os.getenv(env_var):
-                os.environ[env_var] = _keys_config[key_name]
+            if key_name in from_file and not os.getenv(env_var):
+                os.environ[env_var] = from_file[key_name]
 
     def generate(
         self,
@@ -1594,9 +1596,9 @@ class OllamaAPIConfig(APIConfig):
         model: Optional[str] = None,
         timeout: int = 600,
     ):
-        base_url = base_url or OLLAMA_API_BASE_URL
+        base_url = base_url or ollama_api_base_url_default()
         super().__init__(base_url, timeout)
-        self.model = model or OLLAMA_DEFAULT_MODEL
+        self.model = model or ollama_model_default()
 
     def generate(
         self,
@@ -1677,7 +1679,7 @@ class OllamaTranslationConfig(OllamaAPIConfig):
         model: Optional[str] = None,
         timeout: int = 600,
     ):
-        base_url = base_url or OLLAMA_API_BASE_URL
+        base_url = base_url or ollama_api_base_url_default()
         model = model or OLLAMA_DEFAULT_TRANSLATION_MODEL
         super().__init__(base_url, model, timeout)
 
