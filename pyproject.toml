@@ -123,6 +123,12 @@ exclude = ['.venv']
 ignore_missing_imports = true
 
 
+[tool.uv]
+# Security floors for packages audify only gets through another dependency.
+constraint-dependencies = [
+    "pyarrow>=26.0.1",  # GHSA-9v8h-qqgm-4m35 (via streamlit)
+]
+
 [tool.uv.sources]
 torch = [{ index = "pytorch-cu128" }]
 
