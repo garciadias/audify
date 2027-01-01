@@ -69,7 +69,7 @@ def show_usage_examples():
     print("\nCommand-line examples:")
     for name, model in examples:
         print(f"\n# {name}")
-        print(f"python -m audify.create_audiobook book.epub -m '{model}'")
+        print(f"audify book.epub -m '{model}'")
 
     print("\n" + "=" * 80)
 

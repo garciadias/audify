@@ -14,8 +14,8 @@ All task commands are defined in `pyproject.toml` under `[tool.taskipy.tasks]` a
 task test          # format + mypy + pytest with coverage + html report
 task integration-test  # socket-bound and docker-backed tests (deselected from task test)
 task format        # ruff check ./audify ./tests --fix
-task run book.epub # basic TTS conversion (python -m audify.start)
-task audiobook book.epub  # LLM-powered audiobook (python -m audify.create_audiobook)
+task run book.epub # basic TTS conversion (audify book.epub --task direct)
+task audiobook book.epub  # LLM-powered audiobook (audify book.epub --task audiobook)
 task up            # docker compose up
 ```
 

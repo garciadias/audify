@@ -7,21 +7,22 @@ Convert ebooks and PDFs to audiobooks using AI text-to-speech and translation se
 
 Audify is a pipeline and REST API that transforms written content into high-quality audio using:
 
-- **Multiple TTS Providers** - Choose from Kokoro (local), OpenAI, AWS Polly, or Google Cloud TTS
-- **Ollama + LiteLLM** for intelligent translation
-- **LLM-powered audiobook generation** for engaging audio content
+- **Multiple TTS providers**: Kokoro or Qwen3-TTS (local), OpenAI, AWS Polly, or Google Cloud TTS
+- **Ollama or a commercial LLM through LiteLLM** for translation
+- **LLM-written scripts** that turn a book into an audiobook, podcast, lecture and more
 
 ## 🚀 Features
 
-- **📚 Multiple Formats**: Convert EPUB ebooks, PDF documents, TXT, and MD files
+- **📚 Multiple Formats**: Convert EPUB ebooks and PDF documents, and folders of EPUB, PDF, TXT and MD files
 - **📁 Directory Processing**: Create audiobooks from multiple files in a directory
 - **🎙️ Audiobook Creation**: Generate audiobook-style content from books using LLM
 - **🔄 Two-Stage Workflow**: Split processing and synthesis with `--process-only` / `--synthesize-only` for review, editing, and resumability
 - **🎛️ Flexible Task System**: Transform content into audiobooks, podcasts, summaries, meditations, or custom styles
 - **🌐 REST API**: HTTP API for programmatic synthesis and audiobook creation
-- **🔒 Multiple TTS Providers**: Choose from Kokoro (local), OpenAI, AWS Polly, or Google Cloud TTS
-- **🌍 Multi-language Support**: Translate content
+- **🔒 Multiple TTS Providers**: Choose from Kokoro or Qwen3-TTS (local), OpenAI, AWS Polly, or Google Cloud TTS
+- **🌍 Multi-language Support**: Narrate 17 languages and translate between them
 - **🎵 High-Quality TTS**: Natural-sounding speech with multiple provider options
+- **📚 Library Publishing**: Deliver finished books to an Audiobookshelf library with tags, cover and metadata
 - **⚙️ Flexible Configuration**: Environment-based settings and `.keys` file support
 
 ## 📋 Prerequisites
@@ -40,7 +41,7 @@ Audify is a pipeline and REST API that transforms written content into high-qual
 
 ### For OCR / PDF Escalation (Optional)
 
-- **Tesseract OCR** -- system binary for text extraction from scanned PDFs:
+- **Tesseract OCR**: system binary for text extraction from scanned PDFs:
   - Linux: `sudo apt install tesseract-ocr`
   - macOS: `brew install tesseract`
   - Windows: [GitHub releases](https://github.com/UB-Mannheim/tesseract/wiki)
@@ -65,21 +66,22 @@ Or using uv (recommended):
 uv pip install audify-cli
 ```
 
-This will install the `audify` command with subcommands:
+This installs the `audify` command. Give it a book and options:
 
-- `audify run`: Basic TTS conversion of EPUB/PDF files
-- `audify audiobook`: LLM-powered audiobook generation
+- `audify book.epub`: LLM-written audiobook script, then narration (the default `--task audiobook`)
+- `audify book.epub -T direct`: narrate the book's own text, no LLM script
 
-Alternatively, you can use the direct commands:
+and these subcommands:
 
-- `audify-run`: Alias for `audify run`
-- `audify-audiobook`: Alias for `audify audiobook`
+- `audify publish --adopt`: publish outputs of older runs into an audiobook library
+- `audify compare`: compare an audiobook against its source ebook
+- `audify list-tasks` and `audify validate-prompt`: the task system below
 
-After installation, you can run `audify --help` to see available options.
+Run `audify --help` to see every option.
 
 ## 🐳 Quick Start with Docker (For Kokoro TTS)
 
-> **Note**: Docker is only required if you want to use the local Kokoro TTS provider. You can skip to "Quick Start with Cloud TTS" if you prefer using OpenAI, AWS Polly, or Google Cloud TTS.
+> **Note**: Docker is only required for the local services (Kokoro, Qwen3-TTS, Ollama, STT). You can skip to "Quick Start with Cloud TTS" if you prefer using OpenAI, AWS Polly, or Google Cloud TTS.
 
 ### 1. Clone and Setup
 
@@ -114,25 +116,29 @@ uv sync
 ### 4. Setup Ollama Models
 
 ```bash
-# Pull required models for translation and audiobook generation
+# The default script model (OLLAMA_MODEL) and translation model (OLLAMA_TRANSLATION_MODEL)
+docker compose exec ollama ollama pull magistral:24b
 docker compose exec ollama ollama pull qwen3:30b
 
-# Or use lighter models for testing:
+# Or a lighter model for testing, passed with -m llama3.2:3b:
 # docker compose exec ollama ollama pull llama3.2:3b
 ```
 
 ### 5. Convert Your First Book
 
 ```bash
-# Convert EPUB to audiobook (using Kokoro TTS)
-task run path/to/your/book.epub
+# Narrate an EPUB as written (Kokoro TTS)
+audify path/to/your/book.epub -T direct
 
-# Convert PDF to audiobook
-task run path/to/your/document.pdf
+# Narrate a PDF as written
+audify path/to/your/document.pdf -T direct
 
-# Create audiobook from EPUB
-task audiobook path/to/your/book.epub
+# Have the LLM write an audiobook script from the EPUB, then narrate it
+audify path/to/your/book.epub
 ```
+
+In a checkout, `task run <file>` and `task audiobook <file>` are shortcuts for
+the first and last of these.
 
 ## 🚀 Quick Start with Cloud TTS
 
@@ -162,13 +168,13 @@ cp .keys.example .keys
 
 ```bash
 # Using OpenAI TTS
-task --tts-provider openai run "book.epub"
+audify book.epub -T direct --tts-provider openai
 
 # Using AWS Polly
-task --tts-provider aws run "book.epub"
+audify book.epub -T direct --tts-provider aws
 
 # Using Google Cloud TTS
-task --tts-provider google run "book.epub"
+audify book.epub -T direct --tts-provider google
 ```
 
 ## 📖 Usage Examples
@@ -176,30 +182,33 @@ task --tts-provider google run "book.epub"
 ### Basic Audiobook Conversion
 
 ```bash
-# English EPUB to audiobook
-task run "book.epub"
+# English EPUB, narrated as written
+audify book.epub -T direct
 
-# PDF with specific language
-task --language pt run "document.pdf"
+# PDF written in Portuguese
+audify document.pdf -T direct --language pt
 
 # With translation (English to Spanish)
-task --language en --translate es run "book.epub"
+audify book.epub -T direct --language en --translate es
 ```
 
 ### Audiobook Generation
 
 ```bash
 # Create audiobook from EPUB
-task audiobook "book.epub"
+audify book.epub
 
 # Limit to first 5 chapters
-task audiobook "book.epub" --max-chapters 5
+audify book.epub --max-chapters 5
+
+# Only chapters 7 to 20, numbered as in the table of contents audify prints
+audify book.epub --chapters 7-20
 
 # Custom voice and language
-task audiobook "book.epub" --voice af_bella --language en
+audify book.epub --voice af_bella --language en
 
 # With translation
-task audiobook "book.epub" --translate pt
+audify book.epub --translate pt
 ```
 
 ### Translating a book
@@ -258,19 +267,19 @@ Choose different transformation styles using the `--task` option or provide cust
 
 ```bash
 # Podcast-style narration
-task audiobook "book.epub" --task podcast
+audify book.epub --task podcast
 
 # Concise summary
-task audiobook "book.epub" --task summary
+audify book.epub --task summary
 
 # Guided meditation
-task audiobook "book.epub" --task meditation
+audify book.epub --task meditation
 
 # Classroom lecture
-task audiobook "book.epub" --task lecture
+audify book.epub --task lecture
 
 # Custom prompt file
-task audiobook "book.epub" --prompt-file my-prompt.txt
+audify book.epub --prompt-file my-prompt.txt
 
 # List available tasks
 audify list-tasks
@@ -281,23 +290,22 @@ audify validate-prompt my-prompt.txt
 
 See [Tasks Guide](docs/tasks.md) for details on creating custom prompts.
 
-### Using Commercial APIs (DeepSeek, Claude, GPT-4, Gemini)
+### Using Commercial APIs (DeepSeek, Claude, GPT, Gemini)
 
 Instead of local Ollama models, you can use commercial APIs for better quality or faster processing:
 
 ```bash
-# Using DeepSeek (cost-effective)
-task audiobook "book.epub" -m "api:deepseek/deepseek-chat"
+# Using DeepSeek
+audify book.epub -m "api:deepseek/deepseek-chat"
 
-# Using Claude 3.5 Sonnet (high quality)
-task audiobook "book.epub" -m "api:anthropic/claude-3-5-sonnet-20240620"
-
-# Using GPT-4 (reliable)
-task audiobook "book.epub" -m "api:openai/gpt-4-turbo-preview"
-
-# Using Gemini Pro
-task audiobook "book.epub" -m "api:gemini/gemini-1.5-pro"
+# Any other LiteLLM provider: api:<provider>/<model>
+audify book.epub -m "api:anthropic/<model>"
+audify book.epub -m "api:openai/<model>"
+audify book.epub -m "api:gemini/<model>"
 ```
+
+The text after `api:` is a [LiteLLM model name](https://docs.litellm.ai/docs/providers);
+use a model your provider currently serves.
 
 **Setup Required**: Create a `.keys` file with your API keys for the provider(s) you intend to use. See [Commercial APIs Guide](docs/commercial-apis.md) for detailed instructions.
 
@@ -317,16 +325,17 @@ Process multiple files from a directory into a single audiobook:
 
 ```bash
 # Create audiobook from directory of files
-task audiobook "path/to/directory/"
+audify path/to/directory/
 
 # Process directory with translation
-task --translate es audiobook "path/to/articles/" 
+audify path/to/articles/ --translate es
 
 # Directory with custom voice
-task --voice af_bella --language en audiobook "path/to/papers/" 
+audify path/to/papers/ --voice af_bella --language en
 ```
 
-**Supported file types in directory**: EPUB, PDF, TXT, MD
+**Supported file types in directory**: EPUB, PDF, TXT, MD. TXT and MD files
+are read only as part of a directory; a single one is refused.
 
 The directory mode will:
 
@@ -338,7 +347,7 @@ The directory mode will:
   on each Part), so a player shows one album and plays it in order
 
 A folder of mixed files is not one book, so it has no library identity: a
-directory run publishes nothing, and neither do the per file runs inside it,
+directory run publishes nothing, and neither do the per-file runs inside it,
 whatever `--library-root` or `AUDIFY_LIBRARY_ROOT` says. The finished M4B stays
 in the work folder, where `publish --adopt` can take it later.
 
@@ -348,12 +357,12 @@ Split audiobook creation into script generation and audio synthesis for review, 
 
 ```bash
 # Stage 1: Generate scripts only (no TTS)
-task audiobook "book.epub" --process-only
+audify book.epub --process-only
 
-# Review/edit scripts in audiobooks/[book_name]/scripts/
+# Review/edit scripts in data/output/<book>/scripts/
 
 # Stage 2: Synthesise audio from saved scripts
-task audiobook "book.epub" --synthesize-only
+audify book.epub --synthesize-only
 ```
 
 If a run is interrupted, re-running the same command will automatically skip episodes whose MP3 files already exist.
@@ -366,44 +375,38 @@ orchestrator. It adds quality-assurance cycles on top of the same
 
 ```bash
 # Run the graph pipeline with the boundary-sampling fidelity check enabled
-task audiobook "book.epub" --graph --fidelity-check
+audify book.epub --graph --fidelity-check
 ```
 
 `--fidelity-check` enables the cycle-3 detector: after each episode is synthesized
-it transcribes the head and tail of the audio via the STT service and re-chunks /
-re-synthesizes any chapter that looks truncated (up to 3 attempts), recording the
+it transcribes the head and tail of the audio via the STT service, then splits
+again and re-synthesizes any chapter that looks truncated (up to 3 attempts), recording the
 outcome in `quality_report.json`. It requires the docker-compose STT service
 (`faster-whisper` on port 8888) and self-disables if no service is reachable.
 
 ### Advanced Options
 
 ```bash
-# List available languages
-task run --list-languages
-
-# List available TTS models
-task --list-models run
+# List available languages, TTS models, voices and providers
+audify --list-languages
+audify --list-models
+audify --list-voices
+audify --list-tts-providers
 
 # Save extracted text
-task --save-text run "book.epub"
+audify book.epub --save-text
 
 # Skip confirmation prompts
-task -y run "book.epub"
+audify book.epub -y
 
-# Use different TTS provider
-task --tts-provider openai run "book.epub"    # OpenAI TTS
-task --tts-provider aws run "book.epub"       # AWS Polly
-task --tts-provider google run "book.epub"    # Google Cloud TTS
+# Choose the work folder (in a checkout the default is data/output)
+audify book.epub --output ~/audify-work
 
-# List available TTS providers
-task --list-tts-providers run
-
-# List available tasks
-audify list-tasks
-
-# Validate a custom prompt file
-audify validate-prompt my-prompt.txt
+# Show detailed log messages in the terminal
+audify book.epub --verbose
 ```
+
+[docs/cli-reference.md](docs/cli-reference.md) lists every option.
 
 ## ⚙️ Configuration
 
@@ -447,7 +450,7 @@ GOOGLE_TTS_VOICE=en-US-Chirp-HD-F
 GOOGLE_TTS_LANGUAGE_CODE=en-US
 
 # Default TTS Provider
-TTS_PROVIDER=kokoro  # Options: kokoro, openai, aws, google
+TTS_PROVIDER=kokoro  # Options: kokoro, openai, aws, google, qwen
 ```
 
 #### Option 2: Environment Variables
@@ -479,11 +482,14 @@ export GOOGLE_APPLICATION_CREDENTIALS="/path/to/credentials.json"
 export GOOGLE_TTS_VOICE="en-US-Chirp-HD-F"
 export GOOGLE_TTS_LANGUAGE_CODE="en-US"
 
+# Qwen3-TTS (Local, docker compose profile "qwen")
+export QWEN_API_URL="http://localhost:8890"
+
 # Default Provider
-export TTS_PROVIDER="kokoro"  # Options: kokoro, openai, aws, google
+export TTS_PROVIDER="kokoro"  # Options: kokoro, openai, aws, google, qwen
 
 # Ollama Configuration
-export OLLAMA_API_BASE_URL="http://localhost:11434"
+export OLLAMA_API_URL="http://localhost:11434"
 export OLLAMA_TRANSLATION_MODEL="qwen3:30b"
 export OLLAMA_MODEL="magistral:24b"
 ```
@@ -493,6 +499,7 @@ export OLLAMA_MODEL="magistral:24b"
 | Provider | Pros | Cons | Best For |
 |----------|------|------|----------|
 | **Kokoro** (Local) | Free, privacy-friendly, GPU-accelerated | Requires local setup | Development, privacy-sensitive projects |
+| **Qwen3-TTS** (Local) | Free, runs on your GPU | Requires local setup | Local narration with Qwen voices |
 | **OpenAI** | High quality, easy setup | Pay per character | Production, high-quality output |
 | **AWS Polly** | Neural voices, scalable | AWS account required | Enterprise, AWS-integrated projects |
 | **Google Cloud TTS** | Natural voices, many languages | GCP account required | Multi-language projects |
@@ -505,7 +512,8 @@ The `docker-compose.yml` configures local services using Docker Compose profiles
 |--------------|-----------|-------|--------------------------------------------------------|
 | Kokoro TTS   | `kokoro`  | 8887  | GPU-accelerated speech synthesis (local)               |
 | Ollama       | `ollama`  | 11434 | LLM for translation and audiobook gen.                 |
-| STT          | `stt`     | 8888  | faster-whisper-large for the QA fidelity check (local) |
+| Qwen3-TTS    | `qwen`    | 8890  | Qwen3-TTS speech synthesis (local)                     |
+| STT          | `stt`     | 8888  | faster-whisper large-v3 for the QA fidelity check      |
 | Audify API   | `api`     | 8000  | REST API (depends on Kokoro and Ollama)                |
 
 ```bash
@@ -523,38 +531,32 @@ The STT service is consumed by the agentic QA pipeline's
 boundary-sampling fidelity check (see `CONTEXT.md`). It exposes
 `POST /transcribe` (multipart audio + optional `start_s`/`end_s`/`language`
 form fields) and `GET /health`. Setting `STT_MOCK=true` on the container
-short-circuits the model load and returns canned transcripts — useful
-when running the stack on a machine without a GPU.
+short-circuits the model load and returns canned transcripts, which is
+useful when running the stack on a machine without a GPU.
 
-Commercial TTS providers (OpenAI, AWS, Google) and LLM APIs (DeepSeek, Claude, GPT-4, Gemini) work without Docker.
+Commercial TTS providers (OpenAI, AWS, Google) and LLM APIs (DeepSeek, Claude, GPT, Gemini) work without Docker.
 
 ## 📁 Output Structure
 
+Every run, whatever its `--task`, keeps its files in one work folder per book:
+
 ```text
 data/output/
-├── [book_name]/
-│   ├── chapters.txt           # Book metadata
-│   ├── cover.jpg              # Book cover image
-│   ├── chapters_001.mp3       # Individual chapter audio
-│   ├── chapters_002.mp3
-│   ├── chapters_003.mp3
-│   ├── ...                    # More chapters
-│   └── book_name.m4b          # Final audiobook
-│
-└── audiobooks/
-    └── [book_name]/
-        ├── episodes/
-        │   ├── episode_001.mp3     # Audiobook episodes
-        │   ├── episode_002.mp3
-        │   └── ...
-        ├── scripts/                # Generated scripts
-        │   ├── episode_001_script.txt
-        │   ├── original_text_001.txt
-        │   ├── chapter_titles.json
-        │   └── ...
-        ├── chapters.txt            # FFmpeg metadata
-        ├── audify.log              # The run's log, moved in here
-        └── [book_name].m4b         # Final M4B audiobook
+└── [book_name]/
+    ├── episodes/
+    │   ├── episode_001.mp3         # One episode per chapter
+    │   ├── episode_002.mp3
+    │   └── ...
+    ├── scripts/                    # Generated scripts
+    │   ├── episode_001_script.txt
+    │   ├── original_text_001.txt
+    │   ├── chapter_titles.json
+    │   └── ...
+    ├── chapters.txt                # FFmpeg chapter metadata
+    ├── audify.log                  # The run's log, moved in here
+    ├── metadata.override.json      # Your corrections, if any (see below)
+    ├── translations.<lang>.json    # Translated titles, for a --translate run
+    └── [book_name].m4b             # Final M4B audiobook (or Parts)
 ```
 
 A run logs into a temporary directory until its work folder exists, then moves
@@ -805,18 +807,15 @@ again does nothing.
 ### Available Tasks
 
 ```bash
-task test      # Run tests with coverage
-task format    # Format code with ruff
-task run       # Convert ebook to audiobook
-task audiobook # Create audiobook from content
-task up        # Start Docker services
-task api       # Start REST API server (dev mode, port 8000)
+task test              # ruff --fix, mypy, then pytest with coverage
+task integration-test  # Socket-bound and Docker-backed tests
+task format            # ruff check --fix
+task run book.epub     # audify book.epub --task direct
+task audiobook book.epub  # audify book.epub --task audiobook
+task up                # Start Kokoro, Ollama and STT with Docker
+task api               # Start REST API server (dev mode, port 8000)
+task docs              # Build the documentation
 ```
-
-You can also use the installed CLI commands directly:
-
-- `audify run` (or `audify-run`) - equivalent to `task run`
-- `audify audiobook` (or `audify-audiobook`) - equivalent to `task audiobook`
 
 ### Local Development Setup
 
@@ -830,7 +829,7 @@ task test
 # Format code
 task format
 
-# Type checking (included in pre_test)
+# Type checking (task test runs it first)
 mypy ./audify ./tests --ignore-missing-imports
 ```
 
@@ -844,8 +843,8 @@ Audify exposes a FastAPI HTTP server for programmatic access to synthesis and au
 # Development mode (auto-reload)
 task api
 
-# Or via Docker (starts with Kokoro and Ollama)
-docker compose up -d
+# Or via Docker, with Kokoro and Ollama
+docker compose --profile kokoro --profile ollama --profile api up -d
 ```
 
 The API runs on `http://localhost:8000` by default.
@@ -917,6 +916,7 @@ Audify uses a flexible multi-provider architecture supporting both local and clo
        │
        ├─── TTS Providers ───────────┐
        │    ├─ Kokoro (local)        │
+       │    ├─ Qwen3-TTS (local)     │
        │    ├─ OpenAI TTS            │
        │    ├─ AWS Polly             │
        │    └─ Google Cloud TTS      │
@@ -925,7 +925,7 @@ Audify uses a flexible multi-provider architecture supporting both local and clo
             ├─ Ollama (local)
             ├─ DeepSeek
             ├─ Claude
-            ├─ GPT-4
+            ├─ GPT
             └─ Gemini
 ```
 
@@ -934,10 +934,11 @@ Audify uses a flexible multi-provider architecture supporting both local and clo
 - **Text Extraction**: EPUB/PDF parsing with chapter detection
 - **Translation**: LiteLLM + Commercial/Local LLMs for high-quality translation
 - **Task System**: Flexible prompt management for audiobook, podcast, summary, meditation, and lecture styles
-- **TTS**: Multi-provider support (Kokoro, OpenAI, AWS Polly, Google Cloud TTS)
+- **TTS**: Multi-provider support (Kokoro, Qwen3-TTS, OpenAI, AWS Polly, Google Cloud TTS)
 - **Audiobook Generation**: LLM-powered script creation with commercial API support
 - **Audio Processing**: Pydub for format conversion and combining
-- **API Management**: Unified API key management via .keys file or environment variables
+- **API Management**: Unified API key management via `.keys` file or environment variables
+- **Library Delivery**: Resolves book metadata and publishes Library items (`audify/library/`)
 
 ## 🌍 Supported Languages
 
@@ -967,24 +968,24 @@ docker compose logs stt
 **Commercial API errors:**
 
 ```bash
-# Verify API key configuration
-cat .keys
+# Check which keys are set, without printing them
+grep -o '^[A-Z_]*=' .keys
 
-# Test API connectivity
-uv run audify translate test.txt --model api:deepseek-chat
-
-# Check API key is loaded
-# The system will show an error if the API key is missing or invalid
+# Try the model on the first chapter of a book
+uv run audify book.epub -m api:deepseek/deepseek-chat --max-chapters 1 -y --verbose
 ```
+
+Errors are written to the run's `audify.log`, whose path the run prints when it
+starts; `--verbose` shows them in the terminal as well.
 
 **TTS Provider issues:**
 
 ```bash
-# List available TTS providers
+# List available TTS providers and what each one needs
 uv run audify --list-tts-providers
 
-# Test specific provider
-uv run audify translate test.txt --tts-provider openai
+# Try a provider on the first chapter of a book
+uv run audify book.epub -T direct --tts-provider openai --max-chapters 1 -y --verbose
 
 # Check provider credentials in .keys file
 # OpenAI: OPENAI_API_KEY
@@ -1010,7 +1011,7 @@ docker compose exec kokoro nvidia-smi
 docker compose exec stt nvidia-smi
 
 # If no GPU, services will run on CPU (slower). For the STT service,
-# set `STT_MOCK=true` to skip the model load entirely.
+# set STT_MOCK=true to skip the model load entirely.
 ```
 
 ### Performance Tips
@@ -1025,7 +1026,8 @@ docker compose exec stt nvidia-smi
 
 ## 📚 Examples
 
-Check the `examples/` directory for sample usage patterns and configuration files.
+`examples/commercial_api_demo.py` shows how `api:` model names map to LLM
+clients and prints example commands. It sends no requests.
 
 ## 🤝 Contributing
 
@@ -1041,13 +1043,13 @@ We welcome contributions! Please see our [Contributing Guide](docs/contributing.
 
 ## 📄 License
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+This project is licensed under the MIT License; see the [LICENSE](LICENSE) file for details.
 
 ## 🙏 Acknowledgments
 
 - [Kokoro TTS](https://github.com/hexgrad/kokoro) for high-quality speech synthesis
-- [Kokoro-FastAPI](https://github.com/remsky/Kokoro-FastAPI) accessible kokoro via FastAPI
-- [Ollama](https://ollama.ai/) for local LLM inference
+- [Kokoro-FastAPI](https://github.com/remsky/Kokoro-FastAPI) for serving Kokoro over FastAPI
+- [Ollama](https://ollama.com/) for local LLM inference
 - [LiteLLM](https://www.litellm.ai/) for unified LLM API interface
 - [OpenAI](https://openai.com/) for GPT and TTS APIs
 - [Anthropic](https://www.anthropic.com/) for Claude API

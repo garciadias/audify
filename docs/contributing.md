@@ -54,8 +54,8 @@ Defined in `pyproject.toml`:
 task test      # Format + mypy + pytest with coverage
 task integration-test # Socket-bound and docker-backed tests
 task format    # ruff check --fix
-task run       # Basic TTS conversion
-task audiobook # LLM-powered audiobook
+task run book.epub       # Basic TTS conversion (audify book.epub --task direct)
+task audiobook book.epub # LLM-powered audiobook (audify book.epub --task audiobook)
 task api       # Start REST API (dev mode)
 task up        # docker compose up
 ```
