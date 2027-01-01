@@ -318,7 +318,8 @@ def _combine(
             bitrate=bitrate,
             description=description,
         )
-    except OSError:
+    except Exception:
+        # pydub reports a refused export as CouldntEncodeError, not OSError.
         temp.unlink(missing_ok=True)
         raise
 
@@ -383,9 +384,12 @@ def _assemble_parts(
         final = request.work_dir / f"{request.name}_part{number}.m4b"
         metadata_path = request.work_dir / f"chapters_part{number}.txt"
 
-        _combine(
-            part_tracks, temp, request.bitrate, f"Combining Part {number}"
-        )
+        try:
+            _combine(part_tracks, temp, request.bitrate, f"Combining Part {number}")
+        except ValueError as e:
+            logger.error(f"Cannot create part {number}: {e}")
+            failures.append(f"Part {number}: {e}")
+            continue
         if not temp.exists():
             logger.error(f"Failed to create the temporary M4B for part {number}")
             failures.append(f"Part {number}: no temporary M4B was created")

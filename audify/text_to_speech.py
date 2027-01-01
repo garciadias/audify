@@ -11,7 +11,12 @@ import requests
 from pydub import AudioSegment
 from rich.progress import track
 
-from audify.library.assembly import AssemblyRequest, Track, assemble_audio
+from audify.library.assembly import (
+    AssembledAudio,
+    AssemblyRequest,
+    Track,
+    assemble_audio,
+)
 from audify.library.metadata import (
     BookMetadata,
     narrator_label,
@@ -746,16 +751,25 @@ class EpubSynthesizer(BaseSynthesizer):
             tracks.append(Track(mp3_file, title))
         return tracks
 
-    def create_m4b(self) -> None:
-        """Assembles the narrated chapters into the finished audio."""
+    def create_m4b(self) -> AssembledAudio:
+        """Assembles the narrated chapters into the finished audio.
+
+        Returns what assembly produced; a book with nothing to assemble
+        produces no Parts and says why.
+        """
         logger.info("Starting M4B creation process...")
 
         tracks = self._chapter_tracks()
         if not tracks:
             logger.error("No chapter MP3 files found to create M4B.")
-            return
+            return AssembledAudio(
+                parts=(),
+                chapters=(),
+                written=(),
+                failures=("No chapter MP3 files found to create M4B.",),
+            )
 
-        assemble_audio(
+        return assemble_audio(
             AssemblyRequest(
                 tracks=tracks,
                 work_dir=self.audiobook_path,
@@ -779,6 +793,8 @@ class EpubSynthesizer(BaseSynthesizer):
     ) -> int:
         """Processes a single chapter: synthesizes (if needed) and logs metadata."""
         chapter_title_raw = self.reader.get_chapter_title(chapter_content)
+        if chapter_title_raw == "Unknown":  # the reader's stand-in for none
+            chapter_title_raw = ""
         title = (
             f"Chapter {chapter_index}: {chapter_title_raw}"
             if chapter_title_raw
@@ -884,7 +900,13 @@ class EpubSynthesizer(BaseSynthesizer):
         """Orchestrates the EPUB to M4B synthesis process."""
         logger.info(f"Starting synthesis for EPUB: {self.path.name}")
         self.process_chapters()
-        self.create_m4b()
+        assembled = self.create_m4b()
+        if not assembled.parts:
+            # A file left at final_m4b_path by an earlier run is not this
+            # run's output, so the run fails instead of pointing at it.
+            raise RuntimeError(
+                "Could not assemble the audiobook: " + "; ".join(assembled.failures)
+            )
         logger.info(f"Audiobook synthesis complete: {self.final_m4b_path}")
         return self.final_m4b_path
 

@@ -1992,6 +1992,32 @@ class TestEpubSynthesizerAssembly:
 
         assert not list(synthesizer.audiobook_path.glob("*.m4b"))
 
+    def test_a_book_with_nothing_to_assemble_is_not_reported_done(self, tmp_path):
+        synthesizer = _synthesized_book(tmp_path)
+
+        with pytest.raises(RuntimeError, match="No chapter MP3"):
+            synthesizer.synthesize()
+
+    @needs_ffmpeg
+    def test_unusable_audio_fails_instead_of_returning_an_old_m4b(self, tmp_path):
+        """An M4B from an earlier run must not be served as this run's."""
+        synthesizer = _synthesized_book(tmp_path, "Opening")
+        (synthesizer.audiobook_path / "chapter_001.mp3").write_bytes(b"not audio")
+        synthesizer.final_m4b_path.write_bytes(b"an m4b from an earlier run")
+
+        with patch.object(synthesizer, "process_chapters"):
+            with pytest.raises(RuntimeError, match="Could not assemble"):
+                synthesizer.synthesize()
+
+    def test_an_unknown_title_falls_back_to_the_chapter_number(self, tmp_path):
+        """The reader's "Unknown" stand-in is no title, not a title."""
+        synthesizer = _synthesized_book(tmp_path)
+        synthesizer.reader.get_chapter_title = Mock(return_value="Unknown")
+
+        synthesizer._process_single_chapter(3, "x" * 20, 0)
+
+        assert synthesizer.chapter_titles[3] == "Chapter 3"
+
 
 def test_a_titleless_epub_is_named_from_its_file(tmp_path):
     """A reader reports no title, so each caller falls back for itself.
