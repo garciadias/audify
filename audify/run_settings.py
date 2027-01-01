@@ -13,10 +13,13 @@ The value says what the run is *for*, not only which values it was given:
   from other chapters may be replaced) or it does not (:class:`NoDelivery`,
   which carries the reason, so a log line can say why nothing was published).
   There is no nullable library root to forget to pass.
-- :attr:`RunSettings.publishes` and :meth:`RunSettings.selection_label` answer
-  the two questions the creator and the Library modules ask about a run, so
-  they do not have to re-derive them. Metadata enrichment, for instance, is
-  worth its catalogue calls exactly when the run publishes.
+- :attr:`RunSettings.publishes`, :attr:`RunSettings.enriches` and
+  :meth:`RunSettings.selection_label` answer the questions the creator and the
+  Library modules ask about a run, so they do not have to re-derive them.
+  Metadata enrichment is a question of its own ("may I spend catalogue and LLM
+  calls"), which is not the same question as "may I write into the library":
+  it follows the delivery only until the run states it
+  (:attr:`RunSettings.enrich_metadata`).
 
 Where the rules live. Invariants that hold for every run are checked in
 :meth:`RunSettings.__post_init__`: the mode is one of the three the graph
@@ -62,6 +65,7 @@ CLI_DEFAULT_VOICE = "af_bella"
 # Reasons a run delivers nothing. They are logged, so they read as prose.
 NOT_CONFIGURED = "no Library root is configured"
 INNER_RUN = "it is one file of a directory run"
+DIRECTORY_RUN = "a folder of files is not one book, so it has no Library item"
 
 
 @dataclass(frozen=True)
@@ -155,6 +159,12 @@ class RunSettings:
     delivery: Delivery = NoDelivery(NOT_CONFIGURED)
     mode: Mode = "full"
     checks: Checks = field(default_factory=Checks)
+    # Whether Metadata enrichment may spend catalogue and LLM calls on this
+    # run. None means "follow the delivery", which is the default: a run that
+    # publishes an item has somewhere to put the fields, a run that does not
+    # usually wants neither the spend nor the wait. A run that says so either
+    # way is obeyed (``--enrich``/``--no-enrich``).
+    enrich_metadata: Optional[bool] = None
     # Longest single M4B this run writes, in hours; longer books become
     # ordered Parts.
     max_part_hours: float = MAX_PART_HOURS
@@ -172,6 +182,20 @@ class RunSettings:
     def publishes(self) -> bool:
         """Whether this run ends by publishing a Library item."""
         return isinstance(self.delivery, PublishTo)
+
+    @property
+    def enriches(self) -> bool:
+        """Whether Metadata enrichment may run for this run.
+
+        The run's own answer when it gave one, and otherwise the delivery's:
+        a run that publishes fills the item's empty fields, a run that keeps
+        its audio in the work folder spends nothing on them. The global kill
+        switch (``AUDIFY_METADATA_LOOKUP``) is a property of the machine, not
+        of the run, so it is read where the catalogues are.
+        """
+        if self.enrich_metadata is None:
+            return self.publishes
+        return self.enrich_metadata
 
     def selection_label(self) -> Optional[str]:
         """The chapters this run asked for, canonically; None for the book."""
@@ -200,6 +224,11 @@ class RunSettings:
         ``confirm`` setting, and ``--graph`` chooses the pipeline rather than
         anything the creator is built with.
 
+        This is also the one entry point that falls back to the configured
+        Library root (``AUDIFY_LIBRARY_ROOT``): the person typing the command
+        owns the machine the variable is set on. A request arriving over the
+        network does not, so it states its root or publishes nothing.
+
         Raises:
             ValueError: when the chapter selection cannot apply to this
                 source, or the fidelity check was asked for without the
@@ -227,9 +256,33 @@ class RunSettings:
             # The flag says "skip the question"; the run setting says "ask".
             # Inverted here and nowhere else.
             confirm=not skip_confirmation,
+            # The command line's default root, read once, here.
+            library_root=resolve_library_root(keywords.pop("library_root", None)),
             **keywords,
         )
         return replace(settings, checks=replace(settings.checks, use_graph=use_graph))
+
+    @classmethod
+    def for_directory(
+        cls,
+        source: str | Path,
+        *,
+        skip_confirmation: bool = False,
+        **keywords: Any,
+    ) -> "RunSettings":
+        """Settings for a folder of files narrated as one audiobook.
+
+        The same door as :meth:`for_book`, with the one rule a folder adds: a
+        folder of mixed files has no Book key, so it has no Library item
+        identity and Re-publish could never find one. Neither the directory
+        run nor the per file runs inside it deliver anything, whatever
+        Library root is configured; the finished audio stays in the work
+        folder, tagged with the folder's name so a player orders its Parts.
+        """
+        settings = cls.for_book(
+            source, skip_confirmation=skip_confirmation, **keywords
+        )
+        return replace(settings, delivery=NoDelivery(DIRECTORY_RUN))
 
     @classmethod
     def for_upload(
@@ -245,11 +298,11 @@ class RunSettings:
 
         An upload is never asked a question (there is nobody at a terminal)
         and its Work directory is the request's temporary directory. The
-        settings the form does not offer keep their defaults, including the
-        Library root: an upload publishes wherever the operator's root points,
-        which is how it behaves today. Whether a REST upload should be able to
-        write into the library at all, and through which form field, is the
-        operator's call.
+        settings the form does not offer keep their defaults, and the Library
+        root is one the request must name: an upload publishes into the
+        library only where it says, never into the root the server happens to
+        have configured, because anyone who can reach the API could otherwise
+        write there.
 
         Raises:
             ValueError: when the chapter selection cannot apply to this
@@ -304,6 +357,7 @@ class RunSettings:
         max_part_hours: float = MAX_PART_HOURS,
         library_root: Optional[str | Path] = None,
         replace_item: bool = False,
+        enrich: Optional[bool] = None,
     ) -> "RunSettings":
         """Settings named one option at a time, with the defaults filled in.
 
@@ -341,6 +395,7 @@ class RunSettings:
             ),
             delivery=_delivery(library_root, replace_item),
             mode=_mode(mode),
+            enrich_metadata=enrich,
             checks=Checks(
                 fidelity_check=fidelity_check,
                 warn_stop=warn_stop,
@@ -367,16 +422,18 @@ class RunSettings:
         the scope is the whole file, nothing is asked at a terminal, and no
         quality check of the directory run applies to a single file.
 
-        The delivery is the directory run's as well, which is what happens
-        today: one Library item per file. A folder of articles is not a book,
-        so whether such a run should deliver anything at all, and as what, is
-        the owner's call; until it is made, nothing here changes.
+        It delivers nothing. One file of a folder is a chapter of the
+        directory run's audio, not a book of its own, so publishing it would
+        put half finished items in the library beside the audio nobody asked
+        for; the directory run's own output has no Library identity either
+        (:meth:`for_directory`).
         """
         return replace(
             self,
             source=Path(source),
             work_dir=Path(work_dir).resolve(),
             scope=Scope(),
+            delivery=NoDelivery(INNER_RUN),
             # The thresholds and the services are the directory run's; what
             # it verifies about the whole directory is not asked of one file.
             checks=replace(
@@ -405,13 +462,16 @@ def _resolve_work_dir(work_dir: Optional[str | Path]) -> Path:
 
 
 def _delivery(library_root: Optional[str | Path], replace_item: bool) -> Delivery:
-    """Publish into the given Library root, else into the configured one.
+    """Publish into the given Library root, or publish nothing.
 
-    Reading the environment here, at the edge, is what keeps it out of the
-    creator: a settings value either names a Library root or says it has
-    none, and nothing downstream falls back to a variable.
+    Nothing here reads the environment: a settings value either names a
+    Library root because its entry point was given one, or it says it has
+    none, and nothing downstream falls back to a variable. Which entry point
+    may take the configured root as its default is that entry point's rule
+    (:meth:`RunSettings.for_book`), because a caller who cannot see the
+    server's environment cannot mean it.
     """
-    root = resolve_library_root(library_root)
-    if root is None:
+    if not library_root:
         return NoDelivery(NOT_CONFIGURED)
+    root = Path(library_root).expanduser().resolve()
     return PublishTo(library_root=root, replace_item=replace_item)

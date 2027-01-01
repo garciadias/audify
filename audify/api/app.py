@@ -288,10 +288,27 @@ def create_audiobook(
             "(same as the CLI's --graph; experimental)"
         ),
     ),
+    library_root: Optional[str] = Form(
+        None,
+        description=(
+            "Folder the audiobook server scans. Empty (the default) publishes "
+            "nothing and the M4B comes back in the response only; the "
+            "server's own AUDIFY_LIBRARY_ROOT is never used. Must be separate "
+            "from the request's work directory."
+        ),
+    ),
+    replace_item: bool = Form(
+        False,
+        description=(
+            "With library_root: replace the book's Library item even when it "
+            "was made from other chapters"
+        ),
+    ),
 ) -> FileResponse:
     """Convert an uploaded EPUB or PDF to an M4B audiobook using LLM script generation.
 
-    The response is the M4B audiobook file as a binary download.
+    The response is the M4B audiobook file as a binary download. The upload
+    publishes a Library item only when it names a `library_root`.
     """
     try:
         chapter_selection = parse_chapter_selection(chapters)
@@ -332,6 +349,11 @@ def create_audiobook(
                 chapter_selection=chapter_selection if is_epub else None,
                 max_chapters=max_chapters if is_epub else None,
                 use_graph=graph,
+                # Stated by the request or not at all: the service's own
+                # configuration never decides that an upload may write into
+                # the library.
+                library_root=library_root or None,
+                replace_item=replace_item,
             )
             creator = get_creator(input_path.suffix.lower(), settings)
 

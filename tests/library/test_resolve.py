@@ -337,6 +337,65 @@ def test_the_creator_enriches_only_when_it_publishes(tmp_path, monkeypatch):
     factory.assert_not_called()
 
 
+def test_a_run_that_asks_to_enrich_does_so_without_publishing(tmp_path, monkeypatch):
+    """Spending catalogue calls is not the same decision as publishing.
+
+    A run that keeps its audio in the work folder can still want the fields
+    in its ``metadata.json``, for a publish later on.
+    """
+    monkeypatch.setenv("AUDIFY_METADATA_LOOKUP", "1")
+    catalogue = _Catalogue(CatalogueRecord("openlibrary", publisher="Catalogue Press"))
+
+    with patch(
+        "audify.audiobook_creator.default_catalogues", return_value=[catalogue]
+    ):
+        creator = make_creator(
+            tmp_path,
+            source=_epub(tmp_path / "a_ordem_do_capital.epub"),
+            enrich=True,
+            task="direct",
+            translate=None,
+        )
+
+    assert creator.library_root is None
+    assert creator.book_metadata.publisher == "Catalogue Press"
+    assert creator.book_metadata.provenance["publisher"] == "openlibrary"
+
+
+def test_a_publishing_run_that_refuses_enrichment_asks_no_catalogue(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("AUDIFY_METADATA_LOOKUP", "1")
+
+    with patch("audify.audiobook_creator.default_catalogues") as factory:
+        creator = make_creator(
+            tmp_path,
+            source=_epub(tmp_path / "a_ordem_do_capital.epub"),
+            library_root=tmp_path / "lib",
+            enrich=False,
+            task="direct",
+            translate=None,
+        )
+
+    factory.assert_not_called()
+    assert creator.book_metadata.publisher == ""
+
+
+def test_the_kill_switch_beats_a_run_that_asked_to_enrich(tmp_path, monkeypatch):
+    monkeypatch.setenv("AUDIFY_METADATA_LOOKUP", "0")
+
+    with patch("audify.audiobook_creator.default_catalogues") as factory:
+        make_creator(
+            tmp_path,
+            source=_epub(tmp_path / "a_ordem_do_capital.epub"),
+            enrich=True,
+            task="direct",
+            translate=None,
+        )
+
+    factory.assert_not_called()
+
+
 def test_a_titleless_epub_is_titled_from_its_file_name(tmp_path):
     """An OPF with no title leaves the reader with none to report, and the
     file name is what the library gets instead."""
