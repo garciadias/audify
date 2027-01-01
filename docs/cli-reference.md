@@ -28,8 +28,8 @@ directory, processes all supported files inside it.
 | `--tts-provider` | `-tp`  | TTS provider: `kokoro`, `openai`, `aws`, `google`, `qwen`           | `kokoro`            |
 | `--voice`        | `-v`   | Voice name or ID for the selected TTS provider                      | `af_bella`          |
 | `--voice-model`  | `-vm`  | Model name sent to the Kokoro-compatible speech API (`phonon` for Ollama's Phonon) | `TTS_MODEL` or `kokoro` |
-| `--language`     | `-l`   | Language the book is written in (also the audio's, without `--translate`) | `en`          |
-| `--translate`    | `-t`   | Translate text to this language; for a single book the title and chapter titles too (not for a directory) |                     |
+| `--language`     | `-l`   | Language the book is written in (also the audio's, without `--translate`); wins over the language the file declares | `en`          |
+| `--translate`    | `-t`   | Translate text to this language; for a single book the title and chapter titles too (not for a directory). The same language as `-l` is no translation |                     |
 | `--llm-model`    | `-m`   | LLM model name. Prefix with `api:` for cloud (e.g. `api:openai/gpt-4o`) | `magistral:24b` |
 | `--llm-base-url` |        | Base URL for local Ollama API                                       | `http://localhost:11434` |
 | `--max-chapters` | `-mc`  | Maximum chapters to process (EPUB only)                             |                     |

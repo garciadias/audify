@@ -8,7 +8,12 @@ import pytest
 from audify.library.identity import ItemIdentity, item_identity
 from audify.library.metadata import BookMetadata
 from audify.library.publish import PublishRequest, publish_item
-from audify.library.rendition import LLM_SCRIPT_TAG, apply_rendition, rendition_kind
+from audify.library.rendition import (
+    LLM_SCRIPT_TAG,
+    apply_rendition,
+    rendition_kind,
+    translation_target,
+)
 from tests.fixtures.creators import make_creator
 
 
@@ -55,10 +60,51 @@ def test_translated_rendition_keeps_title_and_changes_language():
 
 
 def test_translation_to_the_same_language_is_not_a_translation():
-    r = apply_rendition(_meta(), task="audiobook", requires_llm=True, translate_to="en")
+    """One function answers it, before the rendition is built.
+
+    ``translation_target`` compares the run's own two languages, and the
+    rendition is handed the answer, so the folder suffix, the tags and the
+    Item identity cannot disagree with the narration.
+    """
+    target = translation_target("en", "en")
+    assert target is None
+
+    r = apply_rendition(
+        _meta(), task="audiobook", requires_llm=True, translate_to=target
+    )
     assert r.folder_title == "The Three-Body Problem"
     assert not any(t.startswith("translated-from") for t in r.metadata.tags)
     assert r.translation_target is None
+
+
+@pytest.mark.parametrize(
+    ("read_as", "speaks", "expected"),
+    [
+        ("zh", "en", "en"),
+        # An ebook that declares a language its text is not in is common, so
+        # only these two values decide, whatever the file says.
+        ("en", "zh", "zh"),
+        ("zh", "zh", None),
+        ("en-US", "en", None),
+    ],
+)
+def test_the_runs_own_languages_decide_a_translation(read_as, speaks, expected):
+    assert translation_target(speaks, read_as) == expected
+
+
+def test_a_rendition_trusts_the_translation_target_it_is_given():
+    """The caller decided it, so the rendition does not decide again.
+
+    A Metadata override can set the book's language to the one the run
+    speaks, and the run is still the translation its own two languages make
+    it; deriving a second answer here from the metadata is what let the
+    folder name and the narration disagree.
+    """
+    r = apply_rendition(
+        _meta(), task="audiobook", requires_llm=True, translate_to="en"
+    )
+    assert r.translation_target == "en"
+    assert r.folder_title == "The Three-Body Problem [en]"
 
 
 def test_source_metadata_is_not_modified():

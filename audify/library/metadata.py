@@ -422,6 +422,21 @@ def narrator_label(
     return f"{pretty} ({voice})" if voice else pretty
 
 
+# ``Engine (voice)``: an engine, then a voice in brackets, and nothing else.
+_NARRATOR_LABEL_RE = re.compile(r"^[^()]+\([^()]+\)$")
+
+
+def looks_like_narrator(label: str) -> bool:
+    """Whether *label* has the shape :func:`narrator_label` writes.
+
+    Used to warn about a hand-typed Narrator rather than to refuse one: a
+    book made by an older Audify may genuinely name a voice today's
+    configuration cannot produce, and rebuilding the label from current
+    settings would be a guess.
+    """
+    return bool(_NARRATOR_LABEL_RE.match(label.strip()))
+
+
 def title_from_filename(path: Path) -> str:
     """A readable title from a file name: ``the_wandering-earth`` becomes
     ``The Wandering Earth``. Used only when the source has no title."""
@@ -431,9 +446,11 @@ def title_from_filename(path: Path) -> str:
 
 
 _PDF_PLACEHOLDERS = {"untitled", "untitled document", "anonymous", "unknown", "user"}
-# Stand-ins a reader hands over when a book has no title of its own: a PDF
-# generator's default, and EpubReader's sentinel for an OPF without a title.
-# A stand-in must never reach the library as a book's title.
+# Stand-ins that stand for a title in data already written to disk: a PDF
+# generator's default in an info dictionary, and the sentinel older runs wrote
+# into work folder names and metadata when an OPF declared no title. Readers
+# hand over an empty title now, so nothing produces the sentinel; it is still
+# read, because the folders and the metadata it named are still out there.
 _PLACEHOLDER_TITLES = _PDF_PLACEHOLDERS | {"missing title"}
 
 

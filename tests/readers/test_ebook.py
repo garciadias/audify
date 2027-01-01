@@ -630,7 +630,7 @@ class TestEpubReader:
 
     @patch("audify.readers.ebook.epub.read_epub")
     def test_get_title_missing(self, mock_read_epub, temp_epub_path):
-        """Test getting title when both book.title and metadata are missing."""
+        """A book with no title of its own reports none, not a stand-in."""
         mock_book = Mock()
         mock_book.title = None
         mock_book.get_metadata.return_value = []
@@ -638,7 +638,7 @@ class TestEpubReader:
 
         reader = EpubReader(temp_epub_path)
 
-        assert reader.title == "missing title"
+        assert reader.title == ""
 
     @patch("audify.readers.ebook.epub.read_epub")
     def test_get_title_empty_metadata(self, mock_read_epub, temp_epub_path):
@@ -650,7 +650,7 @@ class TestEpubReader:
 
         reader = EpubReader(temp_epub_path)
 
-        assert reader.title == "missing title"
+        assert reader.title == ""
 
     @patch("builtins.open", new_callable=mock_open)
     @patch("audify.readers.ebook.epub.read_epub")

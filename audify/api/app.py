@@ -10,7 +10,7 @@ GET  /health            – liveness probe
 GET  /metrics           – Prometheus metrics (request counts and latencies)
 GET  /voices            – list voices available from the configured TTS provider
 GET  /providers         – list all supported TTS providers
-POST /synthesize        – convert an uploaded EPUB/PDF to MP3 (simple TTS)
+POST /synthesize        – convert an uploaded EPUB to an M4B, a PDF to an MP3
 POST /audiobook         – convert an uploaded EPUB/PDF to an M4B audiobook via LLM
 """
 
@@ -174,9 +174,11 @@ def synthesize(
         None, description="Translate to this language before synthesis"
     ),
 ) -> FileResponse:
-    """Convert an uploaded EPUB or PDF file to an MP3 audio file.
+    """Convert an uploaded EPUB or PDF file to one audio file, without an LLM.
 
-    The response is the MP3 file as a binary download.
+    The response is a binary download: an M4B with chapters for an EPUB, a
+    single MP3 for a PDF. Either carries the book's own tags (title, author,
+    Narrator), resolved from the file and a Metadata override beside it.
     """
     with tempfile.TemporaryDirectory(prefix="audify_api_synth_") as tmp:
         tmp_path = Path(tmp)

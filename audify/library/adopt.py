@@ -32,8 +32,16 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Optional, Sequence
 
+from ebooklib import epub
+
 from audify.library.catalogue import default_catalogues, lookup_enabled
-from audify.library.identity import ItemIdentity, book_key_from_epub, book_key_from_text
+from audify.library.identity import (
+    ItemIdentity,
+    book_key_from_epub,
+    book_key_from_text,
+    epub_spine_text,
+)
+from audify.library.inference import Generate
 from audify.library.metadata import (
     BookMetadata,
     title_from_filename,
@@ -62,6 +70,32 @@ _PART_RE = re.compile(r"^(?P<base>.+?)_part(?P<n>\d+)$")
 # A --chapters run writes to <book>_chapters_<selection> (see
 # chapter_selection.selection_folder_suffix); its book is <book>.
 _SELECTION_RE = SELECTION_SUFFIX_RE
+
+
+@dataclass(frozen=True)
+class Adoption:
+    """What an adoption may use besides the old output itself.
+
+    Args:
+        narrators: The Narrator to record, as the person running the
+            adoption named it (``publish --narrator``).
+        infer: Rung 2 of Metadata enrichment (``publish --infer``). ``None``,
+            the default, leaves an adoption offline apart from the catalogue
+            lookup: adopting a whole output folder would otherwise depend on
+            a running LLM for every book in it.
+        scratch_dir: Where a cover found now is written. It never goes into
+            the old output folder (ADR-0003); ``None`` makes a temporary one.
+    """
+
+    narrators: Sequence[str] = ()
+    infer: Optional[Generate] = None
+    scratch_dir: Optional[Path] = None
+
+    def enrichment(self) -> Enrichment:
+        """The rungs of Metadata enrichment this adoption may use."""
+        if not lookup_enabled():
+            return Enrichment(infer=self.infer)
+        return Enrichment(catalogues=default_catalogues(), infer=self.infer)
 
 
 @dataclass
@@ -206,6 +240,20 @@ def match_ebook(name: str, index: dict[str, list[Path]]) -> tuple[Optional[Path]
     return next(iter(keys.values())), ""
 
 
+def ebook_text(ebook: Path) -> str:
+    """The book's own text, for rung 2 of Metadata enrichment.
+
+    A PDF is read through its reader; an EPUB's spine is the same text the
+    Book key is computed from, so a book that failed to parse there fails
+    here too, and resolution leaves the inferred fields empty.
+    """
+    if ebook.suffix.lower() == ".pdf":
+        from audify.readers.pdf import PdfReader
+
+        return PdfReader(ebook).cleaned_text
+    return epub_spine_text(epub.read_epub(str(ebook)))
+
+
 def match_output_ebook(
     name: str, index: dict[str, list[Path]]
 ) -> tuple[Optional[Path], str]:
@@ -307,12 +355,11 @@ def plan_adoption(
     library_root: Path,
     output: OldOutput,
     ebook_index: dict[str, list[Path]],
-    narrators: Optional[list[str]] = None,
-    scratch_dir: Optional[Path] = None,
+    adoption: Adoption = Adoption(),
 ) -> AdoptPlan:
-    scratch_dir = scratch_dir or Path(tempfile.mkdtemp(prefix="audify-adopt-"))
+    scratch_dir = adoption.scratch_dir or Path(tempfile.mkdtemp(prefix="audify-adopt-"))
     ebook, note = match_output_ebook(output.name, ebook_index)
-    narrators = list(narrators or [])
+    narrators = list(adoption.narrators)
     old_cover = None
     if output.work_dir is not None and (output.work_dir / "cover.jpg").exists():
         old_cover = output.work_dir / "cover.jpg"
@@ -330,10 +377,10 @@ def plan_adoption(
             # the run's other working files, never into the output folder.
             cover=old_cover,
             cover_dir=scratch_dir / output.name,
+            # Rung 2 reads the book itself, so it needs the ebook's text.
+            text=(lambda: ebook_text(ebook)) if ebook is not None else None,
         ),
-        Enrichment(catalogues=default_catalogues())
-        if lookup_enabled()
-        else Enrichment.off(),
+        adoption.enrichment(),
     )
     metadata = resolved.metadata
     cover = resolved.cover
@@ -444,14 +491,22 @@ def adopt(
     apply: bool = False,
     narrators: Optional[list[str]] = None,
     echo: Callable[[str], Any] = print,
+    infer: Optional[Generate] = None,
 ) -> list[AdoptPlan]:
-    """Plan (and with *apply*, carry out) the adoption of *output_dir*."""
+    """Plan (and with *apply*, carry out) the adoption of *output_dir*.
+
+    *infer* runs rung 2 of Metadata enrichment for each adopted book; without
+    it an adoption makes no LLM call at all.
+    """
     outputs = find_old_outputs(output_dir)
     index = index_ebooks(ebook_dirs)
     plans: list[AdoptPlan] = []
     scratch = Path(tempfile.mkdtemp(prefix="audify-adopt-"))
+    adoption = Adoption(
+        narrators=list(narrators or []), infer=infer, scratch_dir=scratch
+    )
     try:
-        _adopt_all(library_root, outputs, index, narrators, apply, echo, plans, scratch)
+        _adopt_all(library_root, outputs, index, adoption, apply, echo, plans)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     unmatched = [p for p in plans if p.ebook is None]
@@ -466,18 +521,17 @@ def _adopt_all(
     library_root: Path,
     outputs: list[OldOutput],
     index: dict[str, list[Path]],
-    narrators: Optional[list[str]],
+    adoption: Adoption,
     apply: bool,
     echo: Callable[[str], Any],
     plans: list[AdoptPlan],
-    scratch: Path,
 ) -> None:
     """Plan each output, and apply it before the scratch folder (which may
     hold its extracted cover) is removed."""
     planned: dict[ItemIdentity, str] = {}
     for output in outputs:
         try:
-            plan = plan_adoption(library_root, output, index, narrators, scratch)
+            plan = plan_adoption(library_root, output, index, adoption)
         except Exception as e:
             echo(f"SKIP {output.name}: {e}")
             continue

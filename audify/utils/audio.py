@@ -8,13 +8,16 @@ modules to reduce code duplication and provide consistent audio handling.
 import logging
 import struct
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Mapping, Optional
 
 import tqdm
 from pydub import AudioSegment
 from pydub.exceptions import CouldntDecodeError
 
 logger = logging.getLogger(__name__)
+
+# The image formats an MP3 can carry as its cover art.
+_MP3_COVER_SUFFIXES = (".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff")
 
 
 class AudioProcessor:
@@ -46,6 +49,8 @@ class AudioProcessor:
         wav_path: Path,
         bitrate: str = "192k",
         remove_original: bool = True,
+        tags: Optional[Mapping[str, str]] = None,
+        cover: Optional[Path] = None,
     ) -> Path:
         """
         Convert a WAV file to MP3 format.
@@ -54,6 +59,9 @@ class AudioProcessor:
             wav_path: Path to the WAV file
             bitrate: MP3 bitrate (default: "192k")
             remove_original: Whether to remove the original WAV file
+            tags: Book tags to embed (title, artist, ...), none by default
+            cover: Cover image to embed; ignored when it is not a JPEG or PNG,
+                the only formats an MP3 can carry
 
         Returns:
             Path to the created MP3 file
@@ -64,10 +72,20 @@ class AudioProcessor:
         """
         mp3_path = wav_path.with_suffix(".mp3")
         logger.info(f"Converting {wav_path.name} to MP3...")
+        art = str(cover) if cover is not None and cover.exists() else None
+        if art is not None and not art.lower().endswith(_MP3_COVER_SUFFIXES):
+            logger.info(f"Not embedding {cover}: an MP3 carries a JPEG or a PNG.")
+            art = None
 
         try:
             audio = AudioSegment.from_wav(str(wav_path))
-            audio.export(str(mp3_path), format="mp3", bitrate=bitrate)
+            audio.export(
+                str(mp3_path),
+                format="mp3",
+                bitrate=bitrate,
+                tags=dict(tags) if tags else None,
+                cover=art,
+            )
             logger.info(f"MP3 conversion successful: {mp3_path.name}")
 
             if remove_original:

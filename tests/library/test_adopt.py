@@ -3,6 +3,7 @@
 import json
 import subprocess
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from click.testing import CliRunner
@@ -10,6 +11,7 @@ from click.testing import CliRunner
 from audify.cli import cli
 from audify.library.adopt import adopt, find_old_outputs, index_ebooks, match_ebook
 from audify.library.publish import MANIFEST
+from audify.utils.constants import ollama_api_base_url_default
 from audify.utils.text import get_file_name_title
 from tests.fixtures.audio import make_m4b
 from tests.fixtures.books import Chapter, make_epub
@@ -282,6 +284,58 @@ def test_cli_refuses_overlapping_folders(tmp_path):
         ],
     )
     assert result.exit_code != 0
+
+
+def _adopt_cli(tmp_path: Path, *extra: str):
+    out = tmp_path / "out"
+    out.mkdir(exist_ok=True)
+    return CliRunner().invoke(
+        cli,
+        [
+            "publish",
+            "--adopt",
+            "--output",
+            str(out),
+            "--library-root",
+            str(tmp_path / "lib"),
+            *extra,
+        ],
+    )
+
+
+def test_cli_reports_a_narrator_of_another_shape_and_adopts_it(tmp_path):
+    """A typo in --narrator silently became library data.
+
+    It is still accepted: a book made by an older Audify may name a voice no
+    current setting can produce, so the label is reported, not refused.
+    """
+    reported = _adopt_cli(tmp_path, "--narrator", "kokoro af_bella")
+
+    assert reported.exit_code == 0, reported.output
+    assert "does not read as" in reported.output
+
+    accepted = _adopt_cli(tmp_path, "--narrator", "Kokoro (af_bella)")
+
+    assert accepted.exit_code == 0, accepted.output
+    assert "does not read as" not in accepted.output
+
+
+def test_cli_builds_an_llm_client_only_for_infer(tmp_path):
+    """Adopt is offline by default: it had no LLM client anywhere in its
+    call path, and ``--infer`` is the only thing that gives it one."""
+    with patch("audify.audiobook_creator.LLMClient") as client:
+        quiet = _adopt_cli(tmp_path)
+
+        assert quiet.exit_code == 0, quiet.output
+        assert client.call_count == 0
+
+        asked = _adopt_cli(tmp_path, "--infer", "--llm-model", "api:deepseek/chat")
+
+    assert asked.exit_code == 0, asked.output
+    assert "Inferring metadata with api:deepseek/chat" in asked.output
+    client.assert_called_once_with(
+        ollama_api_base_url_default(), "api:deepseek/chat"
+    )
 
 
 def test_selection_and_full_run_are_not_parts_of_one_book(tmp_path):

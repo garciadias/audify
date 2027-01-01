@@ -29,6 +29,7 @@ logger = logging.getLogger(__name__)
 
 LIBRARY_ROOT_ENV = "AUDIFY_LIBRARY_ROOT"
 UNKNOWN_AUTHOR = "Unknown Author"
+UNTITLED = "Untitled"
 METADATA_JSON = "metadata.json"
 COVER_NAME = "cover.jpg"
 MANIFEST = ".audify.json"
@@ -85,13 +86,40 @@ def check_separate(library_root: Path, work_dir: Path) -> None:
         )
 
 
+def item_title(
+    metadata: BookMetadata,
+    folder_title: Optional[str] = None,
+    source_ebook: Optional[Path] = None,
+) -> str:
+    """The name a Library item's folder and files take, never empty.
+
+    A title the Metadata override cleared on purpose stays cleared (an
+    override wins over every source, and resolution does not refill it), so
+    such an item is named after its Source ebook's file instead, and after
+    ``Untitled`` when there is no ebook either. The rendition's own suffix is
+    kept, so a Translated rendition of a titleless book still gets a folder
+    of its own (``the_wandering_earth [pt]``).
+
+    *folder_title* replaces the title, for a Translated rendition or a
+    Derived work whose title field stays the book's.
+    """
+    if metadata.title.strip():
+        return safe_name(folder_title or metadata.title) or UNTITLED
+    stand_in = (safe_name(source_ebook.stem) if source_ebook else "") or UNTITLED
+    suffix = (folder_title or "").strip()
+    return safe_name(f"{stand_in} {suffix}".strip())
+
+
 def item_relative_dir(
-    metadata: BookMetadata, folder_title: Optional[str] = None
+    metadata: BookMetadata,
+    folder_title: Optional[str] = None,
+    source_ebook: Optional[Path] = None,
 ) -> Path:
     """``Author/[Series/]Title`` for a Library item.
 
     *folder_title* replaces the title in the last folder name, for a
     Translated rendition (``Title [pt]``) whose title stays the ebook's.
+    *source_ebook* names an item whose title was cleared (:func:`item_title`).
     """
     author = safe_name(metadata.authors[0]) if metadata.authors else ""
     parts = [author or UNKNOWN_AUTHOR]
@@ -99,18 +127,21 @@ def item_relative_dir(
         series = safe_name(metadata.series[0].name)
         if series:
             parts.append(series)
-    title = safe_name(folder_title or metadata.title) or "Untitled"
-    parts.append(title)
+    parts.append(item_title(metadata, folder_title, source_ebook))
     return Path(*parts)
 
 
-def audio_names(metadata: BookMetadata, audio_files: Sequence[Path]) -> list[str]:
+def audio_names(
+    metadata: BookMetadata,
+    audio_files: Sequence[Path],
+    source_ebook: Optional[Path] = None,
+) -> list[str]:
     """File names for the audio inside a Library item.
 
     One file is ``Title.m4b``; Parts are ``Title - Part 01.m4b`` and so on, so
     the order is right even for a player that ignores track tags.
     """
-    title = safe_name(metadata.title) or "Untitled"
+    title = item_title(metadata, source_ebook=source_ebook)
     if len(audio_files) == 1:
         return [f"{title}{audio_files[0].suffix}"]
     width = max(2, len(str(len(audio_files))))
@@ -126,8 +157,10 @@ def ebook_name(metadata: BookMetadata, source_ebook: Path) -> str:
     Downloads arrive named like ``Title{Author}(2026, Publisher){id}
     libgen.li.epub``; the server lists that name as the ebook's.
     """
-    title = safe_name(metadata.title) or safe_name(source_ebook.stem) or "Untitled"
-    return f"{title}{source_ebook.suffix.lower()}"
+    return (
+        f"{item_title(metadata, source_ebook=source_ebook)}"
+        f"{source_ebook.suffix.lower()}"
+    )
 
 
 def abs_metadata(
@@ -187,7 +220,7 @@ def _planned_files(
 ) -> dict[str, Path | bytes]:
     """Every file Audify writes into a Library item: name to source or content."""
     planned: dict[str, Path | bytes] = dict(
-        zip(audio_names(metadata, audio_files), audio_files)
+        zip(audio_names(metadata, audio_files, source_ebook), audio_files)
     )
     if source_ebook is not None:
         planned[ebook_name(metadata, source_ebook)] = source_ebook
@@ -608,7 +641,7 @@ def plan_publish(request: PublishRequest) -> PublishPlan:
             # the source language is corrected in place.
             return _republish_plan(request, identity, existing, planned, ebook)
 
-    target = item_relative_dir(metadata, request.rendition.folder_title)
+    target = item_relative_dir(metadata, request.rendition.folder_title, source_ebook)
     final_dir = request.library_root / target
     if final_dir.exists():
         return PublishPlan(
