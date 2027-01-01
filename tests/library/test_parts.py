@@ -33,9 +33,7 @@ def test_the_published_split_threshold_is_fourteen_hours():
 
 
 @needs_ffmpeg
-def test_the_split_message_states_the_limit_it_compared_against(
-    tmp_path, monkeypatch, caplog
-):
+def test_the_split_message_states_the_limit_it_compared_against(tmp_path, caplog):
     """The split is announced with the limit in force, not a written figure.
 
     Six user facing strings used to write the figure by hand, so changing
@@ -43,9 +41,9 @@ def test_the_split_message_states_the_limit_it_compared_against(
     now, and it reads the limit it compared against.
     """
     limit = 5 / 3600
-    monkeypatch.setattr("audify.audiobook_creator.MAX_PART_HOURS", limit)
     creator = make_creator(
         tmp_path,
+        max_part_hours=limit,
         episodes_path=_episodes(tmp_path, 2, 2, 2),
         chapter_titles=["One", "Two", "Three"],
     )
