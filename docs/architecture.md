@@ -91,6 +91,11 @@ Convert text to speech via TTS providers:
 - `EpubSynthesizer` / `PdfSynthesizer` -- Direct TTS (no LLM)
 - `VoiceSamplesSynthesizer` -- Voice comparison tool
 
+Sentence splitting keeps short chapter headings with the following text.
+Western punctuation needs trailing whitespace to split a sentence, so decimal
+numbers and dotted initials stay intact. CJK punctuation such as `。` also
+splits sentences without a space.
+
 ### Audio Processing (`audify/utils/`)
 
 - `audio.py` -- Combines audio, format conversion
