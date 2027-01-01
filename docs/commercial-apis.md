@@ -1,13 +1,13 @@
 # Using Commercial APIs with Audify
 
-Audify now supports commercial LLM APIs in addition to local Ollama models. This allows you to use powerful cloud-based models like DeepSeek, Claude, GPT-4, and Gemini for generating audiobook scripts.
+Audify can use commercial LLM APIs instead of a local Ollama model to write scripts and translate, through [LiteLLM](https://docs.litellm.ai/docs/providers): DeepSeek, Anthropic Claude, OpenAI GPT, Google Gemini and any other provider LiteLLM supports.
 
 ## Supported APIs
 
-- **DeepSeek** - Fast and cost-effective API
-- **Anthropic Claude** - High-quality reasoning and long context
-- **OpenAI GPT** - Industry-standard models
-- **Google Gemini** - Google's latest AI models
+- **DeepSeek** (`DEEPSEEK` key)
+- **Anthropic Claude** (`ANTHROPIC` key)
+- **OpenAI GPT** (`OPENAI` key)
+- **Google Gemini** (`GEMINI` or `GOOGLE` key)
 
 ## Setup
 
@@ -46,28 +46,24 @@ GEMINI=your-google-api-key-here
 1. Visit [https://platform.deepseek.com/](https://platform.deepseek.com/)
 2. Sign up for an account
 3. Generate an API key from your dashboard
-4. DeepSeek offers competitive pricing and good performance
 
 #### Anthropic Claude
 
 1. Visit [https://console.anthropic.com/](https://console.anthropic.com/)
 2. Create an account
 3. Generate an API key
-4. Claude excels at reasoning and has large context windows
 
 #### OpenAI
 
 1. Visit [https://platform.openai.com/](https://platform.openai.com/)
 2. Sign up and add billing information
 3. Generate an API key from the API section
-4. Models include GPT-4, GPT-4-turbo, GPT-3.5-turbo
 
 #### Google Gemini
 
 1. Visit [https://ai.google.dev/](https://ai.google.dev/)
 2. Get started with Gemini API
 3. Create an API key
-4. Gemini offers various models including Gemini Pro
 
 ## Usage
 
@@ -83,62 +79,38 @@ audify mybook.epub -m "api:deepseek/deepseek-chat"
 audify mybook.epub -m "api:deepseek/deepseek-reasoner"
 ```
 
-### Claude Examples
+### Other Providers
+
+The text after `api:` is a LiteLLM model name, `<provider>/<model>`. Use a
+model your provider serves today; providers retire model names often, so this
+page names none:
 
 ```bash
-# Using Claude 3 Sonnet
-audify mybook.epub -m "api:anthropic/claude-3-sonnet-20240229"
-
-# Using Claude 3.5 Sonnet (latest)
-audify mybook.epub -m "api:anthropic/claude-3-5-sonnet-20240620"
-
-# Using Claude 3 Opus (most capable)
-audify mybook.epub -m "api:anthropic/claude-3-opus-20240229"
-```
-
-### OpenAI Examples
-
-```bash
-# Using GPT-4
-audify mybook.epub -m "api:openai/gpt-4"
-
-# Using GPT-4 Turbo
-audify mybook.epub -m "api:openai/gpt-4-turbo-preview"
-
-# Using GPT-3.5 Turbo (faster, cheaper)
-audify mybook.epub -m "api:openai/gpt-3.5-turbo"
-```
-
-### Google Gemini Examples
-
-```bash
-# Using Gemini Pro
-audify mybook.epub -m "api:gemini/gemini-pro"
-
-# Using Gemini 1.5 Pro
-audify mybook.epub -m "api:gemini/gemini-1.5-pro"
+audify mybook.epub -m "api:anthropic/<model>"
+audify mybook.epub -m "api:openai/<model>"
+audify mybook.epub -m "api:gemini/<model>"
 ```
 
 ## Complete Example
 
 ```bash
 # Create audiobook using DeepSeek with Spanish translation
+# (the scripts are kept in the book's scripts/ folder)
 audify mybook.epub \
   -m "api:deepseek/deepseek-chat" \
   -l en \
   -t es \
-  -v af_bella \
-  --save-scripts
+  -v af_bella
 
-# Create audiobook from PDF using Claude
+# Create audiobook from PDF using a Claude model
 audify document.pdf \
-  -m "api:anthropic/claude-3-sonnet-20240229" \
+  -m "api:anthropic/<model>" \
   -l en \
   -v af_sarah
 
-# Process directory of books using GPT-4
+# Process directory of books using a GPT model
 audify ./books/ \
-  -m "api:openai/gpt-4-turbo-preview" \
+  -m "api:openai/<model>" \
   -l en \
   -o ./output
 ```
@@ -149,30 +121,10 @@ audify ./books/ \
 |---------|---------------|-----------------|
 | **Cost** | Free | Pay per token |
 | **Privacy** | Complete privacy | Data sent to cloud |
-| **Speed** | Depends on hardware | Generally faster |
-| **Quality** | Varies by model | State-of-the-art |
+| **Speed** | Depends on hardware | Depends on the provider |
+| **Quality** | Varies by model | Varies by model |
 | **Internet** | Not required | Required |
 | **Setup** | Install Ollama + models | Just API key |
-
-## Model Recommendations
-
-### For Best Quality
-
-- Claude 3 Opus: Best reasoning and quality
-- GPT-4: Reliable and well-tested
-- Claude 3.5 Sonnet: Great balance of quality and speed
-
-### For Best Value
-
-- DeepSeek Chat: Very cost-effective
-- GPT-3.5 Turbo: Fast and affordable
-- Gemini Pro: Good balance
-
-### For Reasoning Tasks
-
-- DeepSeek R1: Specialized reasoning model
-- Claude 3 Opus: Excellent reasoning
-- GPT-4: Strong reasoning capabilities
 
 ## Troubleshooting
 
@@ -205,7 +157,7 @@ Error: Could not connect to commercial API
 ### Invalid Model Name
 
 ```
-Error: Failed to generate audiobook script
+Error: Failed to generate script due to: ...
 ```
 
 **Solution:**
@@ -241,7 +193,7 @@ Commercial APIs charge based on token usage (input + output). Audiobook generati
 
 **Tips to minimize costs:**
 
-1. Use more cost-effective models like DeepSeek or GPT-3.5
+1. Use a lower-priced model for drafts
 2. Limit `--max-chapters` for testing
 3. Monitor your API usage on the provider's dashboard
 4. Consider using Ollama for testing, then commercial APIs for final output

@@ -6,8 +6,8 @@ Audify exposes a FastAPI HTTP server for programmatic access.
 
 ```bash
 # Development mode (auto-reload)
-audify api
-# or: task api
+task api
+# which runs: uv run uvicorn audify.api.app:app --reload --host 0.0.0.0 --port 8000
 
 # Via Docker (starts with Kokoro and Ollama)
 docker compose --profile kokoro --profile ollama --profile api up -d
@@ -34,6 +34,7 @@ docker compose exec api tail -f /app/logs/audify.log
 | Method | Path           | Description                      |
 |--------|----------------|----------------------------------|
 | GET    | `/health`      | Health check                     |
+| GET    | `/metrics`     | Prometheus metrics (request counts, latencies, requests in flight) |
 | GET    | `/providers`   | List available TTS providers     |
 | GET    | `/voices`      | List voices (query: `provider`, `language`) |
 | POST   | `/synthesize`  | Convert an EPUB to M4B, a PDF to MP3 |
@@ -44,16 +45,38 @@ narrator and, for an EPUB, the cover), read from the file itself and from a
 `metadata.override.json` in the output folder. A PDF carries no cover of its
 own, so a PDF run has one only when metadata enrichment finds it.
 
+## Form fields
+
+Both `POST` endpoints take a multipart form:
+
+| Field | Endpoints | Default | Description |
+|-------|-----------|---------|-------------|
+| `file` | both | required | The EPUB or PDF |
+| `voice` | both | `ef_dora` | Voice ID for the provider |
+| `language` | both | the EPUB's declared language; `en` for a PDF | Language the book is written in |
+| `tts_provider` | both | `TTS_PROVIDER`, else `kokoro` | `kokoro`, `openai`, `aws`, `google` or `qwen` |
+| `translate` | both | none | Language to translate into |
+| `llm_model` | `/audiobook` | `OLLAMA_MODEL`, else `magistral:24b` | Script LLM; `api:<provider>/<model>` for a commercial API |
+| `llm_base_url` | `/audiobook` | `OLLAMA_API_URL`, else `http://localhost:11434` | Ollama endpoint |
+| `max_chapters` | `/audiobook` | all | Narrate at most this many chapters |
+| `chapters` | `/audiobook` | all | Chapters to narrate (EPUB only), as the CLI's `--chapters` |
+| `graph` | `/audiobook` | `false` | Run the LangGraph pipeline, as the CLI's `--graph` |
+| `library_root` | `/audiobook` | none | Publish the finished book there as a Library item |
+| `replace_item` | `/audiobook` | `false` | With `library_root`: replace an item made from other chapters |
+
+The default voice is the server's (`ef_dora`), not the command line's
+(`af_bella`), so send `voice` with each request.
+
 ## Examples
 
-### Synthesize an EPUB to MP3
+### Synthesize an EPUB to M4B
 
 ```bash
 curl -X POST http://localhost:8000/synthesize \
   -F "file=@book.epub" \
   -F "voice=af_bella" \
   -F "language=en" \
-  --output book.mp3
+  --output book.m4b
 ```
 
 ### Create an M4B audiobook

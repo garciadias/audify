@@ -7,10 +7,10 @@
 
 ### Optional
 
-- **Docker & Docker Compose** -- for local Kokoro TTS
-- **CUDA GPU** -- recommended for local TTS providers
-- **API keys** -- for cloud TTS/LLM providers
-- **Tesseract OCR** -- for PDF OCR fallback when text extraction fails:
+- **Docker & Docker Compose**: for local Kokoro TTS
+- **CUDA GPU**: recommended for local TTS providers
+- **API keys**: for cloud TTS/LLM providers
+- **Tesseract OCR**: for PDF OCR fallback when text extraction fails:
   - Linux: `sudo apt install tesseract-ocr`
   - macOS: `brew install tesseract`
   - Windows: [GitHub releases](https://github.com/UB-Mannheim/tesseract/wiki)
@@ -58,11 +58,12 @@ audify --help
 
 ## Docker Setup (Optional)
 
-Docker is only needed for the local **Kokoro TTS** provider:
+Docker is only needed for the local services. Every service sits behind a
+profile, so name the ones you want:
 
 ```bash
 cd audify
-docker compose up -d
+docker compose --profile kokoro --profile ollama up -d
 
 # Wait for services (~2-3 minutes), then check:
 docker compose ps

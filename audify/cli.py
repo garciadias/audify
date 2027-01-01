@@ -298,8 +298,8 @@ def _contains_audio_artifacts(output_path: Path) -> bool:
     default=None,
     help=f"The LLM model to use. For Ollama: model name "
     f"(default: {ollama_model_default()}). For commercial APIs: "
-    f"'api:model_name' (e.g., 'api:deepseek/deepseek-chat', "
-    f"'api:anthropic/claude-3-sonnet-20240229', 'api:openai/gpt-4'). "
+    f"'api:<provider>/<model>', a LiteLLM model name (e.g., "
+    f"'api:deepseek/deepseek-chat'). "
     f"Requires API keys in .keys file or environment variables.",
 )
 @click.option(

@@ -59,11 +59,9 @@ def show_usage_examples():
     examples = [
         ("DeepSeek (cost-effective)", "api:deepseek/deepseek-chat"),
         ("DeepSeek R1 (reasoning)", "api:deepseek/deepseek-reasoner"),
-        ("Claude 3.5 Sonnet", "api:anthropic/claude-3-5-sonnet-20240620"),
-        ("Claude 3 Opus", "api:anthropic/claude-3-opus-20240229"),
-        ("GPT-4 Turbo", "api:openai/gpt-4-turbo-preview"),
-        ("GPT-3.5 Turbo", "api:openai/gpt-3.5-turbo"),
-        ("Gemini Pro", "api:gemini/gemini-1.5-pro"),
+        ("Anthropic Claude", "api:anthropic/<model>"),
+        ("OpenAI GPT", "api:openai/<model>"),
+        ("Google Gemini", "api:gemini/<model>"),
     ]
 
     print("\nCommand-line examples:")

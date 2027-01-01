@@ -21,7 +21,7 @@ export AUDIFY_KEYS_FILE=/etc/audify/production.keys
 ```
 
 ```ini
-# TTS provider (kokoro, openai, aws, google)
+# TTS provider (kokoro, openai, aws, google, qwen)
 TTS_PROVIDER=kokoro
 
 # Speech API for the "kokoro" provider (Kokoro-FastAPI or any server with the
@@ -32,12 +32,16 @@ TTS_API_URL=http://localhost:8887/v1
 # Model name sent with each speech request (default: kokoro). Any server with
 # the same OpenAI-style /v1/audio/speech API works, e.g. Ollama's Phonon:
 #   TTS_API_URL=http://localhost:11434/v1
-#   TTS_MODEL=phonon    # then pick a Phonon voice: --voice Zoey
+#   TTS_MODEL=phonon:40m-en    # then pick a Phonon voice: --voice Zoey
 TTS_MODEL=kokoro
+
+# Qwen3-TTS (compose profile "qwen")
+QWEN_API_URL=http://localhost:8890
+QWEN_TTS_VOICE=Vivian
 
 # OpenAI TTS
 OPENAI_API_KEY=sk-your-key
-OPENAI_TTS_MODEL=gpt-4o-mini-tts
+OPENAI_TTS_MODEL=gpt-4o-mini-tts-2025-03-20
 OPENAI_TTS_VOICE=coral
 
 # AWS Polly
@@ -68,25 +72,47 @@ GEMINI=your-google-api-key
 Never commit `.keys` to version control. It is already in `.gitignore`.
 :::
 
-## TTS Provider Comparison
+## TTS Providers
 
-| Provider         | Local? | Free? | GPU needed? | Key Features                   |
-|------------------|--------|-------|-------------|-------------------------------|
-| **Kokoro**       | Yes    | Yes   | Recommended | Fast, low-latency synthesis   |
-| **OpenAI**       | No     | No    | No          | High quality, easy setup      |
-| **AWS Polly**    | No     | No    | No          | Enterprise, multiple engines  |
-| **Google Cloud** | No     | No    | No          | Multilingual, neural voices   |
+| Provider | Select it with | Runs | Needs | Default voice |
+|----------|----------------|------|-------|---------------|
+| **Kokoro** | `--tts-provider kokoro` (the default) | Locally, compose profile `kokoro` (GPU) | `TTS_API_URL`, default `http://localhost:8887/v1` | `af_bella` (`--voice`) |
+| **Phonon** | `--tts-provider kokoro --voice-model phonon:40m-en` (`phonon:40m-pt` for Portuguese) | Locally, inside the `ollama` service | `TTS_API_URL=http://localhost:11434/v1` and the model pulled into Ollama | None: pass `--voice`, such as `Zoey` (English) or `Débora` (Portuguese) |
+| **Qwen3-TTS** | `--tts-provider qwen` | Locally, compose profile `qwen` (GPU) | `QWEN_API_URL`, default `http://localhost:8890` | `Vivian` (`QWEN_TTS_VOICE`), also when `--voice` is a Kokoro voice |
+| **OpenAI** | `--tts-provider openai` | Cloud | `OPENAI_API_KEY` | The Kokoro voice mapped to an OpenAI one (`af_bella` becomes `nova`); with no voice, `OPENAI_TTS_VOICE` (`coral`). Model `gpt-4o-mini-tts-2025-03-20` (`OPENAI_TTS_MODEL`) |
+| **AWS Polly** | `--tts-provider aws` | Cloud | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` | `Joanna`, neural engine (`AWS_POLLY_VOICE`, `AWS_POLLY_ENGINE`), also when `--voice` is a Kokoro voice |
+| **Google Cloud TTS** | `--tts-provider google` | Cloud | `GOOGLE_APPLICATION_CREDENTIALS` | One voice per language (`GOOGLE_TTS_VOICE_<LANG>`, such as `pt-BR-Neural2-C` for `GOOGLE_TTS_VOICE_PT`), also when `--voice` is a Kokoro voice |
+
+Phonon is not a provider of its own: it speaks the same speech API as Kokoro,
+so the `kokoro` provider drives it once `TTS_API_URL` points at Ollama and
+`--voice-model` names the Phonon model. The CLI's default `--voice` is the Kokoro voice
+`af_bella`; the cloud and Qwen providers replace a Kokoro voice with their own,
+as the last column says. `audify --list-tts-providers` shows which providers
+are configured on this machine.
+
+### Qwen3-TTS
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `QWEN_API_URL` | `http://localhost:8890` | Qwen3-TTS service the `qwen` provider calls |
+| `QWEN_TTS_VOICE` | `Vivian` | Voice used when the run names none, or names a Kokoro voice |
+| `QWEN_HEALTH_TIMEOUT` | `8` | Seconds each health check may take |
+| `QWEN_HEALTH_RETRIES` | `3` | Health checks before the provider counts as unavailable |
 
 ## Google Cloud TTS Configuration
 
-When using Google Cloud TTS, the default voice is set to **`en-US-Neural2-F`** (English US, Female).
-
-To use different languages or voices, set the environment variables:
+A Google voice passed with `--voice` is used as given. Otherwise (no voice, or
+a Kokoro voice such as the default `af_bella`) each language has a default,
+which `GOOGLE_TTS_VOICE_<LANG>` overrides:
 
 ```ini
-GOOGLE_TTS_VOICE=<voice-id>          # e.g., es-ES-Neural2-A for Spanish
-GOOGLE_TTS_LANGUAGE_CODE=<lang-code> # e.g., es-ES for Spanish
+GOOGLE_TTS_VOICE_EN=en-US-Neural2-F   # the default for English
+GOOGLE_TTS_VOICE_PT=pt-BR-Neural2-C   # the default for Portuguese
 ```
+
+The variables exist for `AR`, `DE`, `EN`, `ES`, `FR`, `HI`, `IT`, `JA`, `KO`,
+`NL`, `PL`, `PT`, `RU`, `TR` and `ZH`. For Czech and Hungarian, which have
+none, `GOOGLE_TTS_VOICE` is used when its locale matches the language.
 
 :::{warning}
 **Important:** The voice locale must match the language. If you specify a voice like `en-US-Chirp-HD-F`, you should set `GOOGLE_TTS_LANGUAGE_CODE=en-US`. Mismatched values will cause errors.
@@ -94,17 +120,26 @@ GOOGLE_TTS_LANGUAGE_CODE=<lang-code> # e.g., es-ES for Spanish
 
 ## Docker Services
 
-The `docker-compose.yml` provides local services via profiles:
+The `docker-compose.yml` provides local services via profiles; every service
+has one, so `docker compose up` without a `--profile` starts nothing:
 
-| Service    | Profile  | Port  | Description                           |
-|------------|----------|-------|---------------------------------------|
-| Kokoro TTS | `kokoro` | 8887  | GPU-accelerated speech synthesis       |
-| Ollama     | `ollama` | 11434 | Local LLM for script/translation       |
-| Audify API | `api`    | 8000  | REST API (depends on Kokoro & Ollama)  |
+| Service    | Profile  | Port  | Built from | GPU | What it does |
+|------------|----------|-------|------------|-----|--------------|
+| `ollama`   | `ollama` | 11434 | `ollama/ollama` | Yes | Script and translation LLMs; also serves Phonon speech |
+| `kokoro`   | `kokoro` | 8887  | `ghcr.io/remsky/kokoro-fastapi-gpu` | Yes | Kokoro speech API (8880 inside the container) |
+| `qwen-tts` | `qwen`   | 8890  | `Dockerfile.qwen-tts`, model `Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice` | Yes | Qwen3-TTS speech API |
+| `stt`      | `stt`    | 8888  | `Dockerfile.stt`, faster-whisper `large-v3` | Yes | Speech to text for the QA fidelity check |
+| `api`      | `api`    | 8000  | `Dockerfile.api` | No | REST API; needs `kokoro` and `ollama`, and reaches `qwen-tts` when it runs |
+
+Ollama keeps its models in `~/.ollama` on the host. The Qwen3-TTS and STT
+models are downloaded on first start into the `qwen_hf_cache` and
+`whisper_models` volumes, so those services take minutes to report healthy
+the first time.
 
 ```bash
 docker compose --profile kokoro --profile ollama up -d  # Start TTS + LLM
 docker compose --profile kokoro --profile ollama --profile api up -d  # Include API
+docker compose --profile qwen --profile stt up -d  # Qwen3-TTS and speech to text
 docker compose ps         # Check status
 docker compose logs -f    # Follow logs
 docker compose down       # Stop all services
@@ -149,6 +184,7 @@ so they apply to everything the process does:
 |----------|---------|-------------|
 | `AUDIFY_STRICT_TTS_PREFLIGHT` | `0` | Set to `1` to fail immediately if TTS provider is unavailable |
 | `AUDIFY_SKIP_TTS_PREFLIGHT` | `0` | Set to `1` to skip TTS availability checks entirely |
+| `CHAPTER_TITLE_PAUSE_MS` | `1000` | Silence after a spoken chapter title, in milliseconds |
 | `SCRIPT_VALIDITY_MIN_WORDS` | `200` | Word count at which a generated script skips the QA graph's LLM validity judge; raise it to judge more scripts, lower it to spend less |
 
 `SCRIPT_VALIDITY_MIN_WORDS` buys or saves LLM calls and decides nothing else.
@@ -201,3 +237,21 @@ The REST API has no work folder, so it keeps a file of its own at
 `AUDIFY_API_LOG_FILE`. Every log file rotates at 10 MB and keeps 3 older files.
 Importing audify from another application configures nothing, so that
 application keeps its own handlers and levels.
+
+## Speech-to-Text Service
+
+The `stt` service (`scripts/stt_api.py`) reads these. The compose file sets
+the host, model, device, compute type and download root; the rest keep their
+defaults:
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `STT_HOST` | `127.0.0.1` | Address the service listens on (compose: `0.0.0.0`) |
+| `STT_PORT` | `8888` | Port the service listens on |
+| `STT_MODEL` | `large-v3` | faster-whisper model |
+| `STT_DEVICE` | `cuda:0` | Device the model runs on |
+| `STT_COMPUTE_TYPE` | `float16` | faster-whisper compute type |
+| `STT_DOWNLOAD_ROOT` | `/models` | Where the model is downloaded (the `whisper_models` volume) |
+| `STT_MOCK` | `false` | `true` skips the model load and returns canned transcripts |
+| `STT_MAX_UPLOAD_BYTES` | `209715200` | Largest upload accepted (200 MiB) |
+| `STT_FFMPEG_TIMEOUT_S` | `120` | Seconds FFmpeg may take to cut and resample an upload |
