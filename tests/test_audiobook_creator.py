@@ -20,8 +20,8 @@ from audify.audiobook_creator import (
 )
 from audify.readers.ebook import EpubReader
 from audify.run_settings import RunSettings
-from audify.utils.api_config import TTSAPIConfig
 from audify.utils.prompts import AUDIOBOOK_PROMPT
+from tests.fixtures.audio import RecordingTTS
 from tests.fixtures.creators import make_creator, make_directory_creator, tiny_epub
 
 
@@ -2072,7 +2072,7 @@ class TestTranslatedTitles:
     @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
     def test_the_announcement_speaks_the_translated_title_once(self, tmp_path):
         creator = _creator(tmp_path, "en")
-        tts = _RecordingTTS()
+        tts = RecordingTTS()
         creator._tts_config = tts
         with (
             patch(
@@ -2115,7 +2115,7 @@ class TestTranslatedTitles:
         assert creator.item_folder_title == "EN 缠斗 [en]"
         assert "translated-from-zh" in creator.book_metadata.tags
 
-        tts = _RecordingTTS()
+        tts = RecordingTTS()
         creator._tts_config = tts
         with (
             patch(
@@ -2155,32 +2155,3 @@ class TestTranslatedTitles:
         assert not any(
             tag.startswith("translated-from") for tag in creator.book_metadata.tags
         )
-
-
-class _RecordingTTS(TTSAPIConfig):
-    """A TTS provider that records what it is asked to say."""
-
-    def __init__(self):
-        super().__init__(voice="Zoey", language="en")
-        self.texts: list[str] = []
-
-    def synthesize(self, text: str, output_path: Path) -> bool:
-        import wave
-
-        self.texts.append(text)
-        with wave.open(str(output_path), "wb") as w:
-            w.setnchannels(1)
-            w.setsampwidth(2)
-            w.setframerate(24000)
-            w.writeframes(b"\x00\x00" * 2400)
-        return True
-
-    def get_available_voices(self) -> list[str]:
-        return ["Zoey"]
-
-    def is_available(self) -> bool:
-        return True
-
-    @property
-    def provider_name(self) -> str:
-        return "recording"

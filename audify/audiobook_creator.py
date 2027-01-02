@@ -84,6 +84,7 @@ from audify.utils.logging_utils import get_logger
 from audify.utils.progress import ProgressIndicator
 from audify.utils.prompts import AUDIOBOOK_PROMPT
 from audify.utils.text import break_text_into_sentences, clean_text
+from audify.utils.titles import strip_announced_title
 from audify.verification_integration import (
     check_chapter_during_synthesis,
     verify_complete_audiobook,
@@ -963,7 +964,13 @@ class AudiobookCreator(BaseSynthesizer):
             logger.warning(f"Episode {episode_number} contains no text to synthesize.")
             return episode_mp3_path
 
-        # Break script into sentences for better TTS processing
+        # Break script into sentences for better TTS processing. A script that
+        # opens with the chapter's own heading would otherwise be narrated
+        # after the spoken announcement, so the title would be heard twice
+        # (#82). The heading is matched against the title in the language the
+        # script is still written in; with no title to announce, and so
+        # nothing to say twice, the script is left alone.
+        audiobook_script = strip_announced_title(audiobook_script, title)
         sentences = self._break_script_into_segments(audiobook_script)
 
         # If translation is enabled, translate each sentence before synthesis

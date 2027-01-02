@@ -53,6 +53,7 @@ from audify.utils.text import (
     break_text_into_sentences,
     format_title_announcement,
 )
+from audify.utils.titles import strip_announced_title
 
 # Configure logging
 logger = get_logger(__name__)
@@ -687,6 +688,14 @@ class EpubSynthesizer(BaseSynthesizer):
             return chapter_mp3_path
 
         chapter_txt = self.reader.extract_text(chapter_content)
+        # The chapter opens with its title spoken aloud, so a text that begins
+        # with the same heading would be heard twice (#82). The title is
+        # resolved here, before segmentation, and announced below.
+        chapter_title = str(self.reader.get_chapter_title(chapter_content) or "")
+        if chapter_title == "Unknown":
+            chapter_title = ""
+        announced_title = chapter_title or f"Chapter {chapter_number}"
+        chapter_txt = strip_announced_title(chapter_txt, announced_title)
         sentences = break_text_into_sentences(chapter_txt)
 
         if not sentences:
@@ -729,12 +738,7 @@ class EpubSynthesizer(BaseSynthesizer):
 
         # Announce the chapter title (with a short pause) so the listener
         # knows a new chapter has started.
-        chapter_title = str(self.reader.get_chapter_title(chapter_content) or "")
-        if chapter_title == "Unknown":
-            chapter_title = ""
-        self._prepend_title_announcement(
-            chapter_title or f"Chapter {chapter_number}", chapter_wav_path
-        )
+        self._prepend_title_announcement(announced_title, chapter_wav_path)
 
         return self._convert_to_mp3(chapter_wav_path)
 

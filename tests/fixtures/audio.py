@@ -15,6 +15,7 @@ from typing import Sequence, Union
 
 import numpy as np
 
+from audify.utils.api_config import TTSAPIConfig
 from audify.utils.m4b_builder import (
     append_chapter_metadata,
     assemble_m4b,
@@ -35,6 +36,39 @@ def wav_bytes(duration_s: float = 0.3, sample_rate: int = 24000) -> bytes:
         wf.setframerate(sample_rate)
         wf.writeframes(samples.tobytes())
     return buf.getvalue()
+
+
+class RecordingTTS(TTSAPIConfig):
+    """A TTS provider that records what it is asked to say.
+
+    The boundary a synthesis test patches: every batch of sentences reaches
+    ``synthesize`` as the text the listener will hear, so a test asserts on
+    what is spoken instead of on the synthesizer's own private methods.
+    """
+
+    def __init__(self, voice: str = "Zoey", language: str = "en"):
+        super().__init__(voice=voice, language=language)
+        self.texts: list[str] = []
+
+    def synthesize(self, text: str, output_path: Path) -> bool:
+        self.texts.append(text)
+        Path(output_path).write_bytes(wav_bytes())
+        return True
+
+    def get_available_voices(self) -> list[str]:
+        return [str(self.voice)]
+
+    def is_available(self) -> bool:
+        return True
+
+    @property
+    def provider_name(self) -> str:
+        return "recording"
+
+    @property
+    def spoken(self) -> str:
+        """Everything the provider was asked to say, in one string."""
+        return " ".join(self.texts)
 
 
 def _ffmpeg(

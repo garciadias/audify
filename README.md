@@ -261,6 +261,17 @@ an episode is already part of that episode's audio, so delete the matching
 `episodes/episode_NNN.mp3` and run again to have it announced anew. A
 `metadata.override.json` value wins over any translation.
 
+### Spoken Chapter Titles
+
+Every episode opens with its chapter title spoken aloud, followed by a short
+pause (`CHAPTER_TITLE_PAUSE_MS`). A chapter whose text begins with that same
+heading is narrated without it, so the title is heard once instead of twice;
+the heading and the announced title are compared with case, spacing and
+punctuation ignored, which is what makes `ONE: A GRIN WITHOUT A CAT` and
+`第一章中美经贸关系的变局与重构` match the titles announced for them. A heading that
+does not repeat the title, a title appearing only later in the text, and a run
+that announces no title are all narrated as written.
+
 ### Task System (Audiobook Styles)
 
 Choose different transformation styles using the `--task` option or provide custom prompts:
