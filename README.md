@@ -367,6 +367,11 @@ audify book.epub --synthesize-only
 
 If a run is interrupted, re-running the same command will automatically skip episodes whose MP3 files already exist.
 
+Both stages that synthesise audio (a default run and `--synthesize-only`)
+finish by assembling the M4B, so a run that produced episode audio and no
+M4B leaves with status 1 and names the missing artifact. `--process-only`
+produces scripts on purpose and is exempt.
+
 ### Agentic QA Pipeline (experimental)
 
 The `--graph` flag runs the LangGraph-based agentic pipeline instead of the legacy

@@ -17,6 +17,7 @@ from audify.audiobook_creator import (
     AudiobookCreator,
     AudiobookEpubCreator,
     LLMClient,
+    clean_text_for_audiobook,
 )
 from audify.readers.ebook import EpubReader
 from audify.run_settings import RunSettings
@@ -315,6 +316,21 @@ class TestSplitTextIntoChunks:
         assert len(result) == 2
         assert result[0] == para_a
         assert result[1] == para_b
+
+    def test_paragraph_boundaries_survive_the_audiobook_cleaning(self, tmp_path):
+        """The chunker is fed cleaned text, so the cleaning decides the split.
+
+        Issue #102 item 4: the cleaning used to collapse every whitespace
+        run, so the chunker saw one paragraph, fell through to the word
+        count path and cut the last chunk mid sentence.
+        """
+        creator = make_creator(tmp_path)
+        paragraphs = [" ".join(f"{x}{i}" for i in range(2000)) for x in "abc"]
+        cleaned = clean_text_for_audiobook("\n\n".join(paragraphs))
+
+        result = creator._split_text_into_chunks(cleaned)
+
+        assert result == paragraphs
 
     @patch("audify.audiobook_creator.AudiobookCreator.__init__", return_value=None)
     def test_empty_text_returns_single_chunk(self, mock_init):
@@ -1528,6 +1544,9 @@ class TestAudiobookPdfCreator:
                 "synthesize_episode",
                 return_value=Path("/fake/episode_001.mp3"),
             ),
+            # Assembling the M4B is what tests/test_pdf_narration.py drives
+            # for real; here only the episode list is under test.
+            patch.object(creator, "create_m4b"),
             patch("pathlib.Path.exists", return_value=True),
         ):
             result = creator.create_audiobook_series()
@@ -1563,6 +1582,9 @@ class TestAudiobookPdfCreator:
                 "synthesize_episode",
                 return_value=Path("/fake/episode_001.mp3"),
             ),
+            # Assembling the M4B is what tests/test_pdf_narration.py drives
+            # for real; here only the episode list is under test.
+            patch.object(creator, "create_m4b"),
             patch("pathlib.Path.exists", return_value=True),
         ):
             result = creator.create_audiobook_series()
@@ -1633,6 +1655,9 @@ class TestAudiobookPdfCreator:
                 "synthesize_episode",
                 return_value=Path("/fake/episode_001.mp3"),
             ),
+            # Assembling the M4B is what tests/test_pdf_narration.py drives
+            # for real; here only the episode list is under test.
+            patch.object(creator, "create_m4b"),
             patch("pathlib.Path.exists", return_value=True),
         ):
             result = creator.create_audiobook_series()
@@ -1670,6 +1695,9 @@ class TestAudiobookPdfCreator:
                 "synthesize_episode",
                 return_value=Path("/fake/episode_001.mp3"),
             ),
+            # Assembling the M4B is what tests/test_pdf_narration.py drives
+            # for real; here only the episode list is under test.
+            patch.object(creator, "create_m4b"),
             patch("pathlib.Path.exists", return_value=True),
         ):
             result = creator.create_audiobook_series()

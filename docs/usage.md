@@ -211,3 +211,21 @@ data/output/[book_name]/
 commands, so one book has one work folder however it was narrated. A book
 whose ebook declares no title is named after its file instead, and a
 directory run is named after the directory.
+
+A PDF source produces the same artifacts as an EPUB: the episode audio, the
+M4B assembled from it and, when `--library-root` is given, a Library item.
+
+## When a run is reported as failed
+
+A default run and a `--synthesize-only` run both finish by assembling the
+M4B, so both are only complete when one exists. A run that wrote episode
+audio but assembled nothing leaves with status 1 and says so:
+
+```text
+Error: No M4B file was assembled in the output directory, so the run
+produced episode audio but no finished audiobook. Check the log for
+assembly errors.
+```
+
+`--process-only` stops before synthesis on purpose and is exempt from both
+that check and the one for audio files in general.

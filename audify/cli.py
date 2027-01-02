@@ -145,7 +145,7 @@ def _report_settings(
 
 
 class _NoAudioArtifactsError(click.ClickException):
-    """A run that should have produced audio produced none.
+    """A run that should have produced a finished audiobook did not.
 
     A ``click.ClickException`` so Click still prints ``Error: ...`` on
     stderr and leaves with status 1, and a type of its own so the arm
@@ -163,27 +163,20 @@ def _finish_run(
 ) -> None:
     """Sync, check and announce the artefacts a finished run produced.
 
-    Raises ``_NoAudioArtifactsError`` when a run that should have
-    produced audio produced none; Click prints its message to stderr and
-    leaves with status 1.
+    Raises ``_NoAudioArtifactsError`` when a run that should have produced
+    a finished audiobook produced no audio at all, or episode audio with no
+    M4B assembled from it; Click prints its message to stderr and leaves
+    with status 1. Only ``--process-only`` is exempt: it stops before
+    synthesis on purpose, and says so.
     """
     output_path = container_paths.sync_output(output_path, logger=logger)
-
-    if mode != "process":
-        if output_path.exists() and not _contains_audio_artifacts(output_path):
-            message = (
-                "No audio artifacts were generated in the output "
-                "directory. Check TTS/LLM logs for errors and verify "
-                "provider settings."
-            )
-            logger.error(message)
-            raise _NoAudioArtifactsError(
-                f"{message}\nOutput directory: {output_path}"
-            )
 
     # Find the M4B file in the output directory
     m4b_files = list(output_path.glob("*.m4b"))
     m4b_path = m4b_files[0] if m4b_files else None
+
+    if mode != "process" and output_path.exists():
+        _require_finished_audiobook(output_path, m4b_path, logger)
 
     click.echo("\n" + "=" * terminal_width)
     click.echo("✓ Audiobook creation complete!".center(terminal_width))
@@ -199,6 +192,34 @@ def _finish_run(
     if m4b_path:
         logger.info(f"M4B file: {m4b_path}")
     logger.info("=" * terminal_width)
+
+
+def _require_finished_audiobook(
+    output_path: Path, m4b_path: Optional[Path], logger: logging.Logger
+) -> None:
+    """Refuse a run that synthesised audio but finished no audiobook.
+
+    A full run and a ``--synthesize-only`` run both assemble the M4B, so
+    the episode files alone are not proof that the run succeeded: that is
+    how a PDF run that never assembled anything reported success.
+    """
+    if not _contains_audio_artifacts(output_path):
+        message = (
+            "No audio artifacts were generated in the output "
+            "directory. Check TTS/LLM logs for errors and verify "
+            "provider settings."
+        )
+    elif m4b_path is None:
+        message = (
+            "No M4B file was assembled in the output directory, so the run "
+            "produced episode audio but no finished audiobook. Check the log "
+            "for assembly errors."
+        )
+    else:
+        return
+
+    logger.error(message)
+    raise _NoAudioArtifactsError(f"{message}\nOutput directory: {output_path}")
 
 
 def _handle_run_failure(

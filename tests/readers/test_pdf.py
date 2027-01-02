@@ -40,7 +40,7 @@ def mock_cleaned_text():
 class TestPdfReader:
     """Test suite for PdfReader class."""
 
-    @patch("audify.readers.pdf.clean_text")
+    @patch("audify.readers.pdf.clean_text_preserving_lines")
     @patch("audify.readers.pdf.pypdf.PdfReader")
     @patch("pathlib.Path.exists")
     @patch("builtins.open", new_callable=mock_open)
@@ -81,7 +81,7 @@ class TestPdfReader:
         with pytest.raises(FileNotFoundError, match="PDF file not found at"):
             PdfReader("/nonexistent/path/file.pdf")
 
-    @patch("audify.readers.pdf.clean_text")
+    @patch("audify.readers.pdf.clean_text_preserving_lines")
     @patch("audify.readers.pdf.pypdf.PdfReader")
     @patch("pathlib.Path.exists")
     @patch("builtins.open", new_callable=mock_open)
@@ -114,7 +114,9 @@ class TestPdfReader:
         mock_pdf_reader.return_value = mock_pdf_reader_instance
 
         with patch("pathlib.Path.exists", return_value=True):
-            with patch("audify.readers.pdf.clean_text", return_value="cleaned"):
+            with patch(
+                "audify.readers.pdf.clean_text_preserving_lines", return_value="cleaned"
+            ):
                 reader = PdfReader(temp_pdf_path)
                 result = reader.read()
 
@@ -139,7 +141,9 @@ class TestPdfReader:
         mock_pdf_reader.return_value = mock_pdf_reader_instance
 
         with patch("pathlib.Path.exists", return_value=True):
-            with patch("audify.readers.pdf.clean_text", return_value="cleaned"):
+            with patch(
+                "audify.readers.pdf.clean_text_preserving_lines", return_value="cleaned"
+            ):
                 reader = PdfReader(temp_pdf_path)
                 result = reader.read()
 
@@ -155,7 +159,9 @@ class TestPdfReader:
         mock_pdf_reader.return_value = mock_pdf_reader_instance
 
         with patch("pathlib.Path.exists", return_value=True):
-            with patch("audify.readers.pdf.clean_text", return_value=""):
+            with patch(
+                "audify.readers.pdf.clean_text_preserving_lines", return_value=""
+            ):
                 reader = PdfReader(temp_pdf_path)
                 result = reader.read()
 
@@ -175,7 +181,9 @@ class TestPdfReader:
         mock_pdf_reader.return_value = mock_pdf_reader_instance
 
         with patch("pathlib.Path.exists", return_value=True):
-            with patch("audify.readers.pdf.clean_text", return_value="cleaned"):
+            with patch(
+                "audify.readers.pdf.clean_text_preserving_lines", return_value="cleaned"
+            ):
                 reader = PdfReader(temp_pdf_path)
                 result = reader.read()
 
@@ -187,7 +195,8 @@ class TestPdfReader:
         with patch("pathlib.Path.exists", return_value=True):
             with patch("audify.readers.pdf.pypdf.PdfReader") as mock_pdf_reader:
                 with patch(
-                    "audify.readers.pdf.clean_text", return_value="Cleaned test content"
+                    "audify.readers.pdf.clean_text_preserving_lines",
+                    return_value="Cleaned test content",
                 ):
                     # Setup basic mocks for initialization
                     mock_page = Mock()
@@ -210,7 +219,8 @@ class TestPdfReader:
         with patch("pathlib.Path.exists", return_value=True):
             with patch("audify.readers.pdf.pypdf.PdfReader") as mock_pdf_reader:
                 with patch(
-                    "audify.readers.pdf.clean_text", return_value="Cleaned test content"
+                    "audify.readers.pdf.clean_text_preserving_lines",
+                    return_value="Cleaned test content",
                 ):
                     # Setup basic mocks for initialization
                     mock_page = Mock()
@@ -239,7 +249,7 @@ class TestPdfReader:
             with pytest.raises(pypdf.errors.PdfReadError):
                 PdfReader(temp_pdf_path)
 
-    @patch("audify.readers.pdf.clean_text")
+    @patch("audify.readers.pdf.clean_text_preserving_lines")
     @patch("audify.readers.pdf.pypdf.PdfReader")
     @patch("pathlib.Path.exists")
     @patch("builtins.open", new_callable=mock_open)
@@ -267,7 +277,7 @@ class TestPdfReader:
 
         reader = PdfReader(temp_pdf_path)
 
-        # Verify clean_text was called with raw extracted text
+        # Verify the reader's cleaning was called with the raw extracted text
         mock_clean_text.assert_called_once_with(raw_text)
         assert reader.text == raw_text
         assert reader.cleaned_text == cleaned_text
@@ -279,7 +289,7 @@ class TestPdfReader:
             with pytest.raises(IOError, match="Permission denied"):
                 PdfReader(temp_pdf_path)
 
-    @patch("audify.readers.pdf.clean_text")
+    @patch("audify.readers.pdf.clean_text_preserving_lines")
     @patch("audify.readers.pdf.pypdf.PdfReader")
     @patch("pathlib.Path.exists")
     @patch("builtins.open", new_callable=mock_open)
