@@ -21,6 +21,7 @@ import requests
 
 import audify.convert as convert_module
 from audify.audiobook_creator import DirectoryAudiobookCreator
+from audify.cli_validation import InputKind, reject_unusable_options
 from audify.prompts.manager import PromptManager
 from audify.prompts.tasks import TaskRegistry
 from audify.run_settings import RunSettings
@@ -669,10 +670,11 @@ def cli(
     else:
         mode = "full"
 
-    if fidelity_check and not graph:
-        raise click.ClickException("--fidelity-check requires --graph.")
-
     path_obj = Path(path_str)
+
+    # Every option this input cannot honour is refused here, before the run
+    # prints anything, so none is accepted and then dropped by a branch.
+    reject_unusable_options(ctx, InputKind.of(path_obj))
 
     if not path_obj.exists():
         raise click.ClickException(f"Path '{path_str}' does not exist.")
@@ -694,11 +696,6 @@ def cli(
 
     if path_obj.is_dir():
         directory_lines = [f"Source directory: {path_str}", *settings_lines]
-        if chapter_selection:
-            directory_lines.append(
-                "Warning: --chapters applies to a single EPUB and is ignored "
-                "in directory mode."
-            )
         _report_settings(
             directory_lines,
             logger,

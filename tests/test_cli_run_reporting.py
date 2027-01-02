@@ -416,7 +416,7 @@ def test_directory_run_prints_settings_and_completion(tmp_path: Path) -> None:
 
 
 def test_directory_run_prints_every_optional_settings_line(tmp_path: Path) -> None:
-    """The directory branch echoes a --chapters warning instead of the list."""
+    """The directory branch echoes every settings line a folder can have."""
     directory = _book_directory(tmp_path)
     output = _output_with_m4b(tmp_path)
     prompt_file = tmp_path / "custom.prompt"
@@ -431,8 +431,6 @@ def test_directory_run_prints_every_optional_settings_line(tmp_path: Path) -> No
             str(prompt_file),
             "--translate",
             "es",
-            "--chapters",
-            "1-2",
         ],
         creator,
     )
@@ -448,8 +446,6 @@ def test_directory_run_prints_every_optional_settings_line(tmp_path: Path) -> No
                 [
                     f"Prompt file: {prompt_file}",
                     "Translation: en -> es",
-                    "Warning: --chapters applies to a single EPUB and is ignored "
-                    "in directory mode.",
                 ],
             ),
             *_completion_block(output, output / "book.m4b"),
@@ -519,8 +515,12 @@ def test_directory_run_cancelled_exits_one(tmp_path: Path) -> None:
     )
 
 
-def test_directory_run_ignores_graph(tmp_path: Path) -> None:
-    """--graph has no directory implementation, so the legacy path still runs."""
+def test_directory_run_refuses_graph(tmp_path: Path) -> None:
+    """--graph has no directory implementation, so the run is refused.
+
+    It used to reach the legacy orchestrator and report success, which told
+    the person who typed it that the graph pipeline had run.
+    """
     directory = _book_directory(tmp_path)
     output = _output_with_m4b(tmp_path)
     creator = Mock()
@@ -529,9 +529,13 @@ def test_directory_run_ignores_graph(tmp_path: Path) -> None:
     with patch("audify.qa.graph.run_graph") as run_graph:
         result = _run_directory([str(directory), "--graph"], creator)
 
-    assert result.exit_code == 0
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert result.stderr.startswith(
+        "Error: A directory input cannot honour --graph."
+    )
     run_graph.assert_not_called()
-    creator.synthesize.assert_called_once()
+    creator.synthesize.assert_not_called()
 
 
 def test_mutually_exclusive_modes_are_rejected(tmp_path: Path) -> None:
@@ -609,24 +613,18 @@ def test_verbose_directory_run_mirrors_the_whole_settings_block(
     creator = Mock()
     creator.synthesize.return_value = str(output)
 
-    result = _run_directory(
-        [str(directory), "--verbose", "--chapters", "2-4"], creator
-    )
+    result = _run_directory([str(directory), "--verbose"], creator)
 
     assert result.exit_code == 0
-    warning = (
-        "Warning: --chapters applies to a single EPUB and is ignored "
-        "in directory mode."
-    )
     header = "Directory Mode: Processing multiple files"
     assert result.output == _expected(
         [
             RULE,
             DIRECTORY_BANNER,
             RULE,
-            *_settings_block(f"Source directory: {directory}", [warning]),
+            *_settings_block(f"Source directory: {directory}", []),
             header,
-            *_settings_lines(f"Source directory: {directory}", [warning]),
+            *_settings_lines(f"Source directory: {directory}", []),
             *_completion_block(output, output / "book.m4b"),
             *_mirrored_completion(
                 output,

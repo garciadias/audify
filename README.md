@@ -351,6 +351,21 @@ directory run publishes nothing, and neither do the per-file runs inside it,
 whatever `--library-root` or `AUDIFY_LIBRARY_ROOT` says. The finished M4B stays
 in the work folder, where `publish --adopt` can take it later.
 
+**Options a directory input does not take**: `--graph`, `--fidelity-check`,
+`--max-chapters`, `--chapters`, `--library-root` and `--replace-item` each
+belong to a single book. A folder is narrated as one episode per file, so it
+has no chapters to select or count; the graph pipeline and its fidelity check
+narrate one book; and the folder has no Library item to publish or replace.
+Given with a directory, any of them is refused with one message naming each
+offending option, instead of being accepted and then ignored. Every other
+option applies to a directory as it does to a single file (`--language`,
+`--translate`, `--voice`, `--voice-model`, `--tts-provider`, `--task`,
+`--prompt-file`, `--output`, `--save-text`, `--confirm`, `--warn-stop`,
+`--process-only`, `--synthesize-only`, `--enrich`/`--no-enrich`, `--verbose`).
+A Library root configured in the environment is a setting of the machine rather
+than an option of the run, so `AUDIFY_LIBRARY_ROOT` never refuses a directory
+run; it simply publishes nothing, as above.
+
 ### Two-Stage Workflow
 
 Split audiobook creation into script generation and audio synthesis for review, editing, or resumability:
