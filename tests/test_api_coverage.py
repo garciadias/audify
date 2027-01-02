@@ -45,8 +45,9 @@ class TestAPIKeyManagerLoadError:
             path = f.name
 
         try:
-            # Patch open to raise PermissionError (chmod 0o000 doesn't block root)
-            with patch("builtins.open", side_effect=PermissionError):
+            # Path.read_text is what the loader calls (chmod 0o000 does not
+            # block root, and pathlib does not go through builtins.open).
+            with patch("pathlib.Path.read_text", side_effect=PermissionError):
                 manager = APIKeyManager(keys_file=path)
                 assert manager.get_key("DEEPSEEK") is None
         finally:

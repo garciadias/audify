@@ -22,15 +22,16 @@ def keys_file() -> Path:
     return Path(named) if named else DEFAULT_KEYS_FILE
 
 
-def keys_config() -> dict[str, str]:
-    """Every ``NAME=value`` in the settings file; nothing when it is absent.
+def read_keys_file(path: Path) -> dict[str, str]:
+    """Every ``NAME=value`` in *path*; nothing when the file is absent.
 
-    Blank lines, comments and lines without a value are skipped. The file is
-    parsed on each call: it is a few lines long, and reading it when a setting
-    is asked for is what lets AUDIFY_KEYS_FILE be set after audify has been
-    imported.
+    Blank lines, comments and lines without a value are skipped, and a name is
+    upper cased, so one spelling rule holds wherever the file is read:
+    ``deepseek=...`` and ``DEEPSEEK=...`` are the same setting. This is the
+    only parser of the file; both readers (the settings helpers below and
+    ``audify.utils.api_keys``) call it, so a membership test in one cannot
+    disagree with the store in the other.
     """
-    path = keys_file()
     if not path.exists():
         return {}
     values: dict[str, str] = {}
@@ -39,8 +40,18 @@ def keys_config() -> dict[str, str]:
         key = key.strip()
         value = value.strip()
         if key and value and not key.startswith("#"):
-            values[key] = value
+            values[key.upper()] = value
     return values
+
+
+def keys_config() -> dict[str, str]:
+    """Every ``NAME=value`` in the settings file; nothing when it is absent.
+
+    The file is parsed on each call: it is a few lines long, and reading it
+    when a setting is asked for is what lets AUDIFY_KEYS_FILE be set after
+    audify has been imported.
+    """
+    return read_keys_file(keys_file())
 
 
 def _get_config(key: str, default: str = "") -> str:
