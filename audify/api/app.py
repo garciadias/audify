@@ -28,6 +28,8 @@ from fastapi.background import BackgroundTasks
 from fastapi.responses import FileResponse, JSONResponse
 from prometheus_fastapi_instrumentator import Instrumentator
 
+from audify.api.language import resolve_request_language
+from audify.api.uploads import store_upload
 from audify.run_settings import RunSettings
 from audify.utils.api_config import get_tts_config
 from audify.utils.chapter_selection import parse_chapter_selection
@@ -35,6 +37,7 @@ from audify.utils.constants import (
     AVAILABLE_TTS_PROVIDERS,
     DEFAULT_SPEAKER,
     api_log_file_default,
+    language_default,
     ollama_api_base_url_default,
     ollama_model_default,
     tts_provider_default,
@@ -104,7 +107,7 @@ def list_providers() -> JSONResponse:
 @app.get("/voices", tags=["metadata"])
 def list_voices(
     provider: str = tts_provider_default(),
-    language: str = "en",
+    language: str = language_default(),
 ) -> JSONResponse:
     """Return available voices for *provider*.
 
@@ -114,7 +117,8 @@ def list_voices(
         One of the values returned by ``GET /providers`` (default: the value of
         the ``TTS_PROVIDER`` environment variable, which defaults to ``kokoro``).
     language : str
-        BCP-47 language code such as ``en``, ``es``, ``fr`` (default: ``en``).
+        BCP-47 language code such as ``en``, ``es``, ``fr`` (default: the
+        value of ``AUDIFY_DEFAULT_LANGUAGE``, which defaults to ``en``).
     """
     try:
         tts_config = get_tts_config(provider=provider, language=language)
@@ -132,31 +136,6 @@ def list_voices(
 
 
 # ---------------------------------------------------------------------------
-# Synthesis helpers
-# ---------------------------------------------------------------------------
-
-
-def _save_upload(upload: UploadFile, dest_dir: Path) -> Path:
-    """Write *upload* to *dest_dir* and return its path."""
-    suffix = Path(upload.filename or "upload").suffix or ".bin"
-    dest = dest_dir / f"input{suffix}"
-    with dest.open("wb") as f:
-        shutil.copyfileobj(upload.file, f)
-    return dest
-
-
-def _validate_extension(path: Path, allowed: tuple) -> None:
-    if path.suffix.lower() not in allowed:
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                f"Unsupported file type '{path.suffix}'. "
-                f"Allowed: {', '.join(allowed)}"
-            ),
-        )
-
-
-# ---------------------------------------------------------------------------
 # /synthesize  –  simple TTS (no LLM)
 # ---------------------------------------------------------------------------
 
@@ -166,7 +145,13 @@ def synthesize(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(..., description="EPUB or PDF file to synthesize"),
     voice: str = Form(DEFAULT_SPEAKER, description="Voice ID"),
-    language: Optional[str] = Form(None, description="Override language (e.g. 'en')"),
+    language: Optional[str] = Form(
+        None,
+        description=(
+            "Language the book is written in (e.g. 'en'); when absent, the "
+            "language the file declares, else AUDIFY_DEFAULT_LANGUAGE"
+        ),
+    ),
     tts_provider: str = Form(
         tts_provider_default(), description="TTS provider name"
     ),
@@ -179,11 +164,21 @@ def synthesize(
     The response is a binary download: an M4B with chapters for an EPUB, a
     single MP3 for a PDF. Either carries the book's own tags (title, author,
     Narrator), resolved from the file and a Metadata override beside it.
+
+    The narration language is resolved in one order, the same for every file
+    type and for ``POST /audiobook``: the ``language`` field, then the
+    language the file declares (an EPUB's ``dc:language``, a PDF's ``/Lang``),
+    then the configured default (``AUDIFY_DEFAULT_LANGUAGE``, ``en`` when
+    unset).
+
+    An upload whose name does not end in ``.epub`` or ``.pdf`` is refused with
+    400 before any of it is stored, and one larger than
+    ``AUDIFY_MAX_UPLOAD_BYTES`` (512 MiB by default) with 413.
     """
     with tempfile.TemporaryDirectory(prefix="audify_api_synth_") as tmp:
         tmp_path = Path(tmp)
-        input_path = _save_upload(file, tmp_path)
-        _validate_extension(input_path, (".epub", ".pdf"))
+        input_path = store_upload(file, tmp_path)
+        resolved_language = resolve_request_language(language, input_path)
 
         output_dir = tmp_path / "output"
         output_dir.mkdir()
@@ -200,7 +195,7 @@ def synthesize(
             if ext == ".epub":
                 synth = EpubSynthesizer(
                     path=input_path,
-                    language=language,
+                    language=resolved_language,
                     speaker=voice,
                     translate=translate,
                     output_dir=output_dir,
@@ -209,7 +204,7 @@ def synthesize(
             else:
                 synth = PdfSynthesizer(
                     pdf_path=input_path,
-                    language=language or "en",
+                    language=resolved_language,
                     speaker=voice,
                     translate=translate,
                     output_dir=output_dir,
@@ -260,7 +255,13 @@ def create_audiobook(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(..., description="EPUB or PDF file"),
     voice: str = Form(DEFAULT_SPEAKER, description="Voice ID"),
-    language: Optional[str] = Form(None, description="Override language"),
+    language: Optional[str] = Form(
+        None,
+        description=(
+            "Language the book is written in (e.g. 'en'); when absent, the "
+            "language the file declares, else AUDIFY_DEFAULT_LANGUAGE"
+        ),
+    ),
     tts_provider: str = Form(
         tts_provider_default(), description="TTS provider name"
     ),
@@ -309,6 +310,16 @@ def create_audiobook(
 
     The response is the M4B audiobook file as a binary download. The upload
     publishes a Library item only when it names a `library_root`.
+
+    The narration language is resolved in one order, the same for every file
+    type and for ``POST /synthesize``: the ``language`` field, then the
+    language the file declares (an EPUB's ``dc:language``, a PDF's ``/Lang``),
+    then the configured default (``AUDIFY_DEFAULT_LANGUAGE``, ``en`` when
+    unset).
+
+    An upload whose name does not end in ``.epub`` or ``.pdf`` is refused with
+    400 before any of it is stored, and one larger than
+    ``AUDIFY_MAX_UPLOAD_BYTES`` (512 MiB by default) with 413.
     """
     try:
         chapter_selection = parse_chapter_selection(chapters)
@@ -325,8 +336,8 @@ def create_audiobook(
 
     with tempfile.TemporaryDirectory(prefix="audify_api_audiobook_") as tmp:
         tmp_path = Path(tmp)
-        input_path = _save_upload(file, tmp_path)
-        _validate_extension(input_path, (".epub", ".pdf"))
+        input_path = store_upload(file, tmp_path)
+        resolved_language = resolve_request_language(language, input_path)
 
         output_dir = tmp_path / "output"
         output_dir.mkdir()
@@ -338,7 +349,7 @@ def create_audiobook(
             settings = RunSettings.for_upload(
                 input_path,
                 work_dir=output_dir,
-                language=language,
+                language=resolved_language,
                 voice=voice,
                 tts_provider=tts_provider,
                 llm_base_url=llm_base_url,

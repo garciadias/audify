@@ -53,7 +53,7 @@ Both `POST` endpoints take a multipart form:
 |-------|-----------|---------|-------------|
 | `file` | both | required | The EPUB or PDF |
 | `voice` | both | `ef_dora` | Voice ID for the provider |
-| `language` | both | the EPUB's declared language; `en` for a PDF | Language the book is written in |
+| `language` | both | the language the file declares, else `AUDIFY_DEFAULT_LANGUAGE` (`en`) | Language the book is written in |
 | `tts_provider` | both | `TTS_PROVIDER`, else `kokoro` | `kokoro`, `openai`, `aws`, `google` or `qwen` |
 | `translate` | both | none | Language to translate into |
 | `llm_model` | `/audiobook` | `OLLAMA_MODEL`, else `magistral:24b` | Script LLM; `api:<provider>/<model>` for a commercial API |
@@ -66,6 +66,39 @@ Both `POST` endpoints take a multipart form:
 
 The default voice is the server's (`ef_dora`), not the command line's
 (`af_bella`), so send `voice` with each request.
+
+## Which language a request narrates in
+
+Both `POST` endpoints resolve the narration language in one order, the same
+for every file type and every endpoint:
+
+1. the request's own `language` field;
+2. the language the file declares about itself: an EPUB's `dc:language`, a
+   PDF's `/Lang` (which most documents leave out);
+3. the configured default, `AUDIFY_DEFAULT_LANGUAGE`, which is `en` when
+   unset.
+
+A regional declaration narrows to its language, so a file declaring `pt-BR`
+narrates as `pt`: a voice and a phoneme table are chosen per language, not per
+locale. `GET /voices` defaults to the same configured language.
+
+An EPUB whose text is not in the language it declares is what the `language`
+field is for; it wins over every declaration.
+
+## Upload limits
+
+An upload is checked before any of it reaches the disk:
+
+| Condition | Answer | On disk |
+|-----------|--------|---------|
+| The file name does not end in `.epub` or `.pdf` | 400 | nothing is written |
+| The body is larger than `AUDIFY_MAX_UPLOAD_BYTES` | 413 | the partial file is removed |
+
+`AUDIFY_MAX_UPLOAD_BYTES` defaults to 512 MiB (`536870912`), comfortably above
+the largest real EPUB or PDF book and far below a container filesystem. Set it
+higher for a deployment that narrates larger files, lower to bound what one
+request may store. A value that is not a positive whole number is refused with
+a warning and the default is used.
 
 ## Examples
 

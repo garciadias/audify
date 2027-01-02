@@ -171,6 +171,7 @@ them from end to end.
 | `OLLAMA_API_URL` | `http://localhost:11434` | LLM that writes the Script |
 | `OLLAMA_MODEL` | `magistral:24b` | Model that writes the Script |
 | `STT_BASE_URL` | `http://localhost:8888` | Speech-to-text service the fidelity check samples |
+| `AUDIFY_DEFAULT_LANGUAGE` | `en` | Language a run narrates in when neither the caller nor the file declares one |
 | `MOJIBAKE_THRESHOLD` | `0.1` | Fraction of a chapter's characters that may be mojibake before the extraction counts as garbage |
 | `NONWORD_RATIO_THRESHOLD` | `0.3` | Fraction that may be non-alphanumeric, likewise |
 
@@ -222,6 +223,26 @@ when an entry point, the CLI or the REST API, configures logging:
 The two levels are separate because the two questions are:
 `AUDIFY_LOG_LEVEL=DEBUG` asks what audify decided, not what every HTTP request
 header was. A run wanting both sets `AUDIFY_THIRD_PARTY_LOG_LEVEL=DEBUG` too.
+
+## REST API Settings
+
+The REST API accepts bodies from whoever can reach it, so what one request may
+store is a property of the deployment:
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `AUDIFY_MAX_UPLOAD_BYTES` | `536870912` | Largest upload either `POST` endpoint stores (512 MiB) |
+
+A file name that does not end in `.epub` or `.pdf` is refused with 400 before
+any of the body is written, and a body above the limit with 413, the partial
+file removed. The default is comfortably above the largest real EPUB or PDF
+book and far below a container filesystem; a value that is not a positive
+whole number is refused with a warning and the default is used.
+
+`AUDIFY_DEFAULT_LANGUAGE` (above) is the last step of the language rule both
+endpoints follow: the request's `language` field, then the language the file
+declares (an EPUB's `dc:language`, a PDF's `/Lang`), then this default. See
+[the REST API page](rest-api.md).
 
 ### Where the log file is
 

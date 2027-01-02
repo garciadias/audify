@@ -269,6 +269,47 @@ def nonword_ratio_threshold_default() -> float:
     return _float_config("NONWORD_RATIO_THRESHOLD", NONWORD_RATIO_THRESHOLD)
 
 
+def _positive_int_config(key: str, default: int) -> int:
+    """A count or size setting; anything but a positive whole number warns."""
+    raw = _get_config(key, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        logger.warning("Invalid %s=%r; using default %s", key, raw, default)
+        return default
+    if value <= 0:
+        logger.warning("Invalid %s=%r; using default %s", key, raw, default)
+        return default
+    return value
+
+
+# The language a request narrates in when neither it nor the file it carries
+# says: English, unless the deployment configures another one. The rule that
+# reaches this default (what was asked for, then what the source declares,
+# then this) lives in audify/api/language.py.
+DEFAULT_LANGUAGE = "en"
+
+
+def language_default() -> str:
+    """The language a caller that names none, and a silent source, get."""
+    return _get_config("AUDIFY_DEFAULT_LANGUAGE", DEFAULT_LANGUAGE).strip() or (
+        DEFAULT_LANGUAGE
+    )
+
+
+# Largest body the REST API stores, in bytes. Comfortably above the largest
+# real EPUB or PDF book (512 MiB) and far below a container filesystem, so one
+# request can neither be truncated nor fill the disk.
+MAX_UPLOAD_BYTES = 512 * 1024 * 1024
+
+
+def max_upload_bytes_default() -> int:
+    """Largest upload the REST API accepts, from AUDIFY_MAX_UPLOAD_BYTES."""
+    return _positive_int_config("AUDIFY_MAX_UPLOAD_BYTES", MAX_UPLOAD_BYTES)
+
+
 # Word count at which a generated script skips the QA graph's LLM validity
 # judge: long enough to be obviously a real narration rather than a summary
 # or a refusal. The knob buys or saves LLM calls and decides nothing else;

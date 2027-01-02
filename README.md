@@ -882,6 +882,29 @@ The API runs on `http://localhost:8000` by default.
 | `POST` | `/synthesize` | Narrate an EPUB to M4B or a PDF to MP3, without an LLM |
 | `POST` | `/audiobook` | Convert EPUB or PDF to M4B audiobook |
 
+### Which language a request narrates in
+
+Both `POST` endpoints resolve the narration language in one order, whatever
+the file type:
+
+1. the request's own `language` field;
+2. the language the file declares about itself (an EPUB's `dc:language`, a
+   PDF's `/Lang`, which most documents leave out);
+3. the configured default, `AUDIFY_DEFAULT_LANGUAGE`, which is `en` when
+   unset.
+
+A regional declaration narrows to its language (`pt-BR` narrates as `pt`),
+because a voice is chosen per language. `GET /voices` lists voices for the
+same default. Send `language` to decide for yourself; a book whose text is not
+in the language it declares is the reason the field exists.
+
+### Uploads
+
+An upload is checked before any of it is stored: a file name that does not end
+in `.epub` or `.pdf` is a 400 with nothing written, and a body larger than
+`AUDIFY_MAX_UPLOAD_BYTES` (512 MiB by default) is a 413, with the partial file
+removed. Raise the variable for a deployment that narrates larger books.
+
 ### Example: Synthesize an EPUB
 
 ```bash
